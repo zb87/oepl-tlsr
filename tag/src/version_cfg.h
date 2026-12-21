@@ -8,7 +8,7 @@
 #define IMAGE_OFFSET               APP_IMAGE_ADDR
 
 #define APP_RELEASE                0x01
-#define APP_BUILD                  0x15
+#define APP_BUILD                  0x16
 #define STACK_RELEASE              0x10
 #define STACK_BUILD                0x01
 #define HW_VERSION                 0x01

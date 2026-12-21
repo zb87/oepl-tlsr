@@ -99,6 +99,87 @@ static const uint8_t kUc8179LutBlackFastBwr[60] = {
     0x44,  4,  3,  4, 3,  2
 };
 
+#if EPD_UC8179_LEGACY_1B_CDI
+// Custom Full BWR waveform for 1-byte-CDI endor0750 (IL0371/EK79655-family):
+// Exact Factory OTP Bank 0x0500 LUT + 10f (250 ms @ 40 Hz) 0V end-rest (1057f = 26.43 s @ 40 Hz).
+// Driven in REG=1 mode with softened +/-13.0V (0x35/0x35), VDHR=+6.4V (0x14),
+// VCOM_DC=-2.20V (0x2A -> +8.60V eff. Red), and TCON=0x44 (13.3 us S2G/G2S non-overlap)
+// to eliminate vertical column darkening while preserving zero ghosting and deep Red.
+static const uint8_t kUc8179LegacyFullVcom[60] = {
+    0x00, 0x64, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x02, 0x03, 0x00, 0x00, 0x14,
+    0x00, 0x06, 0x0B, 0x00, 0x00, 0x08,
+    0x00, 0x02, 0x02, 0x00, 0x00, 0x0F,
+    0x00, 0x05, 0x0C, 0x06, 0x0B, 0x03,
+    0x00, 0x05, 0x0C, 0x06, 0x0B, 0x02,
+    0x00, 0x64, 0x36, 0x00, 0x10, 0x01,
+    0x00, 0x04, 0x0B, 0x00, 0x00, 0x05,
+    0x00, 0x04, 0x28, 0x00, 0x00, 0x05,
+    0x00, 0x0A, 0x06, 0x0A, 0x00, 0x01
+};
+static const uint8_t kUc8179LegacyFullRed[60] = {
+    0x80, 0x64, 0x00, 0x00, 0x00, 0x01,
+    0x40, 0x02, 0x03, 0x00, 0x00, 0x14,
+    0x60, 0x06, 0x0B, 0x00, 0x00, 0x08,
+    0x60, 0x02, 0x02, 0x00, 0x00, 0x0F,
+    0x46, 0x05, 0x0C, 0x06, 0x0B, 0x03,
+    0x46, 0x05, 0x0C, 0x06, 0x0B, 0x02,
+    0x01, 0x64, 0x36, 0x00, 0x10, 0x01,
+    0xB0, 0x04, 0x0B, 0x00, 0x00, 0x05,
+    0xB0, 0x04, 0x28, 0x00, 0x00, 0x05,
+    0xC0, 0x0A, 0x06, 0x0A, 0x00, 0x01
+};
+static const uint8_t kUc8179LegacyFullWhite[42] = {
+    0x00, 0x64, 0x00, 0x00, 0x00, 0x01,
+    0x40, 0x02, 0x03, 0x00, 0x00, 0x14,
+    0x60, 0x06, 0x0B, 0x00, 0x00, 0x08,
+    0x40, 0x02, 0x02, 0x00, 0x00, 0x0F,
+    0x40, 0x05, 0x0C, 0x06, 0x0B, 0x04,
+    0x60, 0x06, 0x0B, 0x00, 0x00, 0x02,
+    0x80, 0x05, 0x09, 0x00, 0x00, 0x08
+};
+static const uint8_t kUc8179LegacyFullBlack[42] = {
+    0x00, 0x64, 0x00, 0x00, 0x00, 0x01,
+    0x40, 0x02, 0x03, 0x00, 0x00, 0x14,
+    0x60, 0x06, 0x0B, 0x00, 0x00, 0x08,
+    0x60, 0x02, 0x02, 0x00, 0x00, 0x0F,
+    0x60, 0x06, 0x0B, 0x00, 0x00, 0x0A,
+    0x10, 0x05, 0x02, 0x00, 0x00, 0x16,
+    0x04, 0xFA, 0x47, 0x06, 0x0A, 0x01
+};
+
+static uint8_t uc8179_read_tsc_temp_c(void) {
+    EPD_WriteCmd(0x40);
+    gpio_write(GPIO_EPD_CS, 1);
+    EPD_CheckStatus(100);
+
+    uint8_t buf[2] = {0, 0};
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    gpio_write(GPIO_EPD_CLK, 0);
+    for (uint8_t i = 0; i < 2U; i++) {
+        gpio_write(GPIO_EPD_CS, 0);
+        sleep_us(1);
+        uint8_t v = 0;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 1);
+            sleep_us(1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+            gpio_write(GPIO_EPD_CLK, 0);
+            sleep_us(1);
+        }
+        gpio_write(GPIO_EPD_CS, 1);
+        sleep_us(1);
+        buf[i] = v;
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+    return buf[0];
+}
+#endif
+
 #if DEBUG_SWS_ENABLED
 static void uc8179_read_reg(uint8_t cmd, uint8_t *out, uint8_t len) {
     EPD_WriteCmd(cmd);
@@ -122,7 +203,9 @@ static void uc8179_read_reg(uint8_t cmd, uint8_t *out, uint8_t len) {
 #endif
 
 void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
+#if !EPD_UC8179_LEGACY_1B_CDI
     (void)temp_out;
+#endif
     gpio_write(GPIO_EPD_RESET, 0);
     epd_delay_ms(10);
     gpio_write(GPIO_EPD_RESET, 1);
@@ -262,12 +345,41 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
     }
 
 #if EPD_UC8179_LEGACY_1B_CDI
+    // Write 0x01 before 0x04 PON: VGHL=+/-16V, VDH/VDL=+/-13.0V, VDHR=+6.4V.
+    EPD_WriteCmd(0x01);
+    EPD_WriteData(0x03);
+    EPD_WriteData(0x00);
+    EPD_WriteData(0x35);
+    EPD_WriteData(0x35);
+    EPD_WriteData(0x14);
+
+    EPD_WriteCmd(0x04);
+    gpio_write(GPIO_EPD_CS, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(500);
+
+    uint8_t raw_temp = uc8179_read_tsc_temp_c();
+    if (temp_out && raw_temp > 0 && raw_temp <= 80) {
+        *temp_out = raw_temp;
+    }
+
     EPD_WriteCmd(0x00);
-    EPD_WriteData(0x8F);
+    EPD_WriteData(0xAF); // REG=1, KW/R=0, OTP bit 7 preserved
+    EPD_WriteCmd(0x30);
+    EPD_WriteData(0x3D); // 40 Hz
+    EPD_WriteCmd(0x82);
+    EPD_WriteData(0x2A); // VCOM_DC = -2.20 V
+    EPD_WriteCmd(0x60);
+    EPD_WriteData(0x44); // 13.3 us S2G/G2S non-overlap
 
     // 1-byte OTP-native CDI: DTM1 0=White/1=Black, DTM2 1=Red/0=Non-red
     EPD_WriteCmd(0x50);
     EPD_WriteData(0x87);
+
+    EPD_WriteCmdBuf(0x20, kUc8179LegacyFullVcom, 60);
+    EPD_WriteCmdBuf(0x22, kUc8179LegacyFullRed, 60);
+    EPD_WriteCmdBuf(0x23, kUc8179LegacyFullWhite, 42);
+    EPD_WriteCmdBuf(0x24, kUc8179LegacyFullBlack, 42);
     gpio_write(GPIO_EPD_CS, 1);
 #else
     EPD_WriteCmd(0x00);
@@ -280,62 +392,31 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
 #endif
 }
 
-#if EPD_UC8179_LEGACY_1B_CDI
-static uint8_t uc8179_read_tsc_temp_c(void) {
-    EPD_WriteCmd(0x40);
-    gpio_write(GPIO_EPD_CS, 1);
-    EPD_CheckStatus(100);
-
-    uint8_t buf[2] = {0, 0};
-    gpio_set_output_en(GPIO_EPD_MOSI, 0);
-    gpio_set_input_en(GPIO_EPD_MOSI, 1);
-    EPD_ENABLE_WRITE_DATA();
-    gpio_write(GPIO_EPD_CLK, 0);
-    for (uint8_t i = 0; i < 2U; i++) {
-        gpio_write(GPIO_EPD_CS, 0);
-        sleep_us(1);
-        uint8_t v = 0;
-        for (uint8_t bit = 0; bit < 8U; bit++) {
-            gpio_write(GPIO_EPD_CLK, 1);
-            sleep_us(1);
-            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
-            gpio_write(GPIO_EPD_CLK, 0);
-            sleep_us(1);
-        }
-        gpio_write(GPIO_EPD_CS, 1);
-        sleep_us(1);
-        buf[i] = v;
-    }
-    gpio_set_output_en(GPIO_EPD_MOSI, 1);
-    gpio_set_input_en(GPIO_EPD_MOSI, 0);
-    gpio_write(GPIO_EPD_CS, 1);
-    return buf[0];
-}
-#endif
-
 void epd_hw_start_dtm1(void) { EPD_WriteCmd(0x10); }
 void epd_hw_start_dtm2(void) { EPD_WriteCmd(0x13); }
 void epd_hw_start_bw_old(void) { EPD_WriteCmd(0x10); }
 void epd_hw_start_bw_new(void) { EPD_WriteCmd(0x13); }
 
 void epd_hw_trigger_refresh(epd_refresh_mode_t mode, uint8_t *temp_out) {
+#if EPD_UC8179_LEGACY_1B_CDI
+    // Full BWR already ran 0x04 PON and 0x40 TSC inside epd_hw_init_panel().
+    (void)mode;
+    (void)temp_out;
+#else
     if (mode == EPD_REFRESH_FULL_BWR) {
         EPD_WriteCmd(0x04);
         gpio_write(GPIO_EPD_CS, 1);
         epd_delay_ms(10);
         EPD_CheckStatus(500);
 
-#if EPD_UC8179_LEGACY_1B_CDI
-        uint8_t raw_temp = uc8179_read_tsc_temp_c();
-#else
         EPD_WriteCmd(0x40);
         EPD_CheckStatus(100);
         uint8_t raw_temp = EPD_SPI_read();
-#endif
         if (temp_out && raw_temp > 0 && raw_temp <= 80) {
             *temp_out = raw_temp;
         }
     }
+#endif
 
     EPD_WriteCmd(0x12);
     gpio_write(GPIO_EPD_CS, 1);
