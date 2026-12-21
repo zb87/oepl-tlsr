@@ -1,0 +1,738 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bestFontFamilyForSize } from '../shared/fonts.js';
+import { renderSingleTilePreview } from '../server/engine/pipeline.js';
+import { rasterizeSvgToRgba } from '../server/engine/rasterizer.js';
+import { pixelText } from '../server/plugins/sdk.js';
+import { computeWeatherContentHash, fetchSwissWeather } from '../server/plugins/swiss-weather/api.js';
+import {
+  clearSwissPlacesMemoryCache,
+  parseMeteoSwissPointsCsv,
+  resolveCachedSwissPlace,
+  searchSwissPlaces,
+  searchSwissPlacesInList,
+} from '../server/plugins/swiss-weather/places.js';
+import { renderWeatherIcon } from '../server/plugins/swiss-weather/icons.js';
+import swissWeatherPlugin from '../server/plugins/swiss-weather/index.js';
+import { SWISS_WEATHER_MOCK_SCENARIOS } from '../server/plugins/swiss-weather/mocks.js';
+import { mapMeteoSwissIconToArchetype } from '../server/plugins/swiss-weather/pixel-icons.js';
+
+const TILE_TEST_RECTS = [
+  { width: 380, height: 260 },
+  { width: 200, height: 220 },
+  { width: 290, height: 110 },
+  { width: 140, height: 90 },
+];
+
+describe('Swiss Weather fine-grained tiles & multi-color rendering', () => {
+  it('renders all 4 weather tiles cleanly across wide, square, and compact dimensions in BWR and BW', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const fixedNow = new Date('2026-12-03T12:05:00.000Z');
+
+    for (const tile of swissWeatherPlugin.tiles) {
+      for (const rect of TILE_TEST_RECTS) {
+        for (const colorMode of ['bwr', 'bw'] as const) {
+          const out = await renderSingleTilePreview({
+            plugin: swissWeatherPlugin,
+            tile,
+            globalConfig: { postalCode: '800100' },
+            tileConfig: { locale: 'zh-CN', showPrecipitation: true, days: 4 },
+            data: fetched.data,
+            width: rect.width,
+            height: rect.height,
+            colorMode,
+            ctx: { now: fixedNow, timezone: 'Europe/Zurich' },
+          });
+          expect(out.pngBuffer[0]).toBe(137);
+          expect(out.quant.logicalWidth).toBe(rect.width);
+          expect(out.quant.logicalHeight).toBe(rect.height);
+          if (colorMode === 'bw') {
+            expect(out.quant.hasColor).toBe(false);
+          }
+        }
+      }
+    }
+  }, 40_000);
+
+  it('respects upcoming-vertical options (days, includeToday, showPrecipitation, fontSize)', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const tile = swissWeatherPlugin.tiles.find((t) => t.id === 'upcoming-vertical')!;
+    const now = new Date('2026-12-05T05:05:00.000Z');
+
+    const withRain = tile.render(
+      fetched.data,
+      { width: 220, height: 220, colorMode: 'bwr', background: 'white' },
+      {
+        days: 3,
+        includeToday: true,
+        locale: 'zh-CN',
+        dayFont: { family: 'unifont', size: 16, color: 'auto', bold: true, align: 'left', widthMode: 'fixed', fixedWidth: 44 },
+        rainFont: { family: 'pixel-10', size: 10, color: 'red', bold: false, align: 'right', widthMode: 'fixed', fixedWidth: 40 },
+        tempFont: { family: 'unifont', size: 16, color: 'auto', bold: true, align: 'right', widthMode: 'fixed', fixedWidth: 64 },
+        showPrecipitation: true,
+        showIcon: true,
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(withRain.kind).toBe('svg');
+    if (withRain.kind === 'svg') {
+      expect(withRain.svg).toContain('>今天<');
+      expect(withRain.svg).toContain('mm<');
+      expect(withRain.svg).toContain('font-size="16"');
+      expect(withRain.hitBoxes?.some((h) => h.fieldKey === 'dayFont')).toBe(true);
+      expect(withRain.hitBoxes?.some((h) => h.fieldKey === 'rainFont')).toBe(true);
+      expect(withRain.hitBoxes?.some((h) => h.fieldKey === 'tempFont')).toBe(true);
+    }
+
+    const noRain = tile.render(
+      fetched.data,
+      { width: 220, height: 220, colorMode: 'bwr', background: 'white' },
+      { days: 3, includeToday: false, locale: 'en', fontSize: '12', showPrecipitation: false, showIcon: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(noRain.kind).toBe('svg');
+    if (noRain.kind === 'svg') {
+      expect(noRain.svg).not.toContain('>Today<');
+      expect(noRain.svg).not.toContain('mm<');
+      expect(noRain.svg).toContain('font-size="12"');
+      expect(noRain.hitBoxes?.some((h) => h.fieldKey === 'rainFont')).toBe(false);
+    }
+
+    // Check 4-column icon alignment & 0mm rain collapse: icons across rows MUST share exact x coordinate
+    const varyTempsData = structuredClone(fetched.data);
+    varyTempsData.forecast[1].temperatureMin = -12;
+    varyTempsData.forecast[1].temperatureMax = 15;
+    varyTempsData.forecast[1].precipitation = 0;
+    varyTempsData.forecast[2].temperatureMin = 2;
+    varyTempsData.forecast[2].temperatureMax = 8;
+    varyTempsData.forecast[2].precipitation = 4.2;
+    varyTempsData.forecast[3].temperatureMin = 0;
+    varyTempsData.forecast[3].temperatureMax = 5;
+    varyTempsData.forecast[3].precipitation = 0;
+
+    const alignedOut = tile.render(
+      varyTempsData,
+      { width: 230, height: 180, colorMode: 'bwr', background: 'white' },
+      { days: 3, includeToday: false, locale: 'en', fontSize: '12', tempRainLayout: 'side-by-side', showPrecipitation: true, showIcon: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    if (alignedOut.kind === 'svg') {
+      // Icons from renderWeatherIcon emit <image x="..." .../> or nested <svg x="..." .../> (or droplet)
+      const dayBoxes = alignedOut.hitBoxes!.filter((h) => h.fieldKey === 'dayFont');
+      const rainBoxes = alignedOut.hitBoxes!.filter((h) => h.fieldKey === 'rainFont');
+      const tempBoxes = alignedOut.hitBoxes!.filter((h) => h.fieldKey === 'tempFont');
+      expect(dayBoxes).toHaveLength(3);
+      expect(rainBoxes).toHaveLength(3);
+      expect(tempBoxes).toHaveLength(3);
+      // All rows have identical day/rain/temp column bounds so icon column is strictly aligned
+      expect(new Set(dayBoxes.map((b) => b.width)).size).toBe(1);
+      expect(new Set(rainBoxes.map((b) => b.x)).size).toBe(1);
+      expect(new Set(tempBoxes.map((b) => b.x)).size).toBe(1);
+    }
+
+    // Zero rain across all displayed rows -> rain column collapses to 0 width even with showPrecipitation=true
+    const dryData = structuredClone(varyTempsData);
+    for (const d of dryData.forecast) d.precipitation = 0;
+    const dryOut = tile.render(
+      dryData,
+      { width: 230, height: 180, colorMode: 'bwr', background: 'white' },
+      { days: 3, includeToday: false, locale: 'en', showPrecipitation: true, showIcon: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(dryOut.hitBoxes?.some((h) => h.fieldKey === 'rainFont')).toBe(false);
+  });
+
+  it('maps and renders all 70 MeteoSwiss icon IDs cleanly across fixed pixel and vector sizes', () => {
+    const ids = [
+      ...Array.from({ length: 35 }, (_, i) => i + 1),
+      ...Array.from({ length: 35 }, (_, i) => i + 101),
+    ];
+    for (const id of ids) {
+      expect(mapMeteoSwissIconToArchetype(id)).toBeTruthy();
+      for (const sz of [16, 24, 32, 48, 88]) {
+        const bwr = renderWeatherIcon(id, 0, 0, sz, 'bwr');
+        const bw = renderWeatherIcon(id, 0, 0, sz, 'bw');
+        expect(bwr.length).toBeGreaterThan(20);
+        expect(bw.length).toBeGreaterThan(20);
+        expect(bw).not.toContain('#FF0000');
+      }
+    }
+  });
+
+  it('renders centered pixelText labels with zero anti-aliased gray pixels at 10px, 12px, and 16px', () => {
+    const words = ['Today', 'Thu', 'Fri', 'Sat', '14°', '9°|<tspan fill="#FF0000">14°</tspan>', 'Alert x1', '预警 ×1', '今天', '周五'];
+    for (const size of [10, 12, 16] as const) {
+      const elements = words
+        .map((w, idx) => pixelText({ x: 151, y: 24 + idx * 24, size, text: w, anchor: 'middle' }))
+        .join('');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="280" viewBox="0 0 300 280"><rect width="300" height="280" fill="#FFFFFF"/>${elements}</svg>`;
+      const { rgba } = rasterizeSvgToRgba(svg, 300, 280);
+      let greyCount = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        const r = rgba[i];
+        const g = rgba[i + 1];
+        const b = rgba[i + 2];
+        if (r === g && g === b && r > 10 && r < 245) greyCount++;
+      }
+      expect(greyCount).toBe(0);
+    }
+  });
+
+  it('does not expose showUpdatedStamp on weather tiles', () => {
+    for (const tile of swissWeatherPlugin.tiles) {
+      expect(tile.configSchema.some((f) => f.key === 'showUpdatedStamp')).toBe(false);
+    }
+  });
+
+  it('includes extreme-cold mock scenario with -20/-15 range, rain, and alerts', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'extreme-cold');
+    expect(scenario).toBeTruthy();
+    const fetched = await scenario!.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    expect(fetched.data.warnings.length).toBeGreaterThanOrEqual(1);
+    expect(fetched.data.forecast.some((d) => Math.round(d.temperatureMin) === -20 && Math.round(d.temperatureMax) === -15)).toBe(true);
+    expect(fetched.data.forecast[0].precipitation).toBeGreaterThan(0);
+  });
+
+  it('exposes iconSize selector with optimizedSizes, clickable icon hitboxes, and same-line rain+alert when wide', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'extreme-cold')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const fixedNow = new Date('2026-12-05T12:00:00.000Z');
+
+    for (const tile of swissWeatherPlugin.tiles) {
+      const iconField = tile.configSchema.find((f) => f.key === 'iconSize');
+      expect(iconField?.type).toBe('iconSize');
+      expect(iconField?.default).toBe('auto');
+      if (iconField?.type === 'iconSize') {
+        expect(iconField.optimizedSizes.length).toBeGreaterThanOrEqual(3);
+      }
+      const rendered = tile.render(
+        fetched.data,
+        { width: 320, height: 180, colorMode: 'bwr', background: 'white' },
+        { iconSize: 28, days: 4, showPrecipitation: true, showWarning: true },
+        { now: fixedNow, timezone: 'Europe/Zurich' }
+      );
+      expect(rendered.hitBoxes?.some((h) => h.fieldKey === 'iconSize' && h.kind === 'icon' && h.width === 28)).toBe(true);
+    }
+
+    const currTile = swissWeatherPlugin.tiles.find((t) => t.id === 'current-today')!;
+    for (const rect of [
+      { width: 380, height: 120 }, // wide layout
+      { width: 220, height: 220 }, // compact square/vertical layout
+    ]) {
+      const out = currTile.render(
+        fetched.data,
+        { ...rect, colorMode: 'bwr', background: 'white' },
+        { locale: 'en', showPrecipitation: true, showWarning: true },
+        { now: fixedNow, timezone: 'Europe/Zurich' }
+      );
+      const rainBox = out.hitBoxes?.find((h) => h.fieldKey === 'rainFont');
+      const warnBox = out.hitBoxes?.find((h) => h.fieldKey === 'warningFont');
+      expect(rainBox).toBeTruthy();
+      expect(warnBox).toBeTruthy();
+      // Rain & alert share the same vertical band (inline row) and don't overlap horizontally
+      expect(Math.abs(rainBox!.y - warnBox!.y)).toBeLessThanOrEqual(6);
+      expect(rainBox!.x + rainBox!.width <= warnBox!.x || warnBox!.x + warnBox!.width <= rainBox!.x).toBe(true);
+    }
+  });
+
+  it('renders current-today with full range width when current temp is hidden, inline rain+icon alert (×N), and scaled icons', async () => {
+    expect(bestFontFamilyForSize(10, 'auto')).toBe('pixel-10');
+    expect(bestFontFamilyForSize(12, 'dejavu-sans')).toBe('pixel-12');
+    expect(bestFontFamilyForSize(16, 'pixel-10')).toBe('unifont');
+    expect(bestFontFamilyForSize(24, 'pixel-12')).toBe('auto');
+    expect(bestFontFamilyForSize(24, 'dejavu-sans')).toBe('dejavu-sans');
+
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const fixedNow = new Date('2026-12-05T12:00:00.000Z');
+    const currTile = swissWeatherPlugin.tiles.find((t) => t.id === 'current-today')!;
+
+    // Screenshot repro: 240x125 with showCurrentTemp=false, 32px min/max, 16px rain & alert
+    const wideNoCurr = currTile.render(
+      fetched.data,
+      { width: 240, height: 125, colorMode: 'bwr', background: 'white' },
+      {
+        locale: 'zh-CN',
+        iconSize: 64,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+        minMaxFont: { family: 'dejavu-sans', size: 32, color: 'auto', bold: true, align: 'right', widthMode: 'auto' },
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'right', widthMode: 'auto' },
+        warningFont: { family: 'unifont', size: 16, color: 'white', bold: true, align: 'left', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    expect(wideNoCurr.kind).toBe('svg');
+    if (wideNoCurr.kind === 'svg') {
+      expect(wideNoCurr.svg).toContain('9°');
+      expect(wideNoCurr.svg).toContain('14°');
+      expect(wideNoCurr.svg).not.toContain('…');
+      expect(wideNoCurr.svg).toContain('×1');
+      expect(wideNoCurr.svg).not.toContain('预警');
+      // Scaled icons (16 * 0.9 = 14 / 16 * 0.92 = 15) and legacy white->red guard on white background
+      expect(wideNoCurr.svg).toContain('width="14" height="14"');
+      expect(wideNoCurr.svg).toContain('width="15" height="15"');
+      expect(wideNoCurr.svg).toContain('fill="#FF0000"');
+    }
+    const wideRain = wideNoCurr.hitBoxes?.find((h) => h.fieldKey === 'rainFont');
+    const wideWarn = wideNoCurr.hitBoxes?.find((h) => h.fieldKey === 'warningFont');
+    expect(wideRain).toBeTruthy();
+    expect(wideWarn).toBeTruthy();
+    expect(Math.abs(wideRain!.y - wideWarn!.y)).toBeLessThanOrEqual(4);
+    expect(wideWarn!.x).toBeLessThan(wideRain!.x);
+    expect(wideWarn!.x + wideWarn!.width).toBeLessThanOrEqual(wideRain!.x);
+
+    // Schema exposes showIcon (default true) & iconAlign (left|center|right, default left)
+    const showIconField = currTile.configSchema.find((f) => f.key === 'showIcon');
+    const iconAlignField = currTile.configSchema.find((f) => f.key === 'iconAlign');
+    expect(showIconField?.type).toBe('boolean');
+    expect(showIconField?.default).toBe(true);
+    expect(iconAlignField?.type).toBe('select');
+    expect(iconAlignField?.default).toBe('left');
+
+    // Vertical/square card with iconAlign='center' centers the icon horizontally
+    const centeredVert = currTile.render(
+      fetched.data,
+      { width: 180, height: 215, colorMode: 'bwr', background: 'white' },
+      { iconSize: 64, iconAlign: 'center', showCurrentTemp: false, showMinMax: true, showPrecipitation: true, showWarning: true },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const centeredIconBox = centeredVert.hitBoxes?.find((h) => h.fieldKey === 'iconSize');
+    expect(centeredIconBox).toBeTruthy();
+    expect(Math.abs(centeredIconBox!.x + centeredIconBox!.width / 2 - 90)).toBeLessThanOrEqual(1);
+
+    // Hiding the weather icon removes the icon & hitbox and lets text span full width/height
+    for (const rect of [
+      { width: 180, height: 215 },
+      { width: 240, height: 125 },
+    ]) {
+      const noIcon = currTile.render(
+        fetched.data,
+        { ...rect, colorMode: 'bwr', background: 'white' },
+        { showIcon: false, showCurrentTemp: true, showMinMax: true, showPrecipitation: true, showWarning: true },
+        { now: fixedNow, timezone: 'Europe/Zurich' }
+      );
+      expect(noIcon.hitBoxes?.some((h) => h.fieldKey === 'iconSize')).toBe(false);
+      expect(noIcon.hitBoxes?.some((h) => h.fieldKey === 'currentTempFont')).toBe(true);
+      expect(noIcon.hitBoxes?.some((h) => h.fieldKey === 'minMaxFont')).toBe(true);
+    }
+
+    // 171x70 auto keeps horizontal side-by-side layout (relaxed from 160px innerW to 120px innerW) & explicit layoutMode overrides work
+    const layoutModeField = currTile.configSchema.find((f) => f.key === 'layoutMode');
+    expect(layoutModeField?.type).toBe('select');
+    expect(layoutModeField?.default).toBe('auto');
+
+    const narrowWideAuto = currTile.render(
+      fetched.data,
+      { width: 171, height: 70, colorMode: 'bwr', background: 'white' },
+      { showCurrentTemp: false, showMinMax: false, showPrecipitation: true, showWarning: true },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const nRain = narrowWideAuto.hitBoxes?.find((h) => h.fieldKey === 'rainFont');
+    const nIcon = narrowWideAuto.hitBoxes?.find((h) => h.fieldKey === 'iconSize');
+    expect(nRain).toBeTruthy();
+    expect(nIcon).toBeTruthy();
+    // Horizontal layout puts rain to the right of the left icon
+    expect(nRain!.x).toBeGreaterThan(nIcon!.x + nIcon!.width);
+
+    const forcedVert = currTile.render(
+      fetched.data,
+      { width: 240, height: 125, colorMode: 'bwr', background: 'white' },
+      { layoutMode: 'vertical', showCurrentTemp: false, showMinMax: true, showPrecipitation: true, showWarning: true },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const vIcon = forcedVert.hitBoxes?.find((h) => h.fieldKey === 'iconSize');
+    const vRange = forcedVert.hitBoxes?.find((h) => h.fieldKey === 'minMaxFont');
+    expect(vIcon).toBeTruthy();
+    expect(vRange).toBeTruthy();
+    // Vertical layout stacks range below icon rather than side-by-side
+    expect(vRange!.y).toBeGreaterThanOrEqual(vIcon!.y + vIcon!.height);
+
+    // Manual iconSize is honored without clamping (e.g. 64px on 80x80 tile, 40px on compact vertical tile)
+    const iconOnly80 = currTile.render(
+      fetched.data,
+      { width: 80, height: 80, colorMode: 'bwr', background: 'white' },
+      { iconSize: 64, showCurrentTemp: false, showMinMax: false, showPrecipitation: false, showWarning: false },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const box80 = iconOnly80.hitBoxes?.find((h) => h.fieldKey === 'iconSize');
+    expect(box80?.width).toBe(64);
+    expect(box80?.height).toBe(64);
+    if (iconOnly80.kind === 'svg') {
+      expect(iconOnly80.svg).toContain('width="64" height="64"');
+    }
+
+    const upVertTile = swissWeatherPlugin.tiles.find((t) => t.id === 'upcoming-vertical')!;
+    const upCompact = upVertTile.render(
+      fetched.data,
+      { width: 160, height: 100, colorMode: 'bwr', background: 'white' },
+      { iconSize: 40, days: 4 },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const upBox = upCompact.hitBoxes?.find((h) => h.fieldKey === 'iconSize');
+    expect(upBox?.width).toBe(40);
+    expect(upBox?.height).toBe(40);
+  });
+
+  it('updates computeWeatherContentHash when 6th forecast day changes', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'foggy-winter')!;
+    const now = new Date('2026-12-05T05:05:00.000Z');
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const data = structuredClone(fetched.data);
+    const hashBefore = computeWeatherContentHash(data, { postalCode: '800100' }, now, 'Europe/Zurich');
+    data.forecast[5].temperatureMax += 2;
+    const hashAfter = computeWeatherContentHash(data, { postalCode: '800100' }, now, 'Europe/Zurich');
+    expect(hashAfter).not.toBe(hashBefore);
+  });
+
+  it('honors left, center, and right alignment for current-today range, rain, and alert in wide and vertical layouts', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const fixedNow = new Date('2026-12-05T12:00:00.000Z');
+    const currTile = swissWeatherPlugin.tiles.find((t) => t.id === 'current-today')!;
+
+    // Wide layout: icon on left, all 3 aligned left
+    const wideLeft = currTile.render(
+      fetched.data,
+      { width: 320, height: 120, colorMode: 'bwr', background: 'white' },
+      {
+        iconSize: 64,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+        minMaxFont: { family: 'dejavu-sans', size: 28, color: 'auto', bold: true, align: 'left', widthMode: 'auto' },
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'left', widthMode: 'auto' },
+        warningFont: { family: 'unifont', size: 16, color: 'red', bold: true, align: 'left', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const wlIcon = wideLeft.hitBoxes!.find((h) => h.fieldKey === 'iconSize')!;
+    const wlRange = wideLeft.hitBoxes!.find((h) => h.fieldKey === 'minMaxFont')!;
+    const wlRain = wideLeft.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    const wlWarn = wideLeft.hitBoxes!.find((h) => h.fieldKey === 'warningFont')!;
+    const expectedRightColX = wlIcon.x + wlIcon.width + 8;
+    expect(wlRange.x).toBe(expectedRightColX);
+    expect(wlRain.x).toBe(expectedRightColX);
+    expect(wlWarn.x).toBeGreaterThan(wlRain.x + wlRain.width);
+    if (wideLeft.kind === 'svg') {
+      const rangeTextTag = wideLeft.svg.match(/<text[^>]*>9°<tspan/)?.[0] ?? '';
+      expect(rangeTextTag).not.toContain('text-anchor="end"');
+      expect(rangeTextTag).not.toContain('text-anchor="middle"');
+    }
+
+    // Wide layout: center and right alignments shift rain + alert blocks horizontally
+    const wideCenter = currTile.render(
+      fetched.data,
+      { width: 320, height: 120, colorMode: 'bwr', background: 'white' },
+      {
+        iconSize: 64,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+        minMaxFont: { family: 'dejavu-sans', size: 28, color: 'auto', bold: true, align: 'center', widthMode: 'auto' },
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'center', widthMode: 'auto' },
+        warningFont: { family: 'unifont', size: 16, color: 'red', bold: true, align: 'center', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const wideRight = currTile.render(
+      fetched.data,
+      { width: 320, height: 120, colorMode: 'bwr', background: 'white' },
+      {
+        iconSize: 64,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+        minMaxFont: { family: 'dejavu-sans', size: 28, color: 'auto', bold: true, align: 'right', widthMode: 'auto' },
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'right', widthMode: 'auto' },
+        warningFont: { family: 'unifont', size: 16, color: 'red', bold: true, align: 'right', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const wcRain = wideCenter.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    const wrRain = wideRight.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    const wrWarn = wideRight.hitBoxes!.find((h) => h.fieldKey === 'warningFont')!;
+    expect(wcRain.x).toBeGreaterThan(wlRain.x);
+    expect(wrRain.x).toBeGreaterThan(wcRain.x);
+    expect(wrWarn.x + wrWarn.width).toBe(320 - 6);
+
+    // Wide layout: rain alone honors left vs right
+    const wideRainLeft = currTile.render(
+      fetched.data,
+      { width: 320, height: 120, colorMode: 'bwr', background: 'white' },
+      {
+        iconSize: 64,
+        showCurrentTemp: false,
+        showMinMax: false,
+        showPrecipitation: true,
+        showWarning: false,
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'left', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    expect(wideRainLeft.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!.x).toBe(expectedRightColX);
+
+    // Vertical layout: warn alone and rain alone honor left / center / right
+    const vertRainLeft = currTile.render(
+      fetched.data,
+      { width: 160, height: 220, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'vertical',
+        showIcon: false,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: false,
+        minMaxFont: { family: 'dejavu-sans', size: 22, color: 'auto', bold: true, align: 'left', widthMode: 'auto' },
+        rainFont: { family: 'unifont', size: 16, color: 'red', bold: false, align: 'left', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    const vertWarnRight = currTile.render(
+      fetched.data,
+      { width: 160, height: 220, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'vertical',
+        showIcon: false,
+        showCurrentTemp: false,
+        showMinMax: true,
+        showPrecipitation: false,
+        showWarning: true,
+        minMaxFont: { family: 'dejavu-sans', size: 22, color: 'auto', bold: true, align: 'right', widthMode: 'auto' },
+        warningFont: { family: 'unifont', size: 16, color: 'red', bold: true, align: 'right', widthMode: 'auto' },
+      },
+      { now: fixedNow, timezone: 'Europe/Zurich' }
+    );
+    expect(vertRainLeft.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!.x).toBe(6);
+    const vwr = vertWarnRight.hitBoxes!.find((h) => h.fieldKey === 'warningFont')!;
+    expect(vwr.x + vwr.width).toBe(160 - 6);
+  });
+
+  it('supports tempRainLayout="stacked" on upcoming-vertical with vertical centering and aligned icons', async () => {
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;
+    const fetched = await scenario.getData(
+      { postalCode: '800100' },
+      { timezone: 'Europe/Zurich' }
+    );
+    const data = structuredClone(fetched.data);
+    // Ensure a mix of rainy and dry rows
+    data.forecast[1].temperatureMin = 8;
+    data.forecast[1].temperatureMax = 14;
+    data.forecast[1].precipitation = 6.2;
+    data.forecast[2].temperatureMin = 7;
+    data.forecast[2].temperatureMax = 13;
+    data.forecast[2].precipitation = 0.5;
+    data.forecast[3].temperatureMin = 8;
+    data.forecast[3].temperatureMax = 15;
+    data.forecast[3].precipitation = 0;
+    data.forecast[4].temperatureMin = 10;
+    data.forecast[4].temperatureMax = 17;
+    data.forecast[4].precipitation = 0;
+    data.forecast[5].temperatureMin = 7;
+    data.forecast[5].temperatureMax = 12;
+    data.forecast[5].precipitation = 10.8;
+
+    const upTile = swissWeatherPlugin.tiles.find((t) => t.id === 'upcoming-vertical')!;
+    const layoutField = upTile.configSchema.find((f) => f.key === 'tempRainLayout');
+    expect(layoutField?.type).toBe('select');
+    expect(layoutField?.default).toBe('auto');
+
+    // current-today showCurrentTemp defaults to false
+    const currTile = swissWeatherPlugin.tiles.find((t) => t.id === 'current-today')!;
+    const showCurrField = currTile.configSchema.find((f) => f.key === 'showCurrentTemp');
+    expect(showCurrField?.default).toBe(false);
+
+    // On a large 7.5" sidebar (310x428, 5 rows) with all-auto defaults, upcoming-vertical auto-stacks temp over rain
+    const autoLarge = upTile.render(
+      data,
+      { width: 310, height: 428, colorMode: 'bwr', background: 'white' },
+      { days: 5, includeToday: false, locale: 'zh-CN', showPrecipitation: true, showIcon: true },
+      { now: new Date('2026-12-05T05:05:00.000Z'), timezone: 'Europe/Zurich' }
+    );
+    const alTemp0 = autoLarge.hitBoxes!.find((h) => h.fieldKey === 'tempFont')!;
+    const alRain0 = autoLarge.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    expect(alTemp0.x).toBe(alRain0.x);
+    expect(alTemp0.y).toBeLessThan(alRain0.y);
+    const alIcon0 = autoLarge.hitBoxes!.find((h) => h.fieldKey === 'iconSize')!;
+    expect(alIcon0.width).toBe(56);
+
+    // On a large 7.5" current-today (462x127) with all-auto defaults, auto icon scales to 112px and omits current temp
+    const autoCurrLarge = currTile.render(
+      data,
+      { width: 462, height: 127, colorMode: 'bwr', background: 'white' },
+      { locale: 'zh-CN' },
+      { now: new Date('2026-12-05T05:05:00.000Z'), timezone: 'Europe/Zurich' }
+    );
+    expect(autoCurrLarge.hitBoxes?.some((h) => h.fieldKey === 'currentTempFont')).toBe(false);
+    expect(autoCurrLarge.hitBoxes?.find((h) => h.fieldKey === 'iconSize')?.width).toBe(112);
+
+    const now = new Date('2026-12-05T05:05:00.000Z');
+    const hashSideBySide = upTile.computeContentHash!(data, { days: 5, tempRainLayout: 'side-by-side' }, { now, timezone: 'Europe/Zurich' });
+    const hashStacked = upTile.computeContentHash!(data, { days: 5, tempRainLayout: 'stacked' }, { now, timezone: 'Europe/Zurich' });
+    expect(hashStacked).not.toBe(hashSideBySide);
+
+    const rendered = upTile.render(
+      data,
+      { width: 220, height: 245, colorMode: 'bwr', background: 'white' },
+      {
+        days: 5,
+        includeToday: false,
+        locale: 'zh-CN',
+        tempRainLayout: 'stacked',
+        showPrecipitation: true,
+        showIcon: true,
+        dayFont: { family: 'unifont', size: 16, color: 'auto', bold: true, align: 'left', widthMode: 'fixed', fixedWidth: 38 },
+        tempFont: { family: 'unifont', size: 16, color: 'auto', bold: true, align: 'right', widthMode: 'auto' },
+        rainFont: { family: 'pixel-10', size: 10, color: 'red', bold: false, align: 'right', widthMode: 'auto' },
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+
+    expect(rendered.kind).toBe('svg');
+    if (rendered.kind === 'svg') {
+      // No truncation ellipsis on any temperature range
+      expect(rendered.svg).not.toContain('…');
+      expect(rendered.svg).toContain('8°');
+      expect(rendered.svg).toContain('14°');
+      expect(rendered.svg).toContain('6.2mm');
+      expect(rendered.svg).toContain('10.8mm');
+    }
+
+    const iconBoxes = rendered.hitBoxes!.filter((h) => h.fieldKey === 'iconSize');
+    const tempBoxes = rendered.hitBoxes!.filter((h) => h.fieldKey === 'tempFont');
+    const rainBoxes = rendered.hitBoxes!.filter((h) => h.fieldKey === 'rainFont');
+    expect(iconBoxes).toHaveLength(5);
+    expect(tempBoxes).toHaveLength(5);
+    expect(rainBoxes).toHaveLength(3); // rows 0, 1, 4 have rain
+
+    // Icons align on the exact same x coordinate across rainy and dry rows
+    expect(new Set(iconBoxes.map((b) => b.x)).size).toBe(1);
+
+    // Rainy rows: temperature is stacked above rain in the same right column
+    expect(tempBoxes[0].x).toBe(rainBoxes[0].x);
+    expect(tempBoxes[0].y + tempBoxes[0].height).toBeLessThanOrEqual(rainBoxes[0].y + 2);
+    expect(tempBoxes[4].x).toBe(rainBoxes[2].x);
+    expect(tempBoxes[4].y).toBeLessThan(rainBoxes[2].y);
+
+    // Rainy row stacked block is vertically centered in its row
+    const rowH = Math.floor((245 - 4) / 5);
+    const padY = 2;
+    const row0Center = padY + rowH / 2;
+    const stack0Center = (tempBoxes[0].y + rainBoxes[0].y + rainBoxes[0].height) / 2;
+    expect(Math.abs(stack0Center - row0Center)).toBeLessThanOrEqual(3);
+
+    // Dry row (index 2): temp box spans the full row height so text is vertically centered alone
+    expect(tempBoxes[2].y).toBe(padY + 2 * rowH);
+    expect(tempBoxes[2].height).toBe(rowH);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('queries the official MeteoSwiss endpoint directly without any proxy', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ currentWeather: { temperature: 12.3, icon: 1, time: 0 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const raw = await fetchSwissWeather({ postalCode: '800100' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://app-prod-ws.meteoswiss-app.ch/v1/plzDetail?plz=800100');
+    expect((raw.currentWeather as { temperature: number }).temperature).toBe(12.3);
+  });
+
+  it('parses Latin-1 MeteoSwiss CSV, caches to disk with stale fallback, and ranks diacritic/alias queries', async () => {
+    clearSwissPlacesMemoryCache();
+    const csvUtf8 = [
+      'point_id;point_type_id;station_abbr;postal_code;point_name;point_type_de;point_type_fr;point_type_it;point_type_en;point_height_masl',
+      '59;1;KLO;;Zürich / Kloten;Station;Station;Stazione;Station;426.0',
+      '800100;2;;8001;Zürich;PLZ;NPA;CAP;Postal code center;408.0',
+      '800200;2;;8002;Zürich;PLZ;NPA;CAP;Postal code center;412.0',
+      '120100;2;;1201;Genève;PLZ;NPA;CAP;Postal code center;381.0',
+      '600300;2;;6003;Luzern;PLZ;NPA;CAP;Postal code center;439.0',
+      '166000;2;;1660;Château-d\'Oex;PLZ;NPA;CAP;Postal code center;962.0',
+      '392000;2;;3920;Zermatt;PLZ;NPA;CAP;Postal code center;1610.0',
+    ].join('\r\n');
+
+    const parsed = parseMeteoSwissPointsCsv(csvUtf8);
+    expect(parsed).toHaveLength(6); // Station row 59 excluded
+    expect(parsed.find((p) => p.plz6 === '800100')?.name).toBe('Zürich');
+    expect(parsed.find((p) => p.plz6 === '166000')?.name).toBe("Château-d'Oex");
+
+    // Ranking checks
+    expect(searchSwissPlacesInList(parsed, '800100')[0].value).toBe('800100');
+    expect(searchSwissPlacesInList(parsed, '8001')[0].value).toBe('800100');
+    expect(searchSwissPlacesInList(parsed, 'Zurich')[0].value).toBe('800100');
+    expect(searchSwissPlacesInList(parsed, 'Zuerich')[0].value).toBe('800100');
+    expect(searchSwissPlacesInList(parsed, 'Geneva')[0].value).toBe('120100');
+    expect(searchSwissPlacesInList(parsed, 'Lucerne')[0].value).toBe('600300');
+    expect(searchSwissPlacesInList(parsed, '8002 zurich')[0].value).toBe('800200');
+
+    // Encode CSV as ISO-8859-1 bytes to verify latin1 decoding
+    const latin1Bytes = Uint8Array.from(csvUtf8, (ch) => ch.charCodeAt(0) & 0xff);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'epaper-hub-plz-'));
+    try {
+      const fetchMock = vi.fn(async () =>
+        new Response(latin1Bytes, { status: 200, headers: { 'Content-Type': 'text/csv' } })
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const first = await searchSwissPlaces('Geneve', { dataDir: tmpDir });
+      expect(first[0].value).toBe('120100');
+      expect(first[0].label).toBe('Genève');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Cached lookup reuses memory cache without fetching again
+      const second = await searchSwissPlaces('Zurich', { dataDir: tmpDir });
+      expect(second[0].label).toBe('Zürich');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Clearing memory cache still hits disk cache even when network fails
+      clearSwissPlacesMemoryCache();
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+      const resolved = resolveCachedSwissPlace('800100', tmpDir);
+      expect(resolved?.label).toBe('Zürich');
+      expect(resolved?.subtitle).toBe('PLZ 8001 · 408m');
+
+      const fromDisk = await searchSwissPlaces('Zermatt', { dataDir: tmpDir });
+      expect(fromDisk[0].value).toBe('392000');
+    } finally {
+      clearSwissPlacesMemoryCache();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

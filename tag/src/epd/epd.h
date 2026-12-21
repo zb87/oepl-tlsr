@@ -1,0 +1,29 @@
+#ifndef _EPD_H_
+#define _EPD_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "epd_splash.h"
+
+extern uint8_t epd_update_state;
+extern uint8_t epd_temperature;
+
+void epd_init(void);
+void epd_restore_retention_pins(void);
+bool epd_is_busy(void);
+uint32_t epd_get_sleep_hint_ms(bool *arm_busy_wakeup_out);
+uint8_t epd_get_temp(void);
+uint8_t epd_state_handler(void);
+void epd_set_sleep(void);
+void epd_wait_finish(void);
+
+// Rotating flash image staging & cache helpers
+bool epd_stage_try_cached(uint64_t data_ver, uint32_t data_size, uint8_t data_type, uint8_t lut);
+bool epd_stage_begin(uint64_t data_ver, uint32_t data_size, uint8_t data_type, uint8_t lut);
+bool epd_stage_write_block(uint8_t block_id, const uint8_t *data, uint16_t len);
+bool epd_stage_commit_and_display(void);
+
+// Display splash/info screen
+void epd_display_splash(const epd_splash_info_t *info);
+
+#endif // _EPD_H_

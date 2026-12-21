@@ -1,0 +1,171 @@
+# ==============================================================================
+# Reusable OpenEPaperLink Access Point Feature Package (Board-Agnostic)
+#
+# Intended to be imported via ESPHome `packages:` alongside `external_components:`
+# pointing at this repository (auto-discovers `esphome/components/oepl_ap`).
+#
+# Required substitutions in caller:
+#   uart_tlsr_tx_pin, uart_tlsr_rx_pin, tlsr_reset_pin, ap_alias
+# ==============================================================================
+
+uart:
+  - id: uart_tlsr
+    tx_pin: ${uart_tlsr_tx_pin}
+    rx_pin: ${uart_tlsr_rx_pin}
+    baud_rate: 115200
+    rx_buffer_size: 2048
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+
+oepl_ap:
+  id: oepl_ap_hub
+  uart_id: uart_tlsr
+  reset_pin:
+    number: ${tlsr_reset_pin}
+    mode:
+      output: true
+  port: 80
+  channel: 0
+  tx_power: 10
+  alias: ${ap_alias}
+
+binary_sensor:
+  - platform: template
+    id: oepl_radio_online
+    name: "OEPL Radio Online"
+    device_class: connectivity
+    lambda: |-
+      return id(oepl_ap_hub).is_radio_online();
+
+text_sensor:
+  - platform: template
+    id: oepl_radio_info
+    name: "OEPL Radio Info"
+    entity_category: diagnostic
+    icon: "mdi:chip"
+    update_interval: 15s
+    lambda: |-
+      return id(oepl_ap_hub).get_radio_info_str();
+
+sensor:
+  - platform: template
+    id: oepl_tag_count
+    name: "OEPL Known Tags"
+    icon: "mdi:tag-multiple"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_tag_count();
+
+  - platform: template
+    id: oepl_pending_count
+    name: "OEPL Pending Transfers"
+    icon: "mdi:progress-upload"
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_pending_count();
+
+  - platform: template
+    id: oepl_rx_frames
+    name: "OEPL Radio RX Frames"
+    entity_category: diagnostic
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_rx_frames();
+
+  - platform: template
+    id: oepl_tx_frames
+    name: "OEPL Radio TX Frames"
+    entity_category: diagnostic
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_tx_frames();
+
+  - platform: template
+    id: oepl_spiffs_free
+    name: "OEPL Storage Free"
+    unit_of_measurement: "KB"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_spiffs_free_kb();
+
+  - platform: template
+    id: oepl_permit_join_remaining
+    name: "OEPL Permit Join Remaining"
+    icon: "mdi:timer-outline"
+    unit_of_measurement: "s"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      return (float)id(oepl_ap_hub).get_permit_join_remaining_sec();
+
+switch:
+  - platform: template
+    id: oepl_permit_join_switch
+    name: "OEPL Permit Join"
+    icon: "mdi:link-plus"
+    entity_category: config
+    lambda: |-
+      return id(oepl_ap_hub).is_permit_join_active();
+    turn_on_action:
+      - lambda: |-
+          id(oepl_ap_hub).set_permit_join(true, 300);
+    turn_off_action:
+      - lambda: |-
+          id(oepl_ap_hub).set_permit_join(false);
+
+select:
+  - platform: template
+    id: oepl_channel_select
+    name: "OEPL 802.15.4 Channel"
+    icon: "mdi:radio-tower"
+    entity_category: config
+    options:
+      - "Auto"
+      - "11"
+      - "15"
+      - "20"
+      - "25"
+      - "26"
+      - "27"
+    initial_option: "Auto"
+    optimistic: true
+    set_action:
+      - lambda: |-
+          uint8_t ch = (x == "Auto") ? 0 : (uint8_t)atoi(x.c_str());
+          id(oepl_ap_hub).set_channel(ch);
+
+number:
+  - platform: template
+    id: oepl_tx_power_number
+    name: "OEPL TX Power"
+    icon: "mdi:signal"
+    entity_category: config
+    unit_of_measurement: "dBm"
+    min_value: -8
+    max_value: 10
+    step: 1
+    initial_value: 10
+    optimistic: true
+    set_action:
+      - lambda: |-
+          id(oepl_ap_hub).set_tx_power((int8_t)x);
+
+button:
+  - platform: template
+    id: oepl_power_cycle_btn
+    name: "Power-Cycle TLSR8258 Radio"
+    entity_category: diagnostic
+    icon: "mdi:restart"
+    on_press:
+      - lambda: |-
+          id(oepl_ap_hub).power_cycle_radio();

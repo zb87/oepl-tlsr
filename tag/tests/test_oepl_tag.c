@@ -1,0 +1,1626 @@
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "epd_cache.h"
+#include "epd_pixel_map.h"
+#include "led_pattern.h"
+#include "oepl_g5.h"
+#include "oepl_mac.h"
+#include "oepl_proto.h"
+#include "oepl_radio_v2.h"
+#include "oepl_tag.h"
+#include "ota_flash.h"
+
+// ---------------------------------------------------------------------------
+// Mock RF & V2 link connecting real AP (oepl_mac.c) to real Tag (oepl_tag.c)
+// ---------------------------------------------------------------------------
+
+#define AIR_QUEUE_CAP 64
+
+struct air_frame {
+    uint8_t channel;
+    uint8_t len;
+    uint8_t data[OEPL_RADIO_MAX_PKT_LEN];
+};
+
+static struct air_frame s_ap_to_tag[AIR_QUEUE_CAP];
+static int s_a2t_head = 0, s_a2t_tail = 0;
+
+static struct air_frame s_tag_to_ap[AIR_QUEUE_CAP];
+static int s_t2a_head = 0, s_t2a_tail = 0;
+
+static uint32_t s_now_ms = 1000;
+static uint8_t  s_ap_channel = 27;
+static uint8_t  s_tag_channel = 27;
+static int8_t   s_tag_tx_power = 3;
+static int      s_drop_every_n_parts = 0;
+static int      s_part_tx_counter = 0;
+static int      s_drop_next_t2a_pkts = 0;
+static bool     s_drop_avail_data_req = false;
+
+uint32_t g_radio_rx_frames = 0;
+uint32_t g_radio_tx_frames = 0;
+
+// Captured AP events
+static int      s_ap_checkins = 0;
+static int      s_ap_xfer_completes = 0;
+static uint64_t s_ap_last_xfer_ver = 0;
+static uint8_t  s_ap_last_wakeup_reason = 0;
+static uint8_t  s_ap_last_hw_type = 0;
+static uint16_t s_ap_last_vbat = 0;
+static uint8_t  s_ap_last_tx_pwr_enc = 0;
+static uint8_t  s_ap_last_tx_ok_enc = 0;
+static int8_t   s_tag_tx_power_history[8];
+static int      s_tag_tx_power_hist_len = 0;
+
+// Tag staging & OTA mock storage
+static uint8_t  s_img_flash[128 * 1024];
+static uint32_t s_img_size = 0;
+static uint64_t s_img_ver = 0;
+static uint8_t  s_img_type = 0;
+static uint8_t  s_img_lut = 0;
+static bool     s_img_committed = false;
+
+static uint8_t  s_ota_flash[128 * 1024];
+static uint32_t s_ota_size = 0;
+static bool     s_ota_verified = false;
+static bool     s_ota_activated = false;
+
+static int      s_cmd_reboot_calls = 0;
+static int      s_cmd_reset_calls = 0;
+static int      s_cmd_deepsleep_calls = 0;
+static int      s_cmd_led_calls = 0;
+static int      s_cmd_tx_pwr_calls = 0;
+static int8_t   s_last_cmd_tx_pwr = 0;
+static uint8_t  s_last_led_pat[16];
+static size_t   s_last_led_len = 0;
+static bool     s_rf_asleep = false;
+static int      s_rf_sleep_calls = 0;
+static int      s_rf_wake_calls = 0;
+
+// Mock AP block feeder
+static const uint8_t *s_ap_pending_payload = NULL;
+static uint32_t       s_ap_pending_size = 0;
+static uint64_t       s_ap_pending_ver = 0;
+
+static uint8_t s_host_v2_seq = 1;
+static uint32_t s_last_hb_ms = 0;
+static void queue_ap_v2_rx(const uint8_t *wire, size_t len);
+
+static void ap_send_v2_cmd(uint8_t type, const void *pld, size_t len) {
+    uint8_t wire[V2_MAX_FRAME_COBS + 1];
+    size_t wn = v2BuildFrame(type, s_host_v2_seq++, 0, pld, len, wire);
+    oepl_mac_on_uart_bytes(wire, wn);
+}
+
+static void feed_ap_block(uint64_t ver, uint8_t block_id) {
+    if (!s_ap_pending_payload || ver != s_ap_pending_ver) return;
+    uint32_t off = (uint32_t)block_id * OEPL_BLOCK_DATA_SIZE;
+    if (off >= s_ap_pending_size) return;
+    uint32_t rem = s_ap_pending_size - off;
+    uint32_t blk_len = (rem > OEPL_BLOCK_DATA_SIZE) ? OEPL_BLOCK_DATA_SIZE : rem;
+
+    uint8_t pld[sizeof(struct v2DataChunk) + V2_CHUNK_MAX];
+    for (uint32_t pos = 0; pos < blk_len; pos += V2_CHUNK_MAX) {
+        uint32_t n = blk_len - pos;
+        if (n > V2_CHUNK_MAX) n = V2_CHUNK_MAX;
+        struct v2DataChunk *dc = (struct v2DataChunk *)pld;
+        dc->dataVer = ver;
+        dc->offset = off + pos;
+        dc->totalSize = s_ap_pending_size;
+        memcpy(dc->bytes, s_ap_pending_payload + off + pos, n);
+        uint8_t wire[V2_MAX_FRAME_COBS + 1];
+        size_t wn = v2BuildFrame(V2_DATA_CHUNK, s_host_v2_seq++, 0, pld, sizeof(struct v2DataChunk) + n, wire);
+        queue_ap_v2_rx(wire, wn);
+    }
+}
+
+static uint8_t s_uart_acc[V2_MAX_FRAME_COBS];
+static size_t  s_uart_acc_len = 0;
+
+struct pending_v2_rx {
+    uint8_t data[V2_MAX_FRAME_COBS + 1];
+    size_t  len;
+};
+static struct pending_v2_rx s_v2_ack_q[32];
+static int s_v2_ack_head = 0, s_v2_ack_tail = 0;
+
+static void queue_ap_v2_rx(const uint8_t *wire, size_t len) {
+    int next = (s_v2_ack_head + 1) % 32;
+    if (next != s_v2_ack_tail) {
+        memcpy(s_v2_ack_q[s_v2_ack_head].data, wire, len);
+        s_v2_ack_q[s_v2_ack_head].len = len;
+        s_v2_ack_head = next;
+    }
+}
+
+static void drain_ap_v2_rx(void) {
+    while (s_v2_ack_tail != s_v2_ack_head) {
+        struct pending_v2_rx item = s_v2_ack_q[s_v2_ack_tail];
+        s_v2_ack_tail = (s_v2_ack_tail + 1) % 32;
+        oepl_mac_on_uart_bytes(item.data, item.len);
+    }
+}
+
+static void handle_ap_v2_tx(const uint8_t *raw, size_t raw_len) {
+    (void)raw_len;
+    const struct v2Header *h = (const struct v2Header *)raw;
+    const uint8_t *pld = raw + sizeof(struct v2Header);
+    if (h->flags & V2_FLAG_RESPONSE) return;
+
+    // Queue ACK to be delivered asynchronously after v2_poll() returns
+    uint8_t ack[V2_MAX_FRAME_COBS + 1];
+    size_t an = v2BuildFrame(V2_ACK, h->seq, V2_FLAG_RESPONSE, NULL, 0, ack);
+    queue_ap_v2_rx(ack, an);
+
+    if (h->type == V2_CHECKIN) {
+        const struct v2Checkin *ci = (const struct v2Checkin *)pld;
+        struct oepl_avail_data_req adr;
+        memcpy(&adr, ci->adr, sizeof(adr));
+        s_ap_checkins++;
+        s_ap_last_wakeup_reason = adr.wakeupReason;
+        s_ap_last_hw_type = adr.hwType;
+        s_ap_last_vbat = adr.batteryMv;
+        s_ap_last_tx_pwr_enc = adr.reserved[0];
+        s_ap_last_tx_ok_enc = adr.reserved[1];
+    } else if (h->type == V2_DATA_NEEDED) {
+        const struct v2DataNeeded *dn = (const struct v2DataNeeded *)pld;
+        feed_ap_block(dn->dataVer, dn->blockId);
+    } else if (h->type == V2_XFER_COMPLETE) {
+        const struct v2XferEnd *xe = (const struct v2XferEnd *)pld;
+        s_ap_xfer_completes++;
+        s_ap_last_xfer_ver = xe->dataVer;
+    }
+}
+
+// Required oepl_mac HAL symbols
+bool oepl_hal_rf_tx_busy(void) { return false; }
+
+bool oepl_hal_rf_tx(const uint8_t *mpdu, uint8_t len) {
+    if (mpdu[sizeof(struct oepl_mac_frame_normal)] == PKT_BLOCK_PART && s_drop_every_n_parts > 0) {
+        s_part_tx_counter++;
+        if ((s_part_tx_counter % s_drop_every_n_parts) == 0) {
+            return true; // Simulated RF packet loss
+        }
+    }
+    int next = (s_a2t_head + 1) % AIR_QUEUE_CAP;
+    if (next != s_a2t_tail) {
+        s_ap_to_tag[s_a2t_head].channel = s_ap_channel;
+        s_ap_to_tag[s_a2t_head].len = len;
+        memcpy(s_ap_to_tag[s_a2t_head].data, mpdu, len);
+        s_a2t_head = next;
+    }
+    return true;
+}
+
+void oepl_hal_rf_set_channel(uint8_t channel) { s_ap_channel = channel; }
+void oepl_hal_rf_set_tx_power(int8_t dbm) { (void)dbm; }
+void oepl_hal_uart_set_baud(uint32_t baud) { (void)baud; }
+void oepl_hal_uart_flush_rx(void) {}
+
+void oepl_hal_uart_write(const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        uint8_t c = data[i];
+        if (c == 0x00) {
+            if (s_uart_acc_len > 0) {
+                uint8_t raw[V2_MAX_FRAME_RAW];
+                int dec = v2CobsDecode(s_uart_acc, s_uart_acc_len, raw, sizeof(raw));
+                if (dec >= 5 && v2CheckFrame(raw, (size_t)dec)) {
+                    handle_ap_v2_tx(raw, (size_t)dec);
+                }
+                s_uart_acc_len = 0;
+            }
+        } else if (s_uart_acc_len < sizeof(s_uart_acc)) {
+            s_uart_acc[s_uart_acc_len++] = c;
+        }
+    }
+}
+
+uint32_t oepl_hal_millis(void) { return s_now_ms; }
+uint32_t oepl_hal_micros(void) { return s_now_ms * 1000UL; }
+void oepl_hal_delay_ms(uint32_t ms) { s_now_ms += ms; }
+uint8_t oepl_hal_reset_reason(void) { return 0; }
+void oepl_hal_flash_read(uint32_t addr, uint8_t *buf, size_t len) {
+    (void)addr;
+    memset(buf, 0xFF, len);
+}
+void oepl_hal_flash_write(uint32_t addr, const uint8_t *buf, size_t len) {
+    (void)addr;
+    (void)buf;
+    (void)len;
+}
+void oepl_hal_flash_erase_sector(uint32_t addr) { (void)addr; }
+void oepl_hal_wd_clear(void) {}
+void oepl_hal_rf_set_paused(bool paused) { (void)paused; }
+void oepl_hal_reboot(void) {}
+
+// Pump AP while tag polls time/RX
+static void pump_air(void) {
+    if ((s_now_ms - s_last_hb_ms) >= 1000UL) {
+        s_last_hb_ms = s_now_ms;
+        ap_send_v2_cmd(V2_HEARTBEAT, NULL, 0);
+    }
+    drain_ap_v2_rx();
+    while (s_t2a_tail != s_t2a_head) {
+        struct air_frame f = s_tag_to_ap[s_t2a_tail];
+        s_t2a_tail = (s_t2a_tail + 1) % AIR_QUEUE_CAP;
+        if (f.channel == s_ap_channel) {
+            oepl_mac_on_rf_rx(f.data, f.len, -45, 220);
+        }
+    }
+    oepl_mac_poll();
+    drain_ap_v2_rx();
+}
+
+static void flush_ap_v2_events(void) {
+    for (int i = 0; i < 8; i++) {
+        oepl_mac_poll();
+        drain_ap_v2_rx();
+    }
+}
+
+// Tag HAL callbacks
+static void tag_rf_set_channel(uint8_t ch) { s_tag_channel = ch; }
+static void tag_rf_set_tx_power(int8_t dbm) {
+    s_tag_tx_power = dbm;
+    if (s_tag_tx_power_hist_len < 8) {
+        s_tag_tx_power_history[s_tag_tx_power_hist_len++] = dbm;
+    }
+}
+static bool tag_rf_tx_busy(void) { return false; }
+static void tag_rf_sleep(void) { s_rf_asleep = true; s_rf_sleep_calls++; }
+static void tag_rf_wake(void) { s_rf_asleep = false; s_rf_wake_calls++; }
+
+static bool tag_rf_tx(const uint8_t *mpdu, uint8_t len) {
+    assert(!s_rf_asleep);
+    if (s_drop_avail_data_req && len > sizeof(struct oepl_mac_frame_bcast) &&
+        mpdu[sizeof(struct oepl_mac_frame_bcast)] == PKT_AVAIL_DATA_REQ) {
+        return true;
+    }
+    if (s_drop_next_t2a_pkts > 0) {
+        s_drop_next_t2a_pkts--;
+        return true;
+    }
+    int next = (s_t2a_head + 1) % AIR_QUEUE_CAP;
+    if (next != s_t2a_tail) {
+        s_tag_to_ap[s_t2a_head].channel = s_tag_channel;
+        s_tag_to_ap[s_t2a_head].len = len;
+        memcpy(s_tag_to_ap[s_t2a_head].data, mpdu, len);
+        s_t2a_head = next;
+    }
+    pump_air();
+    return true;
+}
+
+static uint8_t tag_rf_rx(uint8_t *mpdu_out, uint8_t max_len, int8_t *rssi_out, uint8_t *lqi_out) {
+    assert(!s_rf_asleep);
+    pump_air();
+    if (s_a2t_tail == s_a2t_head) {
+        s_now_ms += 2;
+        pump_air();
+        return 0;
+    }
+    struct air_frame f = s_ap_to_tag[s_a2t_tail];
+    s_a2t_tail = (s_a2t_tail + 1) % AIR_QUEUE_CAP;
+    if (f.channel != s_tag_channel) return 0;
+    uint8_t n = (f.len > max_len) ? max_len : f.len;
+    memcpy(mpdu_out, f.data, n);
+    if (rssi_out) *rssi_out = -48;
+    if (lqi_out) *lqi_out = 210;
+    return n;
+}
+
+static uint32_t tag_millis(void) { return s_now_ms; }
+static void tag_delay_ms(uint32_t ms) {
+    uint32_t end = s_now_ms + ms;
+    while (s_now_ms < end) {
+        s_now_ms += 5;
+        pump_air();
+    }
+}
+static void tag_wd_clear(void) {}
+static uint16_t tag_get_vbat(void) { return 2980; }
+static int8_t tag_get_temp(void) { return 23; }
+
+static bool tag_stage_begin(uint64_t ver, uint32_t size, uint8_t datatype, uint8_t lut) {
+    assert(s_rf_asleep);
+    s_img_ver = ver;
+    s_img_size = size;
+    s_img_type = datatype;
+    s_img_lut = lut;
+    s_img_committed = false;
+    memset(s_img_flash, 0xFF, sizeof(s_img_flash));
+    return true;
+}
+
+static bool tag_stage_write(uint8_t block_id, const uint8_t *data, uint16_t len) {
+    assert(s_rf_asleep);
+    memcpy(s_img_flash + ((size_t)block_id * OEPL_BLOCK_DATA_SIZE), data, len);
+    return true;
+}
+
+static bool tag_stage_commit(void) {
+    assert(s_rf_asleep);
+    s_img_committed = true;
+    return true;
+}
+
+static bool tag_ota_begin(uint32_t size) {
+    assert(s_rf_asleep);
+    s_ota_size = size;
+    s_ota_verified = false;
+    s_ota_activated = false;
+    memset(s_ota_flash, 0xFF, sizeof(s_ota_flash));
+    return size >= 64 && size <= sizeof(s_ota_flash);
+}
+
+static bool tag_ota_write(uint8_t block_id, const uint8_t *data, uint16_t len) {
+    assert(s_rf_asleep);
+    size_t off = (size_t)block_id * OEPL_BLOCK_DATA_SIZE;
+    if (off + len > sizeof(s_ota_flash)) return false;
+    memcpy(s_ota_flash + off, data, len);
+    if (block_id == 0 && len > 0x08) {
+        s_ota_flash[0x08] = 0xFF; // Simulate held boot byte
+    }
+    return true;
+}
+
+static void mock_ota_read(uint32_t addr, uint32_t len, uint8_t *buf) {
+    memcpy(buf, s_ota_flash + addr, len);
+}
+
+static bool tag_ota_verify(uint32_t size) {
+    assert(s_rf_asleep);
+    s_ota_verified = ota_validate_image(0, size, 0x1141, 0x0243, mock_ota_read);
+    return s_ota_verified;
+}
+
+static void tag_ota_abort(void) { memset(s_ota_flash, 0xFF, sizeof(s_ota_flash)); }
+static void tag_ota_activate(void) { s_ota_activated = true; }
+static void tag_cmd_reboot(void) { s_cmd_reboot_calls++; }
+static void tag_cmd_reset(void) { s_cmd_reset_calls++; }
+static void tag_cmd_deepsleep(void) { s_cmd_deepsleep_calls++; }
+static void tag_cmd_led(const uint8_t *pat, size_t len) {
+    assert(s_rf_asleep);
+    s_cmd_led_calls++;
+    s_last_led_len = (len > sizeof(s_last_led_pat)) ? sizeof(s_last_led_pat) : len;
+    if (pat && s_last_led_len > 0) memcpy(s_last_led_pat, pat, s_last_led_len);
+}
+static void tag_cmd_tx_pwr(int8_t dbm) {
+    assert(s_rf_asleep);
+    s_cmd_tx_pwr_calls++;
+    s_last_cmd_tx_pwr = dbm;
+}
+
+// ap_send_v2_cmd defined above
+
+static void reset_sim(uint8_t ap_ch) {
+    s_a2t_head = s_a2t_tail = 0;
+    s_t2a_head = s_t2a_tail = 0;
+    s_v2_ack_head = s_v2_ack_tail = 0;
+    s_uart_acc_len = 0;
+    s_now_ms = 1000;
+    s_last_hb_ms = s_now_ms;
+    s_ap_channel = ap_ch;
+    s_drop_next_t2a_pkts = 0;
+    s_drop_avail_data_req = false;
+    s_ap_last_tx_ok_enc = 0;
+    s_ap_checkins = 0;
+    s_ap_xfer_completes = 0;
+    s_ap_last_xfer_ver = 0;
+    s_drop_every_n_parts = 0;
+    s_part_tx_counter = 0;
+    s_img_committed = false;
+    s_ota_verified = false;
+    s_ota_activated = false;
+    s_cmd_reboot_calls = s_cmd_reset_calls = s_cmd_deepsleep_calls = s_cmd_led_calls = s_cmd_tx_pwr_calls = 0;
+    s_ap_last_tx_pwr_enc = 0;
+    s_tag_tx_power_hist_len = 0;
+    s_rf_asleep = false;
+    s_rf_sleep_calls = 0;
+    s_rf_wake_calls = 0;
+
+    static const uint8_t ap_mac[8] = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_mac_init(ap_mac, ap_ch, 10);
+    oepl_mac_on_uart_bytes((const uint8_t *)"FRM1", 4);
+    struct v2Hello h = {.protoMajor = V2_PROTO_MAJOR, .protoMinor = V2_PROTO_MINOR, .wantedCaps = 0xFF};
+    ap_send_v2_cmd(V2_HELLO, &h, sizeof(h));
+}
+
+static oepl_tag_hal_t make_hal(void) {
+    oepl_tag_hal_t hal = {
+        .rf_set_channel = tag_rf_set_channel,
+        .rf_set_tx_power = tag_rf_set_tx_power,
+        .rf_tx = tag_rf_tx,
+        .rf_tx_busy = tag_rf_tx_busy,
+        .rf_rx = tag_rf_rx,
+        .rf_sleep = tag_rf_sleep,
+        .rf_wake = tag_rf_wake,
+        .millis = tag_millis,
+        .delay_ms = tag_delay_ms,
+        .watchdog_clear = tag_wd_clear,
+        .get_battery_mv = tag_get_vbat,
+        .get_temperature_c = tag_get_temp,
+        .image_stage_begin = tag_stage_begin,
+        .image_stage_write_block = tag_stage_write,
+        .image_stage_commit = tag_stage_commit,
+        .ota_begin = tag_ota_begin,
+        .ota_write_block = tag_ota_write,
+        .ota_verify = tag_ota_verify,
+        .ota_abort = tag_ota_abort,
+        .ota_activate_and_reboot = tag_ota_activate,
+        .on_cmd_reboot = tag_cmd_reboot,
+        .on_cmd_reset_settings = tag_cmd_reset,
+        .on_cmd_deepsleep = tag_cmd_deepsleep,
+        .on_cmd_led_flash = tag_cmd_led,
+        .on_cmd_set_tx_power = tag_cmd_tx_pwr,
+    };
+    return hal;
+}
+
+// ---------------------------------------------------------------------------
+// Test 1: Pixel mapping across all 4 boards (especially M3Na 250x122 rot)
+// ---------------------------------------------------------------------------
+static void test_pixel_mapping(void) {
+    // M3Na (UC8151 250x122, hwType=0x45 rotate_buffer=3 -> eff_rot=1):
+    // Landscape (sx=0, sy=0) -> StreamingQuantizer dx=127, dy=0 -> p0[15] bit 0 (0x01)
+    // On UC8151, sx=0 is col=249 -> out_idx = 249*16 + 0 = 3984, sy=0 is bit 7 (MSB)
+    assert(epd_oepl_src_index(BOARD_HANSHOW_E31HA, 3984, 4000) == 15);
+    // p0=0x01 (Black at sy=0), p1=0x00 -> DTM1 bit 7 must be 0 (Black), bits 6..0 = 1 (White) -> 0x7F
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31HA, 0, 3984, 0x01, 0x00) == 0x7F);
+    // Red pixel at (sx=249, sy=121): StreamingQuantizer dx=6, dy=249 -> p1[249*16 + 0] bit 1 (0x02)
+    // UC8151 col=0, row_byte=15 (out_idx=15): bit 6 (121 % 8 = 1 -> MSB-1 = 0x40)
+    assert(epd_oepl_src_index(BOARD_HANSHOW_E31HA, 15, 4000) == 249 * 16);
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31HA, 0, 15, 0x00, 0x02) == 0xFF); // White on DTM1, pad bits 1
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31HA, 1, 15, 0x00, 0x02) == 0x40); // Red bit 6 set, pad bits 0
+
+    // XM3Na (SSD1680 2.66" 296x152): sequential, DTM1 (0x24) 0=Black/1=White, DTM2 (0x26) 1=Red/0=Non-red
+    assert(epd_oepl_src_index(BOARD_HANSHOW_E31A, 0, 5624) == 0);
+    assert(epd_oepl_src_index(BOARD_HANSHOW_E31A, 5623, 5624) == 5623);
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31A, 0, 0, 0xF0, 0x00) == 0x0F);
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31A, 0, 0, 0xFF, 0x0F) == 0x0F);
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31A, 1, 0, 0x00, 0xAA) == 0xAA);
+
+    // XL3Na (UC8176): DTM1 0=Black/1=White, DTM2 0=Red/1=Non-red
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31PA, 0, 0, 0xF0, 0x00) == 0x0F);
+    assert(epd_map_oepl_byte(BOARD_HANSHOW_E31PA, 1, 0, 0x00, 0xAA) == 0x55);
+
+    // Endor-0420 (SSD1683): DTM1 0=Black/1=White, DTM2 1=Red/0=Non-red
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0420, 0, 0, 0xF0, 0x00) == 0x0F);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0420, 1, 0, 0x00, 0xAA) == 0xAA);
+
+    // Endor-0750 (1-byte CDI 0x50=0x87): DTM1 0=White/1=Black, DTM2 1=Red/0=Non-red
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750, 0, 0, 0xF0, 0x00) == 0xF0);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750, 0, 0, 0xFF, 0x0F) == 0xF0);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750, 1, 0, 0x00, 0xAA) == 0xAA);
+
+    // Endor-0750-NFC (UC8179 NFC variant): DTM1 0=White/1=Black, DTM2 1=Red/0=Non-red
+    assert(epd_oepl_src_index(BOARD_ENDOR_0750_NFC, 0, 48000) == 0);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750_NFC, 0, 0, 0xF0, 0x00) == 0xF0);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750_NFC, 0, 0, 0xFF, 0x0F) == 0xF0);
+    assert(epd_map_oepl_byte(BOARD_ENDOR_0750_NFC, 1, 0, 0x00, 0xAA) == 0xAA);
+
+    // B&W fast/partial byte mapping (0=Black, 1=White) across all 6 boards
+    assert(epd_map_oepl_bw_byte(BOARD_HANSHOW_E31HA, 3984, 0x01) == 0x7F);
+    assert(epd_map_oepl_bw_byte(BOARD_HANSHOW_E31HA, 15, 0x00) == 0xFF);
+    assert(epd_map_oepl_bw_byte(BOARD_HANSHOW_E31A, 0, 0xF0) == 0x0F);
+    assert(epd_map_oepl_bw_byte(BOARD_HANSHOW_E31PA, 0, 0xF0) == 0x0F);
+    assert(epd_map_oepl_bw_byte(BOARD_ENDOR_0420, 0, 0xF0) == 0x0F);
+    assert(epd_map_oepl_bw_byte(BOARD_ENDOR_0750, 0, 0xF0) == 0x0F);
+    assert(epd_map_oepl_bw_byte(BOARD_ENDOR_0750_NFC, 0, 0xF0) == 0x0F);
+
+    // Refresh mode selection policy
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_DEFAULT, false, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_NO_REPEATS, false, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_NO_REDS, true, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST, true, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_NO_REDS, false, true, 0) == EPD_REFRESH_FAST_BW);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST, false, false, 0) == EPD_REFRESH_FAST_BW);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST, false, true, 0) == EPD_REFRESH_PARTIAL_BW);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST, false, true, EPD_FAST_REFRESH_FULL_INTERVAL - 1U) == EPD_REFRESH_PARTIAL_BW);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST, false, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_NO_REDS, false, false, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+
+    // Fast BWR LUT policy: supported on endor0420, 1bpp fallback to Fast BW, full-OTP every 10 refreshes
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_BWR, true, false, EPD_FAST_REFRESH_FULL_INTERVAL - 1U) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0420, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0750_NFC, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
+
+    printf("PASS: test_pixel_mapping\n");
+}
+
+// ---------------------------------------------------------------------------
+// Test 2: Sleep interval decoding & backoff
+// ---------------------------------------------------------------------------
+static void test_sleep_and_backoff(void) {
+    assert(oepl_decode_next_checkin_sec(0) == 40);
+    assert(oepl_decode_next_checkin_sec(5) == 300);
+    assert(oepl_decode_next_checkin_sec(0x8000 | 120) == 120);
+    assert(oepl_decode_next_checkin_sec(0x8000 | 3) == 5); // clamped min
+
+    assert(oepl_compute_retry_sec(0) == 40);
+    assert(oepl_compute_retry_sec(3) == 5);
+    assert(oepl_compute_retry_sec(5) == 5);
+    assert(oepl_compute_retry_sec(15) == 15);
+    assert(oepl_compute_retry_sec(40) == 40);
+    assert(oepl_compute_retry_sec(41) == 40);
+    assert(oepl_compute_retry_sec(600) == 40);
+
+    assert(oepl_compute_backoff_sec(0) == 40);
+    assert(oepl_compute_backoff_sec(1) == 40);
+    assert(oepl_compute_backoff_sec(2) == 40);
+    assert(oepl_compute_backoff_sec(3) == 40);
+    assert(oepl_compute_backoff_sec(4) == 80);
+    assert(oepl_compute_backoff_sec(5) == 80);
+    assert(oepl_compute_backoff_sec(6) == 80);
+    assert(oepl_compute_backoff_sec(7) == 160);
+    assert(oepl_compute_backoff_sec(8) == 160);
+    assert(oepl_compute_backoff_sec(9) == 160);
+    assert(oepl_compute_backoff_sec(10) == 320);
+    assert(oepl_compute_backoff_sec(11) == 320);
+    assert(oepl_compute_backoff_sec(12) == 320);
+    assert(oepl_compute_backoff_sec(13) == 640);
+    assert(oepl_compute_backoff_sec(14) == 640);
+    assert(oepl_compute_backoff_sec(15) == 640);
+    assert(oepl_compute_backoff_sec(16) == 1280);
+    assert(oepl_compute_backoff_sec(17) == 1280);
+    assert(oepl_compute_backoff_sec(18) == 1280);
+    assert(oepl_compute_backoff_sec(19) == 1800);
+    assert(oepl_compute_backoff_sec(100) == 1800);
+    assert(oepl_compute_backoff_sec(100000) == 1800);
+
+    // Verify nextCheckIn == 0 resets to AP default (40s) even after a custom interval
+    oepl_tag_ctx_t ctx;
+    static const uint8_t mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x03};
+    oepl_tag_init(&ctx, mac, 0x63, 0x0100, 0x02, 27, mac, 0ULL);
+    assert(ctx.last_checkin_sec == 40);
+
+    reset_sim(20);
+    oepl_tag_hal_t hal = make_hal();
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_init(&ctx, mac, 0x63, 0x0100, 0x02, 20, NULL, 0ULL);
+
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, mac, 8);
+    sp.dataType = DATATYPE_NOUPDATE;
+    sp.nextCheckin = 0x8005;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_FIRSTBOOT, block_buf);
+    assert(r.checked_in);
+    assert(r.next_checkin_sec == 5);
+    assert(ctx.last_checkin_sec == 5);
+
+    struct v2CancelPending cp;
+    memset(&cp, 0, sizeof(cp));
+    memcpy(cp.mac, mac, 8);
+    ap_send_v2_cmd(V2_CANCEL_PENDING, &cp, sizeof(cp));
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(r.checked_in);
+    assert(r.next_checkin_sec == 40);
+    assert(ctx.last_checkin_sec == 40);
+
+    printf("PASS: test_sleep_and_backoff\n");
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: Full RF loopback against oepl_mac.c (scan + multi-block + packet loss)
+// ---------------------------------------------------------------------------
+static void test_rf_loopback_with_ap(void) {
+    reset_sim(20); // AP on non-default channel 20 to verify scan
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x03};
+
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0100, 0x02, 0, NULL, 0);
+
+    // 1. Cold boot scan -> finds AP on ch 20, receives NOUPDATE
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_FIRSTBOOT, block_buf);
+    assert(r.checked_in);
+    assert(!r.image_updated);
+    assert(ctx.ap_linked && ctx.channel == 20);
+    assert(s_ap_last_hw_type == 0x63);
+    assert(s_ap_last_vbat == 2980);
+
+    // 2. Queue a 9,500-byte (3-block) RAW_2BPP image and simulate dropping every 5th PKT_BLOCK_PART
+    s_rf_asleep = false;
+    uint8_t img[9500];
+    for (size_t i = 0; i < sizeof(img); i++) {
+        img[i] = (uint8_t)((i * 37U) ^ 0x5AU);
+    }
+    s_ap_pending_payload = img;
+    s_ap_pending_size = sizeof(img);
+    s_ap_pending_ver = 0x1122334455667788ULL;
+    s_drop_every_n_parts = 5;
+
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = s_ap_pending_size;
+    sp.dataType = DATATYPE_IMG_RAW_2BPP;
+    sp.dataTypeArg = EPD_LUT_FAST;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(r.image_updated);
+    assert(s_img_committed);
+    assert(s_img_ver == s_ap_pending_ver);
+    assert(s_img_size == sizeof(img));
+    assert(s_img_type == DATATYPE_IMG_RAW_2BPP);
+    assert(s_img_lut == EPD_LUT_FAST);
+    assert(memcmp(s_img_flash, img, sizeof(img)) == 0);
+    assert(s_ap_xfer_completes == 1);
+    assert(s_ap_last_xfer_ver == s_ap_pending_ver);
+
+    // 3. Re-queue same dataVer -> tag still refreshes display and ACKs AP
+    s_rf_asleep = false;
+    s_img_committed = false;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(r.image_updated);
+    assert(s_img_committed);
+    assert(s_ap_xfer_completes == 2);
+
+    // 4. Queue CMD_DO_LEDFLASH with 12-byte pattern
+    s_rf_asleep = false;
+    uint8_t led_pat[12] = {1, 255, 4, 2, 1, 2, 3, 1, 0, 0, 0, 2};
+    s_ap_pending_payload = led_pat;
+    s_ap_pending_size = sizeof(led_pat);
+    s_ap_pending_ver = 0xC0DE000400000001ULL;
+    s_drop_every_n_parts = 0;
+
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = sizeof(led_pat);
+    sp.dataType = DATATYPE_COMMAND_DATA;
+    sp.dataTypeArg = CMD_DO_LEDFLASH;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_NFC, block_buf);
+    assert(r.checked_in);
+    assert(s_ap_last_wakeup_reason == WAKEUP_REASON_NFC);
+    assert(s_cmd_led_calls == 1);
+    assert(s_last_led_len == 12);
+    assert(memcmp(s_last_led_pat, led_pat, 12) == 0);
+
+    // 5. Queue CMD_DO_DEEPSLEEP (0-byte inline command)
+    s_rf_asleep = false;
+    s_ap_pending_payload = NULL;
+    s_ap_pending_size = 0;
+    sp.dataVer = 0xC0DE000300000002ULL;
+    sp.dataSize = 0;
+    sp.dataTypeArg = CMD_DO_DEEPSLEEP;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(r.deepsleep_requested);
+    assert(s_cmd_deepsleep_calls == 1);
+
+    printf("PASS: test_rf_loopback_with_ap\n");
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: Dual-bank OTA image validation + over-the-air streaming
+// ---------------------------------------------------------------------------
+static void build_fake_telink_fw(uint8_t *buf, uint32_t total_size, uint16_t mfr, uint16_t img_type) {
+    memset(buf, 0xAA, total_size);
+    buf[0x06] = 0x5D;
+    buf[0x07] = 0x02;
+    buf[0x08] = 0x4B; // 'K'
+    buf[0x09] = 0x4E; // 'N'
+    buf[0x0A] = 0x4C; // 'L'
+    buf[0x0B] = 0x54; // 'T'
+    buf[0x12] = (uint8_t)(mfr & 0xFF);
+    buf[0x13] = (uint8_t)(mfr >> 8);
+    buf[0x14] = (uint8_t)(img_type & 0xFF);
+    buf[0x15] = (uint8_t)(img_type >> 8);
+    buf[0x18] = (uint8_t)(total_size & 0xFF);
+    buf[0x19] = (uint8_t)((total_size >> 8) & 0xFF);
+    buf[0x1A] = (uint8_t)((total_size >> 16) & 0xFF);
+    buf[0x1B] = (uint8_t)((total_size >> 24) & 0xFF);
+
+    uint32_t crc = ota_crc32_update(0xFFFFFFFFUL, buf, total_size - 4U);
+    buf[total_size - 4] = (uint8_t)(crc & 0xFF);
+    buf[total_size - 3] = (uint8_t)((crc >> 8) & 0xFF);
+    buf[total_size - 2] = (uint8_t)((crc >> 16) & 0xFF);
+    buf[total_size - 1] = (uint8_t)((crc >> 24) & 0xFF);
+}
+
+static void test_ota_validation_and_stream(void) {
+    reset_sim(27);
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x04};
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0100, 0x00, 27, NULL, 0);
+
+    uint8_t fw[5120];
+    build_fake_telink_fw(fw, sizeof(fw), 0x1141, 0x0243);
+
+    // Wrong board IMAGE_TYPE must fail verification and NOT activate
+    uint8_t bad_fw[5120];
+    build_fake_telink_fw(bad_fw, sizeof(bad_fw), 0x1141, 0x0231);
+    s_ap_pending_payload = bad_fw;
+    s_ap_pending_size = sizeof(bad_fw);
+    s_ap_pending_ver = 0xF0000001ULL;
+
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = sizeof(bad_fw);
+    sp.dataType = DATATYPE_FW_UPDATE;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(!s_ota_verified);
+    assert(!s_ota_activated);
+
+    // Valid firmware must pass verification with byte 0x08 held at 0xFF and activate
+    s_rf_asleep = false;
+    s_ap_pending_payload = fw;
+    s_ap_pending_size = sizeof(fw);
+    s_ap_pending_ver = 0xF0000002ULL;
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = sizeof(fw);
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(s_ota_verified);
+    assert(s_ota_activated);
+    assert(s_ota_flash[0x08] == 0xFF); // Held until activation
+
+    printf("PASS: test_ota_validation_and_stream\n");
+}
+
+struct mem_writer {
+    uint8_t *buf;
+    size_t   cap;
+    size_t   len;
+};
+
+static bool mem_write_cb(void *ctx, const uint8_t *data, uint16_t len) {
+    struct mem_writer *w = (struct mem_writer *)ctx;
+    if (w->len + len > w->cap) return false;
+    memcpy(w->buf + w->len, data, len);
+    w->len += len;
+    return true;
+}
+
+static int mem_read_cb(void *ctx, uint32_t offset, uint8_t *buf, uint16_t len) {
+    const uint8_t *src = (const uint8_t *)ctx;
+    memcpy(buf, src + offset, len);
+    return (int)len;
+}
+
+static void test_g5_compression_and_rf_loopback(void) {
+    // Build a realistic 800x480 BWR UI pattern (96,000 B raw)
+    enum { W = 800, H = 480, ROW_B = W / 8, PLANE_B = ROW_B * H };
+    uint8_t *p0 = (uint8_t *)calloc(1, PLANE_B);
+    uint8_t *p1 = (uint8_t *)calloc(1, PLANE_B);
+    assert(p0 && p1);
+
+    for (int y = 0; y < H; y++) {
+        if (y == 40 || y == 41 || y == 440) {
+            memset(p0 + y * ROW_B, 0xFF, ROW_B);
+        } else if (y >= 80 && y < 240) {
+            for (int x = 4; x < 40; x++) {
+                p0[y * ROW_B + x] = (uint8_t)((y & 4) ? 0xAA : 0x55);
+            }
+        }
+        if (y >= 260 && y < 380) {
+            memset(p1 + y * ROW_B + 50, 0xFF, 30);
+        }
+    }
+
+    uint8_t *comp = (uint8_t *)malloc(PLANE_B * 2U);
+    assert(comp);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = OEPL_G5_FLAG_2BPP;
+    hdr.width = W;
+    hdr.height = H;
+
+    struct mem_writer mw = {comp + sizeof(hdr), PLANE_B * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (int y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + y * ROW_B));
+    uint32_t p0_sz = 0;
+    assert(oepl_g5_enc_finish(&enc, &p0_sz));
+    hdr.p0_comp_size = p0_sz;
+
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (int y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + y * ROW_B));
+    uint32_t p1_sz = 0;
+    assert(oepl_g5_enc_finish(&enc, &p1_sz));
+    hdr.p1_comp_size = p1_sz;
+
+    memcpy(comp, &hdr, sizeof(hdr));
+    uint32_t comp_total = (uint32_t)sizeof(hdr) + p0_sz + p1_sz;
+    assert(comp_total < 8192U); // Should compress 96 KB -> a few KB
+
+    // Deliver compressed G5 payload over full RF loopback with packet loss
+    reset_sim(27);
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x05};
+    oepl_tag_init(&ctx, tag_mac, 0x36, 0x0101, CAP_NFC_WAKE | CAP_SUPPORTS_COMPRESSION, 27, NULL, 0);
+
+    s_ap_pending_payload = comp;
+    s_ap_pending_size = comp_total;
+    s_ap_pending_ver = 0x6531000000000001ULL;
+    s_drop_every_n_parts = 7;
+
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = comp_total;
+    sp.dataType = DATATYPE_IMG_G5;
+    sp.dataTypeArg = EPD_LUT_DEFAULT;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(r.image_updated);
+    assert(s_img_committed);
+    assert(s_img_type == DATATYPE_IMG_G5);
+    assert(s_img_size == comp_total);
+
+    // Decode staged s_img_flash and verify exact pixel-for-pixel match
+    oepl_g5_header_t rx_hdr;
+    memcpy(&rx_hdr, s_img_flash, sizeof(rx_hdr));
+    assert(oepl_g5_header_valid(&rx_hdr, s_img_size, W, H));
+
+    oepl_g5_dec_t dec0, dec1;
+    assert(oepl_g5_dec_init(&dec0, W, H, sizeof(rx_hdr), rx_hdr.p0_comp_size, mem_read_cb, s_img_flash));
+    assert(oepl_g5_dec_init(&dec1, W, H, sizeof(rx_hdr) + rx_hdr.p0_comp_size, rx_hdr.p1_comp_size, mem_read_cb, s_img_flash));
+    for (int y = 0; y < H; y++) {
+        const uint8_t *r0 = NULL;
+        const uint8_t *r1 = NULL;
+        assert(oepl_g5_dec_next_row(&dec0, &r0));
+        assert(oepl_g5_dec_next_row(&dec1, &r1));
+        assert(memcmp(r0, p0 + y * ROW_B, ROW_B) == 0);
+        assert(memcmp(r1, p1 + y * ROW_B, ROW_B) == 0);
+    }
+
+    free(comp);
+    free(p0);
+    free(p1);
+    printf("PASS: test_g5_compression_and_rf_loopback (96000B -> %uB)\n", comp_total);
+
+    // Also verify 152x296 (XM3Na 2.66" BWR, 5624 B per plane) G5 encode/decode round-trip
+    {
+        enum { W266 = 152, H266 = 296, ROW266 = W266 / 8, PLANE266 = ROW266 * H266 };
+        uint8_t *p0_266 = (uint8_t *)calloc(1, PLANE266);
+        uint8_t *p1_266 = (uint8_t *)calloc(1, PLANE266);
+        assert(p0_266 && p1_266);
+        for (int y = 0; y < H266; y++) {
+            if (y == 24 || y == 124) memset(p0_266 + y * ROW266, 0xFF, ROW266);
+            if (y >= 150 && y < 220) memset(p1_266 + y * ROW266 + 4, 0xAA, 8);
+        }
+        uint8_t *c266 = (uint8_t *)malloc(PLANE266 * 2U);
+        assert(c266);
+        oepl_g5_header_t h266;
+        memset(&h266, 0, sizeof(h266));
+        h266.magic[0] = OEPL_G5_MAGIC_0;
+        h266.magic[1] = OEPL_G5_MAGIC_1;
+        h266.flags = OEPL_G5_FLAG_2BPP;
+        h266.width = W266;
+        h266.height = H266;
+        struct mem_writer mw266 = {c266 + sizeof(h266), PLANE266 * 2U - sizeof(h266), 0};
+        oepl_g5_enc_t enc266;
+        uint32_t p0_sz266 = 0, p1_sz266 = 0;
+        assert(oepl_g5_enc_init(&enc266, W266, H266, mem_write_cb, &mw266));
+        for (int y = 0; y < H266; y++) assert(oepl_g5_enc_push_row(&enc266, p0_266 + y * ROW266));
+        assert(oepl_g5_enc_finish(&enc266, &p0_sz266));
+        h266.p0_comp_size = p0_sz266;
+        assert(oepl_g5_enc_init(&enc266, W266, H266, mem_write_cb, &mw266));
+        for (int y = 0; y < H266; y++) assert(oepl_g5_enc_push_row(&enc266, p1_266 + y * ROW266));
+        assert(oepl_g5_enc_finish(&enc266, &p1_sz266));
+        h266.p1_comp_size = p1_sz266;
+        uint32_t tot266 = (uint32_t)sizeof(h266) + p0_sz266 + p1_sz266;
+        memcpy(c266, &h266, sizeof(h266));
+        assert(tot266 < PLANE266 * 2U);
+        assert(oepl_g5_header_valid(&h266, tot266, W266, H266));
+
+        oepl_g5_dec_t d0, d1;
+        assert(oepl_g5_dec_init(&d0, W266, H266, sizeof(h266), h266.p0_comp_size, mem_read_cb, c266));
+        assert(oepl_g5_dec_init(&d1, W266, H266, sizeof(h266) + h266.p0_comp_size, h266.p1_comp_size, mem_read_cb, c266));
+        for (int y = 0; y < H266; y++) {
+            const uint8_t *r0 = NULL;
+            const uint8_t *r1 = NULL;
+            assert(oepl_g5_dec_next_row(&d0, &r0));
+            assert(oepl_g5_dec_next_row(&d1, &r1));
+            assert(memcmp(r0, p0_266 + y * ROW266, ROW266) == 0);
+            assert(memcmp(r1, p1_266 + y * ROW266, ROW266) == 0);
+        }
+        free(c266);
+        free(p0_266);
+        free(p1_266);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: Real epd_cache.c append-only rotating partitions + dataVer cache hit
+// ---------------------------------------------------------------------------
+struct mock_nor_flash {
+    uint8_t *mem;
+    uint32_t size;
+    uint32_t erases;
+};
+
+static void nor_read_cb(void *ctx, uint32_t addr, uint32_t len, uint8_t *buf) {
+    struct mock_nor_flash *f = (struct mock_nor_flash *)ctx;
+    assert(addr + len <= f->size);
+    memcpy(buf, f->mem + addr, len);
+}
+
+static void nor_write_cb(void *ctx, uint32_t addr, uint32_t len, const uint8_t *buf) {
+    struct mock_nor_flash *f = (struct mock_nor_flash *)ctx;
+    assert(addr + len <= f->size);
+    for (uint32_t i = 0; i < len; i++) {
+        // Real NOR flash can only clear bits (1 -> 0) without an erase
+        assert((f->mem[addr + i] & buf[i]) == buf[i]);
+        f->mem[addr + i] &= buf[i];
+    }
+}
+
+static void nor_erase_cb(void *ctx, uint32_t sector_addr) {
+    struct mock_nor_flash *f = (struct mock_nor_flash *)ctx;
+    assert((sector_addr & 0xFFFUL) == 0UL);
+    assert(sector_addr + 4096UL <= f->size);
+    memset(f->mem + sector_addr, 0xFF, 4096UL);
+    f->erases++;
+}
+
+static epd_cache_ctx_t s_real_cache;
+static struct mock_nor_flash s_nor_internal;
+static uint8_t s_nor_mem_128k[128 * 1024];
+static int s_real_cache_hits = 0;
+static uint32_t s_real_displayed_addr = 0;
+static uint32_t s_real_displayed_size = 0;
+
+static bool real_cache_hit_cb(uint64_t ver, uint32_t size, uint8_t datatype, uint8_t lut) {
+    assert(s_rf_asleep);
+    (void)lut;
+    uint32_t addr = 0;
+    if (epd_cache_find(&s_real_cache, ver, size, datatype, &addr)) {
+        s_real_cache_hits++;
+        s_real_displayed_addr = addr;
+        s_real_displayed_size = size;
+        return true;
+    }
+    return false;
+}
+
+static bool real_cache_begin_cb(uint64_t ver, uint32_t size, uint8_t datatype, uint8_t lut) {
+    assert(s_rf_asleep);
+    return epd_cache_stage_begin(&s_real_cache, ver, size, datatype, lut, NULL);
+}
+
+static bool real_cache_write_cb(uint8_t block_id, const uint8_t *data, uint16_t len) {
+    assert(s_rf_asleep);
+    return epd_cache_stage_write_block(&s_real_cache, block_id, data, len);
+}
+
+static bool real_cache_commit_cb(void) {
+    assert(s_rf_asleep);
+    if (!epd_cache_stage_commit(&s_real_cache)) return false;
+    s_real_displayed_addr = s_real_cache.pending_data_addr;
+    s_real_displayed_size = s_real_cache.pending_hdr.data_size;
+    return true;
+}
+
+static void test_rotating_cache_slots(void) {
+    reset_sim(27);
+    memset(s_nor_mem_128k, 0xFF, sizeof(s_nor_mem_128k));
+    s_nor_internal.mem = s_nor_mem_128k;
+    s_nor_internal.size = sizeof(s_nor_mem_128k);
+    s_nor_internal.erases = 0;
+    s_real_cache_hits = 0;
+
+    // 4 x 32 KB rotating partitions (1 active + up to 3 locked)
+    epd_cache_init(&s_real_cache, 0x00000UL, 32768UL, 4U,
+                   nor_read_cb, nor_write_cb, nor_erase_cb, &s_nor_internal);
+
+    oepl_tag_hal_t hal = make_hal();
+    hal.image_cache_hit = real_cache_hit_cb;
+    hal.image_stage_begin = real_cache_begin_cb;
+    hal.image_stage_write_block = real_cache_write_cb;
+    hal.image_stage_commit = real_cache_commit_cb;
+
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x06};
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0101, CAP_SUPPORTS_COMPRESSION, 27, NULL, 0);
+
+    // Push 3 x 10 KB compressed images -> all 3 MUST append into Partition 0 with ONLY 1 partition erase (8 sectors)!
+    uint8_t img_a[10000], img_b[10000], img_c[10000], img_d[10000];
+    for (int i = 0; i < 10000; i++) {
+        img_a[i] = (uint8_t)((i * 13 + 1) & 0xFF);
+        img_b[i] = (uint8_t)((i * 29 + 2) & 0xFF);
+        img_c[i] = (uint8_t)((i * 47 + 3) & 0xFF);
+        img_d[i] = (uint8_t)((i * 61 + 4) & 0xFF);
+    }
+
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataSize = 10000;
+    sp.dataType = DATATYPE_IMG_G5;
+    sp.ttlMin = 10;
+
+    const uint8_t *first_batch[3] = {img_a, img_b, img_c};
+    for (int k = 0; k < 3; k++) {
+        s_rf_asleep = false;
+        s_ap_pending_payload = first_batch[k];
+        s_ap_pending_size = 10000;
+        s_ap_pending_ver = 0xCA000001ULL + (uint64_t)k;
+        sp.dataVer = s_ap_pending_ver;
+        ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+        oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.image_updated);
+    }
+    assert(s_nor_internal.erases == 8U); // Partition 0 erased ONCE (8 x 4KB = 32KB), 0 erases for appends!
+    assert(s_real_cache.active_part == 0U);
+    // Verify Telink ROM boot_guard at +0x08 of Partition 0 is strictly 0x00000000
+    assert(s_nor_mem_128k[8] == 0 && s_nor_mem_128k[9] == 0 &&
+           s_nor_mem_128k[10] == 0 && s_nor_mem_128k[11] == 0);
+
+    // 4th 10 KB image won't fit in Partition 0 (3*10024 + 64 = 30136, remaining 2632 < 10024)
+    // -> must lock Partition 0 and rotate to Partition 1!
+    s_rf_asleep = false;
+    s_ap_pending_payload = img_d;
+    s_ap_pending_ver = 0xCA000004ULL;
+    sp.dataVer = s_ap_pending_ver;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.image_updated);
+    assert(s_real_cache.active_part == 1U);
+    assert(s_nor_internal.erases == 16U);
+    const epd_part_hdr_t *p0_hdr = (const epd_part_hdr_t *)(s_nor_mem_128k + 0);
+    const epd_part_hdr_t *p1_hdr = (const epd_part_hdr_t *)(s_nor_mem_128k + 32768);
+    assert(p0_hdr->state == EPD_PART_STATE_LOCKED);
+    assert(p1_hdr->state == EPD_PART_STATE_ACTIVE);
+
+    // Re-push img_a (sitting inside LOCKED Partition 0!) -> cache hit, 0 RF downloads, 0 erases!
+    s_rf_asleep = false;
+    s_ap_pending_payload = NULL;
+    s_ap_pending_ver = 0xCA000001ULL;
+    sp.dataVer = s_ap_pending_ver;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.image_updated);
+    assert(s_real_cache_hits == 1);
+    assert(s_nor_internal.erases == 16U);
+    assert(s_real_displayed_size == 10000U);
+    assert(memcmp(s_nor_mem_128k + s_real_displayed_addr, img_a, 10000) == 0);
+
+    // Re-pushing the exact same current_ver still refreshes from cache without downloading
+    s_rf_asleep = false;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.image_updated);
+    assert(s_real_cache_hits == 2);
+    assert(s_nor_internal.erases == 16U);
+
+    // Fill partitions 1, 2, 3 with 12 KB images and wrap back to evict oldest locked Partition 0!
+    uint8_t img_big[12000];
+    memset(img_big, 0x5A, sizeof(img_big));
+    for (int k = 0; k < 6; k++) {
+        s_rf_asleep = false;
+        s_ap_pending_payload = img_big;
+        s_ap_pending_size = sizeof(img_big);
+        s_ap_pending_ver = 0xCB000001ULL + (uint64_t)k;
+        sp.dataSize = sizeof(img_big);
+        sp.dataVer = s_ap_pending_ver;
+        ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.image_updated);
+    }
+    // P1 holds 10KB+12KB, P2 holds 2x12KB, P3 holds 2x12KB, 6th 12KB image evicts oldest locked P0!
+    assert(s_real_cache.active_part == 0U);
+    assert(!epd_cache_find(&s_real_cache, 0xCA000001ULL, 10000U, DATATYPE_IMG_G5, NULL));
+
+    // Cold reboot recovery + dirty-tail power-loss safety:
+    // Simulate crashed download in Partition 0 (write 128 non-FF bytes at active_write_off without commit)
+    uint32_t dirty_addr = s_real_cache.active_write_off;
+    uint8_t dirty[128];
+    memset(dirty, 0x11, sizeof(dirty));
+    nor_write_cb(&s_nor_internal, dirty_addr, sizeof(dirty), dirty);
+    // Re-init cache from cold boot (scanned = false)
+    epd_cache_init(&s_real_cache, 0x00000UL, 32768UL, 4U,
+                   nor_read_cb, nor_write_cb, nor_erase_cb, &s_nor_internal);
+    uint32_t new_addr = 0;
+    assert(epd_cache_stage_begin(&s_real_cache, 0xCC000001ULL, 1024U, DATATYPE_IMG_G5, 0, &new_addr));
+    // Dirty tail forced rotation to oldest locked Partition 1 instead of overwriting non-0xFF flash!
+    assert(s_real_cache.active_part == 1U);
+    assert(epd_cache_stage_write_block(&s_real_cache, 0U, img_big, 1024U));
+    assert(epd_cache_stage_commit(&s_real_cache));
+    assert(epd_cache_find(&s_real_cache, 0xCC000001ULL, 1024U, DATATYPE_IMG_G5, &new_addr));
+
+    // Also verify 16 x 128 KB external flash layout (2 MB)
+    uint8_t *ext_mem = (uint8_t *)malloc(2U * 1024U * 1024U);
+    assert(ext_mem);
+    memset(ext_mem, 0xFF, 2U * 1024U * 1024U);
+    struct mock_nor_flash nor_ext = {ext_mem, 2U * 1024U * 1024U, 0};
+    epd_cache_ctx_t ext_cache;
+    epd_cache_init(&ext_cache, 0x000000UL, 128U * 1024U, 16U,
+                   nor_read_cb, nor_write_cb, nor_erase_cb, &nor_ext);
+    for (int k = 0; k < 17; k++) {
+        uint32_t addr = 0;
+        // 96 KB image per partition -> 1 per 128 KB partition -> forces 17th to evict Partition 0
+        assert(epd_cache_stage_begin(&ext_cache, 0xDD000001ULL + (uint64_t)k, 96000U, DATATYPE_IMG_RAW_2BPP, 0, &addr));
+        assert(epd_cache_stage_commit(&ext_cache));
+    }
+    assert(ext_cache.active_part == 0U);
+    assert(!epd_cache_find(&ext_cache, 0xDD000001ULL, 96000U, DATATYPE_IMG_RAW_2BPP, NULL));
+    assert(epd_cache_find(&ext_cache, 0xDD000002ULL, 96000U, DATATYPE_IMG_RAW_2BPP, NULL));
+    free(ext_mem);
+
+    printf("PASS: test_rotating_cache_slots\n");
+}
+
+static void test_tx_power_command_and_reporting(void) {
+    reset_sim(27);
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x09};
+    static const uint8_t ap_mac[8] = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0100, 0x00, 27, ap_mac, 0);
+    assert(ctx.last_rssi == 0);
+    assert(ctx.last_lqi == 0);
+    assert(ctx.baseline_tx_dbm == 3);
+
+    // 1. Send CMD_DO_SET_TX_POWER (+8 dBm)
+    uint8_t pwr_pld[1] = {(uint8_t)8};
+    s_ap_pending_payload = pwr_pld;
+    s_ap_pending_size = sizeof(pwr_pld);
+    s_ap_pending_ver = 0xC0DE000600000001ULL;
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = sizeof(pwr_pld);
+    sp.dataType = DATATYPE_COMMAND_DATA;
+    sp.dataTypeArg = CMD_DO_SET_TX_POWER;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(s_cmd_tx_pwr_calls == 1);
+    assert(s_last_cmd_tx_pwr == 8);
+    assert(ctx.baseline_tx_dbm == 8);
+    assert(s_ap_last_tx_pwr_enc == (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + 3));
+    assert(ctx.last_rssi == -48);
+    assert(ctx.last_lqi == 210);
+
+    // 2. Next cycle: attempt 0 uses +8 dBm and reports +8 dBm
+    s_rf_asleep = false;
+    s_tag_tx_power_hist_len = 0;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(r.checked_in);
+    assert(s_tag_tx_power_hist_len >= 1 && s_tag_tx_power_history[0] == 8);
+    assert(s_ap_last_tx_pwr_enc == (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + 8));
+
+    // 3. Configure baseline 0 dBm, then simulate missed check-in -> attempt 0 uses 0 dBm, attempt 1 uses +10 dBm
+    oepl_tag_set_tx_power(&ctx, 0);
+    s_ap_channel = 11; // mismatch so AP ignores check-in
+    s_rf_asleep = false;
+    s_tag_tx_power_hist_len = 0;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(!r.checked_in);
+    assert(s_tag_tx_power_hist_len == 2);
+    assert(s_tag_tx_power_history[0] == 0);
+    assert(s_tag_tx_power_history[1] == 10);
+
+    printf("PASS: test_tx_power_command_and_reporting\n");
+}
+
+static void test_tx_success_rate_tracking(void) {
+    reset_sim(27);
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x10};
+    static const uint8_t ap_mac[8] = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0106, 0x00, 27, ap_mac, 0);
+
+    // 1. Cold boot: no completed samples yet -> -1 and reserved[1] == 0 on first check-in
+    assert(oepl_tag_tx_success_pct(&ctx) == -1);
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_BOOT, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(s_ap_last_tx_ok_enc == 0U);
+    assert(ctx.tx_sample_cnt == 1U);
+    assert(oepl_tag_tx_success_pct(&ctx) == 100);
+
+    // 2. Second check-in reports 100% (encoded as 101)
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(s_ap_last_tx_ok_enc == (uint8_t)(OEPL_ADR_TX_SUCCESS_OFFSET + 100));
+    assert(ctx.tx_sample_cnt == 2U);
+
+    // 3. Drop attempt 0 of check-in -> attempt 1 reports 2/3 (67%), then succeeds -> 3/4 (75%)
+    s_rf_asleep = false;
+    s_drop_next_t2a_pkts = 1;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in);
+    assert(s_ap_last_tx_ok_enc == (uint8_t)(OEPL_ADR_TX_SUCCESS_OFFSET + 67));
+    assert(ctx.tx_sample_cnt == 4U);
+    assert(oepl_tag_tx_success_pct(&ctx) == 75);
+
+    // 4. Full missed check-in cycle (2 failed attempts) -> 3/6 (50%)
+    s_rf_asleep = false;
+    s_drop_next_t2a_pkts = 2;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(!r.checked_in);
+    assert(ctx.tx_sample_cnt == 6U);
+    assert(oepl_tag_tx_success_pct(&ctx) == 50);
+
+    // 5. Sliding 64-sample window evicts old failures after 64 consecutive successes
+    for (int i = 0; i < 64; i++) {
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.checked_in);
+    }
+    assert(ctx.tx_sample_cnt == 64U);
+    assert(oepl_tag_tx_success_pct(&ctx) == 100);
+
+    // 6. Setting SAME TX power does NOT reset; changing TX power DOES reset
+    oepl_tag_set_tx_power(&ctx, 3);
+    assert(ctx.tx_sample_cnt == 64U);
+    oepl_tag_set_tx_power(&ctx, 6);
+    assert(ctx.tx_sample_cnt == 0U);
+    assert(oepl_tag_tx_success_pct(&ctx) == -1);
+
+    // 7. Channel change via scan resets window, while same-channel re-scan preserves it
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && ctx.tx_sample_cnt == 1U);
+    ctx.force_scan = true;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && ctx.channel == 27 && ctx.tx_sample_cnt == 2U);
+
+    // Switch AP to channel 15 and force scan -> channel changes, stats reset before check-in TX
+    s_ap_channel = 15;
+    oepl_hal_rf_set_channel(15);
+    struct v2SetConfig sc = {15, V2_NO_SUBGHZ_CHANNEL, 10, 0, 0, 0};
+    ap_send_v2_cmd(V2_SET_CONFIG, &sc, sizeof(sc));
+    ctx.force_scan = true;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && ctx.channel == 15);
+    assert(s_ap_last_tx_ok_enc == 0U);  // reset on channel change before sending AVAIL_DATA_REQ
+    assert(ctx.tx_sample_cnt == 1U);    // then recorded this successful check-in
+
+    printf("PASS: test_tx_success_rate_tracking\n");
+}
+
+static void test_missed_checkin_and_scan_recovery(void) {
+    oepl_tag_hal_t hal = make_hal();
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    // Subtest A: Fast 15s tag retries at 15s for >300s, then scans and finds AP on new channel 15
+    {
+        reset_sim(27);
+        oepl_tag_ctx_t ctx;
+        static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x11};
+        oepl_tag_init(&ctx, tag_mac, 0x63, 0x0107, 0x02, 27, NULL, 0ULL);
+
+        struct v2SetPending sp = {0};
+        memcpy(sp.mac, tag_mac, 8);
+        sp.dataType = DATATYPE_NOUPDATE;
+        sp.nextCheckin = 0x800F; // 15s
+        sp.ttlMin = 10;
+        ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+        oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_FIRSTBOOT, block_buf);
+        assert(r.checked_in);
+        assert(r.next_checkin_sec == 15);
+        assert(ctx.last_checkin_sec == 15);
+        assert(ctx.ap_linked && ctx.channel == 27);
+
+        // Move AP to channel 15
+        s_ap_channel = 15;
+        oepl_hal_rf_set_channel(15);
+        struct v2SetConfig sc = {15, V2_NO_SUBGHZ_CHANNEL, 10, 0, 0, 0};
+        ap_send_v2_cmd(V2_SET_CONFIG, &sc, sizeof(sc));
+
+        // 21 timed cycles: offline_sec reaches 20 * 15 = 300s (not > 300s yet), stays linked on ch 27
+        for (int i = 0; i < 21; i++) {
+            s_rf_asleep = false;
+            r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+            assert(!r.checked_in);
+            assert(ctx.ap_linked);
+            assert(ctx.channel == 27);
+            assert(r.next_checkin_sec == 15);
+            assert(ctx.pending_offline_sec == 15);
+            assert(ctx.offline_sec == (uint32_t)(i * 15));
+            assert(ctx.scan_misses == 0);
+        }
+
+        // Cycle 22 (t = 315s > 300s): enters AP scanning mode, finds AP on ch 15, and checks in
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.checked_in);
+        assert(ctx.ap_linked);
+        assert(ctx.channel == 15);
+        assert(ctx.offline_sec == 0);
+        assert(ctx.pending_offline_sec == 0);
+        assert(ctx.scan_misses == 0);
+        assert(ctx.missed_checkins == 0);
+    }
+
+    // Subtest B: Slow 600s tag caps retry at 40s for >300s, then enters scan mode with 3x tiered backoff
+    {
+        reset_sim(27);
+        oepl_tag_ctx_t ctx;
+        static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x12};
+        oepl_tag_init(&ctx, tag_mac, 0x63, 0x0107, 0x02, 27, NULL, 0ULL);
+
+        struct v2SetPending sp = {0};
+        memcpy(sp.mac, tag_mac, 8);
+        sp.dataType = DATATYPE_NOUPDATE;
+        sp.nextCheckin = 10; // 10 min = 600s
+        sp.ttlMin = 10;
+        ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+        oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_FIRSTBOOT, block_buf);
+        assert(r.checked_in);
+        assert(r.next_checkin_sec == 600);
+        assert(ctx.last_checkin_sec == 600);
+
+        // Make AP unreachable across all scan channels
+        s_ap_channel = 99;
+
+        // 8 linked retries: offline_sec reaches 7 * 40 = 280s (<= 300s)
+        for (int i = 0; i < 8; i++) {
+            s_rf_asleep = false;
+            r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+            assert(!r.checked_in);
+            assert(ctx.ap_linked);
+            assert(r.next_checkin_sec == 40);
+            assert(ctx.pending_offline_sec == 40);
+            assert(ctx.offline_sec == (uint32_t)(i * 40));
+            assert(ctx.scan_misses == 0);
+        }
+
+        // Next cycle reaches 320s > 300s -> enters AP scanning mode and follows exact backoff sequence
+        static const uint32_t k_expected_backoff[20] = {
+            40, 40, 40,
+            80, 80, 80,
+            160, 160, 160,
+            320, 320, 320,
+            640, 640, 640,
+            1280, 1280, 1280,
+            1800, 1800
+        };
+        for (int k = 0; k < 20; k++) {
+            s_rf_asleep = false;
+            r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+            assert(!r.checked_in);
+            assert(!ctx.ap_linked);
+            assert(ctx.pending_offline_sec == 0);
+            assert(ctx.scan_misses == (uint32_t)(k + 1));
+            assert(r.next_checkin_sec == k_expected_backoff[k]);
+        }
+
+        // Bring AP back on ch 20 and wake via NFC -> immediate recovery
+        s_ap_channel = 20;
+        oepl_hal_rf_set_channel(20);
+        struct v2SetConfig sc = {20, V2_NO_SUBGHZ_CHANNEL, 10, 0, 0, 0};
+        ap_send_v2_cmd(V2_SET_CONFIG, &sc, sizeof(sc));
+
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_NFC, block_buf);
+        flush_ap_v2_events();
+        assert(r.checked_in);
+        assert(ctx.ap_linked);
+        assert(ctx.channel == 20);
+        assert(ctx.offline_sec == 0);
+        assert(ctx.pending_offline_sec == 0);
+        assert(ctx.scan_misses == 0);
+        assert(ctx.missed_checkins == 0);
+    }
+
+    // Subtest C: Unlinked cold boot enters AP scan mode immediately with 40, 40, 40, 80
+    {
+        reset_sim(27);
+        s_ap_channel = 99;
+        oepl_tag_ctx_t ctx;
+        static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x13};
+        oepl_tag_init(&ctx, tag_mac, 0x63, 0x0107, 0x02, 0, NULL, 0ULL);
+        assert(!ctx.ap_linked);
+
+        static const uint32_t k_cold_expected[4] = {40, 40, 40, 80};
+        for (int i = 0; i < 4; i++) {
+            s_rf_asleep = false;
+            oepl_cycle_result_t r = oepl_tag_run_cycle(
+                &ctx, &hal, (i == 0) ? WAKEUP_REASON_FIRSTBOOT : WAKEUP_REASON_TIMED, block_buf);
+            assert(!r.checked_in);
+            assert(!ctx.ap_linked);
+            assert(ctx.scan_misses == (uint32_t)(i + 1));
+            assert(r.next_checkin_sec == k_cold_expected[i]);
+        }
+    }
+
+    // Subtest D: NFC wakeup during linked retry does not inflate offline_sec; mid-retry recovery resets state
+    {
+        reset_sim(27);
+        oepl_tag_ctx_t ctx;
+        static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x14};
+        static const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+        oepl_tag_init(&ctx, tag_mac, 0x63, 0x0107, 0x02, 27, ap_mac, 0ULL);
+
+        s_ap_channel = 99;
+
+        s_rf_asleep = false;
+        oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        assert(!r.checked_in);
+        assert(ctx.offline_sec == 0);
+        assert(ctx.pending_offline_sec == 40);
+        assert(r.next_checkin_sec == 40);
+
+        // Early NFC tap must not credit the unfinished 40s timer sleep
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_NFC, block_buf);
+        assert(!r.checked_in);
+        assert(ctx.offline_sec == 0);
+        assert(ctx.pending_offline_sec == 40);
+        assert(r.next_checkin_sec == 40);
+
+        // Full timed wakeup credits 40s
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        assert(!r.checked_in);
+        assert(ctx.offline_sec == 40);
+        assert(ctx.pending_offline_sec == 40);
+
+        // AP returns before 300s -> check-in succeeds and resets offline tracking
+        s_ap_channel = 27;
+        s_rf_asleep = false;
+        r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.checked_in);
+        assert(ctx.ap_linked);
+        assert(ctx.offline_sec == 0);
+        assert(ctx.pending_offline_sec == 0);
+        assert(ctx.missed_checkins == 0);
+        assert(ctx.scan_misses == 0);
+    }
+
+    // Subtest E: PONG received during AP scan, but AVAIL_DATA_REQ dropped -> stays in scan mode with backoff
+    {
+        reset_sim(27);
+        oepl_tag_ctx_t ctx;
+        static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0x15};
+        oepl_tag_init(&ctx, tag_mac, 0x63, 0x0107, 0x02, 0, NULL, 0ULL);
+
+        s_drop_avail_data_req = true;
+        static const uint32_t k_pong_only_expected[4] = {40, 40, 40, 80};
+        for (int i = 0; i < 4; i++) {
+            s_rf_asleep = false;
+            oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+            assert(!r.checked_in);
+            assert(!ctx.ap_linked);
+            assert(ctx.pending_offline_sec == 0);
+            assert(ctx.scan_misses == (uint32_t)(i + 1));
+            assert(r.next_checkin_sec == k_pong_only_expected[i]);
+        }
+
+        s_drop_avail_data_req = false;
+        s_rf_asleep = false;
+        oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+        flush_ap_v2_events();
+        assert(r.checked_in);
+        assert(ctx.ap_linked);
+        assert(ctx.scan_misses == 0);
+        assert(ctx.offline_sec == 0);
+    }
+
+    printf("PASS: test_missed_checkin_and_scan_recovery\n");
+}
+
+static void test_post_refresh_and_led_pattern(void) {
+    assert(oepl_post_refresh_sleep_sec(true, 300UL) == 0UL);
+    assert(oepl_post_refresh_sleep_sec(true, 40UL) == 0UL);
+    assert(oepl_post_refresh_sleep_sec(false, 300UL) == 300UL);
+    assert(oepl_post_refresh_sleep_sec(false, 40UL) == 40UL);
+
+    assert(LED_FLASH_DURATION_MS == 15000UL);
+
+    led_flash_step_t steps[3];
+    size_t n = led_parse_oepl_steps(NULL, 0, steps);
+    assert(n == 1);
+    assert(steps[0].color_mask == LED_MASK_BLUE);
+    assert(steps[0].on_ms == 150 && steps[0].off_ms == 150);
+
+    // AP UI default short pattern: 01 00 01 (red)
+    const uint8_t short_red[] = {0x01, 0x00, 0x01};
+    n = led_parse_oepl_steps(short_red, sizeof(short_red), steps);
+    assert(n == 1);
+    assert(steps[0].color_mask == LED_MASK_RED);
+    assert(steps[0].on_ms == 150 && steps[0].off_ms == 150);
+
+    // Short pattern with zero color falls back to green
+    const uint8_t short_zero[] = {0x00, 0x05};
+    n = led_parse_oepl_steps(short_zero, sizeof(short_zero), steps);
+    assert(n == 1);
+    assert(steps[0].color_mask == LED_MASK_GREEN);
+
+    // 12-byte OEPL pattern with 2 active steps
+    const uint8_t pat12[12] = {
+        0x01, 0x0F,
+        0x01, 2, 3,   // red 200ms on, 300ms off
+        0x04, 25, 0,  // blue 2500ms -> clamped 2000ms on, 0ms off
+        0x00, 0, 0,   // skipped
+        1             // repeat ignored; firmware loops for 15s
+    };
+    n = led_parse_oepl_steps(pat12, sizeof(pat12), steps);
+    assert(n == 2);
+    assert(steps[0].color_mask == LED_MASK_RED && steps[0].on_ms == 200 && steps[0].off_ms == 300);
+    assert(steps[1].color_mask == LED_MASK_BLUE && steps[1].on_ms == 2000 && steps[1].off_ms == 0);
+
+    // All-zero 12-byte pattern falls back to default blue blink
+    const uint8_t pat_zero[12] = {0};
+    n = led_parse_oepl_steps(pat_zero, sizeof(pat_zero), steps);
+    assert(n == 1);
+    assert(steps[0].color_mask == LED_MASK_BLUE);
+    assert(steps[0].on_ms == 150 && steps[0].off_ms == 150);
+
+    printf("PASS: test_post_refresh_and_led_pattern\n");
+}
+
+int main(void) {
+    test_pixel_mapping();
+    test_sleep_and_backoff();
+    test_rf_loopback_with_ap();
+    test_ota_validation_and_stream();
+    test_g5_compression_and_rf_loopback();
+    test_rotating_cache_slots();
+    test_tx_power_command_and_reporting();
+    test_tx_success_rate_tracking();
+    test_missed_checkin_and_scan_recovery();
+    test_post_refresh_and_led_pattern();
+    printf("ALL HOST TESTS PASSED\n");
+    return 0;
+}

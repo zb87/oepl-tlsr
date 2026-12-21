@@ -1,0 +1,396 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Type } from 'lucide-react';
+import {
+  FONT_COLOR_OPTIONS,
+  FONT_FAMILY_OPTIONS,
+  FONT_SIZE_PRESETS,
+  bestFontFamilyForSize,
+  formatFontSummary,
+  normalizeFontConfig,
+} from '../../../shared/fonts';
+import type {
+  FontColorOption,
+  FontConfig,
+  FontFamilyId,
+  TextAlignOption,
+  TextWidthMode,
+} from '../../../shared/types';
+
+interface FontPickerDialogProps {
+  open: boolean;
+  label: string;
+  value: FontConfig;
+  onApply: (next: FontConfig) => void;
+  onClose: () => void;
+}
+
+export function FontPickerDialog({
+  open,
+  label,
+  value,
+  onApply,
+  onClose,
+}: FontPickerDialogProps) {
+  const uid = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [draft, setDraft] = useState<FontConfig>(() => normalizeFontConfig(value));
+  const [sizeText, setSizeText] = useState<string>(() =>
+    value?.size === 'auto' || value?.size === undefined ? '' : String(value.size)
+  );
+  const [fixedWidthText, setFixedWidthText] = useState<string>(() =>
+    String(value?.fixedWidth ?? 48)
+  );
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (open) {
+      const norm = normalizeFontConfig(value);
+      setDraft(norm);
+      setSizeText(norm.size === 'auto' ? '' : String(norm.size));
+      setFixedWidthText(String(norm.fixedWidth ?? 48));
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close('closed');
+    }
+  }, [open, value]);
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
+    dlg.addEventListener('cancel', handleCancel);
+    return () => dlg.removeEventListener('cancel', handleCancel);
+  }, [onClose]);
+
+  const parsedSize = (() => {
+    const trimmed = sizeText.trim();
+    if (!trimmed) return { valid: true, value: 'auto' as const };
+    if (!/^\d+$/.test(trimmed)) return { valid: false, value: null };
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 8 || n > 72) return { valid: false, value: null };
+    return { valid: true, value: n };
+  })();
+
+  const parsedFixedWidth = (() => {
+    const trimmed = fixedWidthText.trim();
+    if (!/^\d+$/.test(trimmed)) return { valid: false, value: null };
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 12 || n > 800) return { valid: false, value: null };
+    return { valid: true, value: n };
+  })();
+
+  const sizeError = !parsedSize.valid ? 'Enter a font size between 8 and 72 px.' : null;
+  const fixedWidthError =
+    draft.widthMode === 'fixed' && !parsedFixedWidth.valid
+      ? 'Enter a width between 12 and 800 px.'
+      : null;
+  const hasErrors = Boolean(sizeError || fixedWidthError);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (hasErrors) return;
+    onApply(
+      normalizeFontConfig({
+        ...draft,
+        size: parsedSize.valid && parsedSize.value !== null ? parsedSize.value : 'auto',
+        ...(draft.widthMode === 'fixed' && parsedFixedWidth.valid && parsedFixedWidth.value !== null
+          ? { fixedWidth: parsedFixedWidth.value }
+          : {}),
+      })
+    );
+    onClose();
+  };
+
+  return (
+    <dialog ref={dialogRef} aria-labelledby={`${uid}-title`}>
+      <div className="dialog-head">
+        <h1 id={`${uid}-title`}>
+          <Type size={17} style={{ verticalAlign: '-3px', marginRight: 6 }} />
+          Font Settings — {label}
+        </h1>
+        <button type="button" className="btn btn-sm" onClick={onClose}>
+          Close
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit}>
+        <div className="dialog-body form-grid">
+          <div className="field">
+            <label htmlFor={`${uid}-family`}>Font Type</label>
+            <select
+              id={`${uid}-family`}
+              value={draft.family}
+              onChange={(e) => setDraft({ ...draft, family: e.target.value as FontFamilyId })}
+            >
+              {FONT_FAMILY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label>Font Size (px)</label>
+            <div className="filter-bar" style={{ marginBottom: 6 }}>
+              <button
+                type="button"
+                className={`chip ${draft.size === 'auto' && sizeText.trim() === '' ? 'active' : ''}`}
+                onClick={() => {
+                  setSizeText('');
+                  setDraft({ ...draft, size: 'auto' });
+                }}
+              >
+                Auto
+              </button>
+              {FONT_SIZE_PRESETS.map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  className={`chip ${parsedSize.valid && parsedSize.value === sz ? 'active' : ''}`}
+                  onClick={() => {
+                    setSizeText(String(sz));
+                    setDraft((prev) => ({
+                      ...prev,
+                      size: sz,
+                      family: bestFontFamilyForSize(sz, prev.family),
+                    }));
+                  }}
+                >
+                  {sz}px
+                </button>
+              ))}
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor={`${uid}-custom-sz`} className="hint">
+                  Custom Size (8–72 px)
+                </label>
+                <input
+                  id={`${uid}-custom-sz`}
+                  type="text"
+                  inputMode="numeric"
+                  className={sizeError ? 'input-invalid' : undefined}
+                  placeholder="Auto (8–72)"
+                  value={sizeText}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setSizeText(raw);
+                    const trimmed = raw.trim();
+                    if (!trimmed) {
+                      setDraft((prev) => ({ ...prev, size: 'auto' }));
+                    } else if (/^\d+$/.test(trimmed)) {
+                      const n = Number(trimmed);
+                      if (n >= 8 && n <= 72) {
+                        setDraft((prev) => ({ ...prev, size: n }));
+                      }
+                    }
+                  }}
+                />
+                {sizeError && (
+                  <span className="field-warning" role="alert">
+                    {sizeError}
+                  </span>
+                )}
+              </div>
+              <div className="field" style={{ justifyContent: 'flex-end' }}>
+                <div className="checkbox-row" style={{ paddingBottom: 4 }}>
+                  <input
+                    id={`${uid}-bold`}
+                    type="checkbox"
+                    checked={draft.bold}
+                    onChange={(e) => setDraft({ ...draft, bold: e.target.checked })}
+                  />
+                  <label htmlFor={`${uid}-bold`}>Bold Style</label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Font Color</label>
+            <div className="filter-bar">
+              {FONT_COLOR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`chip font-color-chip ${draft.color === opt.value ? 'active' : ''}`}
+                  onClick={() => setDraft({ ...draft, color: opt.value as FontColorOption })}
+                >
+                  <span className={`font-swatch ${opt.value}`} aria-hidden="true" />
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label>Text Alignment</label>
+              <div className="filter-bar">
+                {(
+                  [
+                    ['left', 'Left', AlignLeft],
+                    ['center', 'Center', AlignCenter],
+                    ['right', 'Right', AlignRight],
+                  ] as const
+                ).map(([al, lbl, Icon]) => (
+                  <button
+                    key={al}
+                    type="button"
+                    className={`chip ${draft.align === al ? 'active' : ''}`}
+                    onClick={() => setDraft({ ...draft, align: al as TextAlignOption })}
+                  >
+                    <Icon size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Text Area Width</label>
+              <div className="filter-bar">
+                <button
+                  type="button"
+                  className={`chip ${draft.widthMode === 'auto' ? 'active' : ''}`}
+                  onClick={() => setDraft({ ...draft, widthMode: 'auto' as TextWidthMode, fixedWidth: undefined })}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${draft.widthMode === 'fixed' ? 'active' : ''}`}
+                  onClick={() => {
+                    const nextW = draft.fixedWidth ?? 48;
+                    setFixedWidthText(String(nextW));
+                    setDraft({ ...draft, widthMode: 'fixed' as TextWidthMode, fixedWidth: nextW });
+                  }}
+                >
+                  Fixed (px)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {draft.widthMode === 'fixed' && (
+            <div className="field">
+              <label htmlFor={`${uid}-fixed-w`}>Fixed Width (12–800 px)</label>
+              <input
+                id={`${uid}-fixed-w`}
+                type="text"
+                inputMode="numeric"
+                className={fixedWidthError ? 'input-invalid' : undefined}
+                value={fixedWidthText}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setFixedWidthText(raw);
+                  const trimmed = raw.trim();
+                  if (/^\d+$/.test(trimmed)) {
+                    const n = Number(trimmed);
+                    if (n >= 12 && n <= 800) {
+                      setDraft((prev) => ({ ...prev, fixedWidth: n }));
+                    }
+                  }
+                }}
+              />
+              {fixedWidthError && (
+                <span className="field-warning" role="alert">
+                  {fixedWidthError}
+                </span>
+              )}
+              <span className="hint">Locks column/box width in pixels for predictable horizontal alignment.</span>
+            </div>
+          )}
+        </div>
+
+        <div className="dialog-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={hasErrors}>
+            Apply Font
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+interface FontFieldButtonProps {
+  fieldKey: string;
+  label: string;
+  value: FontConfig;
+  help?: string;
+  isSelected?: boolean;
+  autoOpen?: boolean;
+  onSelect?: () => void;
+  onAutoOpenHandled?: () => void;
+  onChange: (next: FontConfig) => void;
+}
+
+export function FontFieldButton({
+  label,
+  value,
+  help,
+  isSelected,
+  autoOpen,
+  onSelect,
+  onAutoOpenHandled,
+  onChange,
+}: FontFieldButtonProps) {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isSelected && cardRef.current) {
+      cardRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [isSelected]);
+
+  useEffect(() => {
+    if (autoOpen) {
+      setDialogOpen(true);
+      onAutoOpenHandled?.();
+    }
+  }, [autoOpen, onAutoOpenHandled]);
+
+  const normalized = normalizeFontConfig(value);
+
+  return (
+    <div
+      ref={cardRef}
+      className={`font-field-card ${isSelected ? 'selected' : ''}`}
+      onClick={() => onSelect?.()}
+    >
+      <div className="font-field-meta">
+        <div className="font-field-label">{label}</div>
+        <div className="font-field-summary">{formatFontSummary(normalized)}</div>
+        {help && <span className="hint">{help}</span>}
+      </div>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect?.();
+          setDialogOpen(true);
+        }}
+      >
+        <Type size={13} /> Edit
+      </button>
+
+      <FontPickerDialog
+        open={dialogOpen}
+        label={label}
+        value={normalized}
+        onApply={onChange}
+        onClose={() => setDialogOpen(false)}
+      />
+    </div>
+  );
+}

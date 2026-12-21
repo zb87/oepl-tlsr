@@ -1,0 +1,3516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenEPaperLink Access Point</title>
+  <style>
+    :root {
+      --bg-light: #f5f6f8;
+      --bg-dark: #111418;
+      --surface-light: #ffffff;
+      --surface-dark: #1a1f26;
+      --surface-alt-light: #eef1f5;
+      --surface-alt-dark: #232a34;
+      --border-light: #cbd2dc;
+      --border-dark: #343d4b;
+      --text-light: #171c23;
+      --text-dark: #edf1f7;
+      --muted-light: #525e6f;
+      --muted-dark: #9aa7b8;
+      --accent-light: #b91c1c;
+      --accent-dark: #f87171;
+      --accent-text-light: #ffffff;
+      --accent-text-dark: #1f0707;
+      --ok-light: #166534;
+      --ok-dark: #4ade80;
+      --warn-light: #9a3412;
+      --warn-dark: #fb923c;
+      --ring-yellow-light: #ca8a04;
+      --ring-yellow-dark: #facc15;
+      --ring-red-light: #dc2626;
+      --ring-red-dark: #f87171;
+      --scroll-track-light: #e5e8ed;
+      --scroll-track-dark: #1d232b;
+      --scroll-thumb-light: #717b88;
+      --scroll-thumb-dark: #6b7788;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --accent-text: var(--accent-text-light);
+      --ok: var(--ok-light);
+      --warn: var(--warn-light);
+      --ring-yellow: var(--ring-yellow-light);
+      --ring-red: var(--ring-red-light);
+      --scroll-track: var(--scroll-track-light);
+      --scroll-thumb: var(--scroll-thumb-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --accent-text: var(--accent-text-dark);
+        --ok: var(--ok-dark);
+        --warn: var(--warn-dark);
+        --ring-yellow: var(--ring-yellow-dark);
+        --ring-red: var(--ring-red-dark);
+        --scroll-track: var(--scroll-track-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --ring-yellow: light-dark(var(--ring-yellow-light), var(--ring-yellow-dark));
+        --ring-red: light-dark(var(--ring-red-light), var(--ring-red-dark));
+        --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+        --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    @supports not (scrollbar-color: auto) {
+      .table-wrapper::-webkit-scrollbar { width: 12px; height: 12px; }
+      .table-wrapper::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+      .table-wrapper::-webkit-scrollbar-track { background: var(--scroll-track); }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+      overflow-wrap: break-word;
+    }
+
+    .wrap {
+      max-inline-size: 1180px;
+      margin-inline: auto;
+      padding: 1rem 1.25rem;
+      display: grid;
+      gap: 0.95rem;
+    }
+
+    .wrap > *, .tab-section > *, .panel-stack > * { min-inline-size: 0; }
+
+    header.topbar {
+      display: grid;
+      gap: 0.55rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.75rem 1rem;
+    }
+
+    .topbar-main {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.45rem 0.75rem;
+      min-inline-size: 0;
+    }
+
+    .topbar-title { min-inline-size: 0; }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
+    }
+
+    .topbar-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem 0.6rem;
+      padding-block-start: 0.5rem;
+      border-block-start: 1px solid var(--border);
+      min-inline-size: 0;
+    }
+
+    h1, h2, h3 { margin: 0; line-height: 1.25; text-wrap: balance; }
+    h1 { font-size: 1.25rem; }
+    h2 { font-size: 1.1rem; }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-block-start: 0.15rem;
+    }
+
+    .tab-section {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.35rem 0.75rem;
+    }
+
+    .section-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem 0.65rem;
+      min-inline-size: 0;
+    }
+
+    .tag-header-status {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      white-space: nowrap;
+    }
+
+    .badge.dot::before {
+      content: "";
+      inline-size: 7px;
+      block-size: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .badge.ok { color: var(--ok); }
+    .badge.warn { color: var(--warn); }
+    .badge.err { color: var(--accent); }
+    .badge.badge-pending {
+      padding-inline-end: 0.25rem;
+      gap: 0.25rem;
+    }
+
+    .badge-clear {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 0;
+      inline-size: 1.25rem;
+      block-size: 1.25rem;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: currentColor;
+      font: inherit;
+      font-size: 0.95rem;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .badge-clear:hover {
+      background: rgba(127, 127, 127, 0.2);
+    }
+
+    .badge-clear:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 1px;
+    }
+
+    .status-text {
+      flex: 1 1 60px;
+      min-inline-size: 0;
+      font-size: 0.84rem;
+      color: var(--muted);
+      overflow-wrap: break-word;
+    }
+
+    .status-text[data-kind="ok"] { color: var(--ok); font-weight: 500; }
+    .status-text[data-kind="warn"] { color: var(--warn); font-weight: 500; }
+    .status-text[data-kind="error"] { color: var(--accent); font-weight: 600; }
+
+    .status-banner {
+      padding: 0.65rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.92rem;
+    }
+
+    .status-banner[data-kind="error"] { border-color: var(--accent); color: var(--accent); }
+    .status-banner[data-kind="ok"] { color: var(--ok); }
+
+    /* Responsive table pattern */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(680px, 78dvh);
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .table-wrapper:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.92rem;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--bg);
+    }
+
+    th, td {
+      padding: 0.6rem 0.75rem;
+      text-align: start;
+      border-block-end: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    thead th {
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    thead th:first-child {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 3;
+      background: var(--bg);
+      padding-inline-start: 0.15rem;
+      border-inline-end: 1px solid var(--border);
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--bg);
+      padding-inline-start: 0.15rem;
+      border-inline-end: 1px solid var(--border);
+      font-weight: 600;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-block-end: 0;
+    }
+
+    .tag-disp-inline { display: none; }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85em;
+    }
+
+    .muted { color: var(--muted); font-size: 0.85em; }
+
+    .actions-cell {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 0.4rem;
+      align-items: center;
+    }
+
+    .col-checkin { width: 1px; white-space: nowrap; }
+
+    .checkin-cell {
+      display: inline-flex;
+      align-items: center;
+      vertical-align: middle;
+    }
+
+    .checkin-svg {
+      display: block;
+      inline-size: 7.25rem;
+      block-size: 1.5rem;
+      flex-shrink: 0;
+    }
+
+    .checkin-svg .ring-track {
+      fill: none;
+      stroke: var(--border);
+      stroke-width: 2.8;
+    }
+
+    .checkin-svg .ring-bar {
+      fill: none;
+      stroke: var(--ok);
+      stroke-width: 2.8;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.3s ease, stroke 0.2s ease;
+    }
+
+    .checkin-svg[data-status="warn"] .ring-bar { stroke: var(--ring-yellow); }
+    .checkin-svg[data-status="late"] .ring-bar { stroke: var(--ring-red); }
+    .checkin-svg[data-status="unknown"] .ring-bar { stroke: var(--muted); opacity: 0.4; }
+
+    .checkin-svg .checkin-label {
+      font-size: 13px;
+      font-weight: 500;
+      fill: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .checkin-svg[data-status="unknown"] .checkin-label {
+      fill: var(--muted);
+    }
+
+    .info-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .info-icon {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+    }
+
+    .sig-pct {
+      font-size: 0.72rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      line-height: 1;
+    }
+
+    .sig-pct.low {
+      color: var(--ring-red);
+    }
+
+    .sig-svg, .bat-svg {
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+      gap: 0.65rem 0.9rem;
+      padding: 0.8rem 0.95rem;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .telemetry-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.1rem;
+      min-width: 0;
+    }
+
+    .telemetry-item .t-k {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .telemetry-item .t-v {
+      font-size: 0.88rem;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Studio layout */
+    .studio-grid {
+      display: grid;
+      grid-template-columns: minmax(290px, 1fr) minmax(300px, 1.15fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @media (max-width: 820px) {
+      .studio-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .preview-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem;
+      display: grid;
+      gap: 0.65rem;
+      justify-items: center;
+    }
+
+    canvas#epdCanvas {
+      max-inline-size: 100%;
+      block-size: auto;
+      background: #ffffff;
+      border: 2px solid #222;
+      border-radius: 4px;
+      image-rendering: pixelated;
+    }
+
+    /* Forms */
+    form { display: grid; gap: 1rem; }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.3rem;
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+      gap: 0.85rem;
+    }
+
+    fieldset {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 0.9rem;
+      margin: 0;
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    legend {
+      padding-inline: 0.35rem;
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+
+    .radio-row, .check-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: center;
+    }
+
+    .radio-item, .check-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-block-size: 40px;
+      cursor: pointer;
+    }
+
+    label, .field-label { font-size: 0.92rem; font-weight: 500; }
+
+    input[type="text"],
+    input[type="number"],
+    input[type="file"],
+    select,
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 1em);
+      min-block-size: 44px;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      inline-size: 100%;
+    }
+
+    textarea { min-block-size: 88px; resize: vertical; }
+
+    input:user-invalid, select:user-invalid, textarea:user-invalid {
+      border-color: var(--accent);
+    }
+
+    button {
+      font: inherit;
+      font-size: 0.94rem;
+      font-weight: 600;
+      min-block-size: 40px;
+      padding: 0.45rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button.sm {
+      min-block-size: 36px;
+      padding: 0.3rem 0.6rem;
+      font-size: 0.85rem;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+
+    button.danger {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      align-items: center;
+    }
+
+    details summary {
+      cursor: pointer;
+      font-weight: 600;
+      padding-block: 0.25rem;
+    }
+
+    progress {
+      inline-size: 100%;
+      block-size: 12px;
+    }
+
+    /* Native dialogs: mandatory backdrop/modal overscroll rules */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--text);
+      padding: 1.25rem;
+      max-inline-size: min(480px, 92dvw);
+      inline-size: 100%;
+    }
+
+    dialog[open] {
+      display: grid;
+      gap: 1rem;
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: rgb(0 0 0 / 0.55);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog h1 { font-size: 1.15rem; }
+
+    /* Tabs */
+    .tabs-bar {
+      display: flex;
+      overflow-x: auto;
+      gap: 0.25rem;
+      border-block-end: 1px solid var(--border);
+      scrollbar-width: none;
+      scroll-snap-type: inline proximity;
+    }
+
+    .tabs-bar::-webkit-scrollbar { display: none; }
+
+    [role="tab"] {
+      position: relative;
+      flex: none;
+      background: transparent;
+      border: 0;
+      border-radius: 8px 8px 0 0;
+      padding: 0.55rem 0.95rem;
+      min-block-size: 44px;
+      color: var(--muted);
+      scroll-snap-align: start;
+    }
+
+    [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .panel-stack {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .evt-table td:nth-child(3),
+    .evt-table td:nth-child(4),
+    .evt-table tbody th {
+      white-space: nowrap;
+    }
+
+    .permit-btn,
+    .refresh-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .permit-btn {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .permit-btn.active {
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+
+    @supports (background: color-mix(in srgb, red 10%, white)) {
+      .permit-btn.active {
+        background: color-mix(in srgb, var(--warn) 12%, var(--surface-alt));
+      }
+    }
+
+    .permit-btn svg,
+    .refresh-btn svg {
+      inline-size: 15px;
+      block-size: 15px;
+      flex-shrink: 0;
+    }
+
+    .permit-split {
+      display: inline-flex;
+      align-items: stretch;
+      position: relative;
+    }
+
+    .permit-split > .permit-btn {
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
+      border-inline-end: 0;
+    }
+
+    .permit-split > .permit-caret {
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
+      padding-inline: 0.45rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .permit-split > .permit-caret svg {
+      inline-size: 13px;
+      block-size: 13px;
+    }
+
+    .permit-split.active > .permit-btn,
+    .permit-split.active > .permit-caret {
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+
+    @supports (background: color-mix(in srgb, red 10%, white)) {
+      .permit-split.active > .permit-btn,
+      .permit-split.active > .permit-caret {
+        background: color-mix(in srgb, var(--warn) 12%, var(--surface-alt));
+      }
+    }
+
+    .combo-menu {
+      margin: 0;
+      padding: 0.3rem;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+      min-inline-size: 9.5rem;
+    }
+
+    @supports (position-area: block-end) {
+      .combo-menu {
+        position-area: block-end span-inline-start;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        inset: auto;
+        margin-block-start: 4px;
+      }
+    }
+
+    @supports not (position-area: block-end) {
+      .combo-menu {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+      }
+    }
+
+    .combo-menu [focusgroup~="menu"] {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .combo-menu [focusgroup~="menu"] > button {
+      width: 100%;
+      justify-content: flex-start;
+      text-align: left;
+      min-block-size: 36px;
+      padding: 0.35rem 0.65rem;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      font-weight: 500;
+      font-size: 0.9rem;
+    }
+
+    .combo-menu [focusgroup~="menu"] > button:hover,
+    .combo-menu [focusgroup~="menu"] > button:focus-visible {
+      background: var(--surface-alt);
+    }
+
+    @media (max-width: 680px) {
+      .wrap {
+        padding: 0.55rem;
+        gap: 0.6rem;
+      }
+
+      header.topbar {
+        padding: 0.55rem 0.7rem;
+        gap: 0.4rem;
+        border-radius: 10px;
+      }
+
+      h1 { font-size: 1.02rem; }
+      h2 { font-size: 0.98rem; }
+
+      .subtitle {
+        display: none;
+      }
+
+      .topbar-status {
+        padding-block-start: 0.38rem;
+        gap: 0.3rem 0.45rem;
+      }
+
+      .badge {
+        font-size: 0.74rem;
+        padding: 0.12rem 0.45rem;
+      }
+
+      .status-text {
+        font-size: 0.78rem;
+      }
+
+      .permit-btn,
+      .refresh-btn {
+        min-block-size: 34px;
+        padding: 0.25rem 0.55rem;
+        font-size: 0.8rem;
+      }
+
+      [role="tab"] {
+        padding: 0.42rem 0.65rem;
+        font-size: 0.84rem;
+        min-block-size: 38px;
+      }
+
+      .panel-stack { gap: 0.75rem; }
+
+      .tab-section { gap: 0.55rem; }
+
+      .section-head { gap: 0.25rem 0.5rem; }
+
+      table { font-size: 0.78rem; }
+
+      th, td {
+        padding: 0.4rem 0.4rem;
+      }
+
+      .col-disp { display: none; }
+      .tag-disp-inline { display: block; font-size: 0.7rem; white-space: nowrap; }
+
+      .tags-table tbody th {
+        max-inline-size: 122px;
+      }
+
+      .tags-table .mono {
+        font-size: 0.74em;
+        white-space: nowrap;
+      }
+
+      .tags-table .badge {
+        font-size: 0.7rem;
+        padding: 0.1rem 0.38rem;
+      }
+
+      .info-icons {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.2rem;
+      }
+
+      .checkin-svg {
+        inline-size: 6.2rem;
+        block-size: 1.28rem;
+      }
+
+      .actions-cell { gap: 0.3rem; }
+      .actions-cell button.sm {
+        min-block-size: 36px;
+        padding: 0.24rem 0.5rem;
+        font-size: 0.76rem;
+      }
+
+      .evt-table td:nth-child(6) {
+        min-inline-size: 140px;
+      }
+    }
+
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="topbar-main">
+        <div class="topbar-title">
+          <h1 id="apAliasTitle">OEPL Access Point</h1>
+          <div class="subtitle" id="apHwSub">Connecting to AP...</div>
+        </div>
+        <div class="topbar-actions">
+          <div class="permit-split" id="permitJoinSplit">
+            <button type="button" id="permitJoinBtn" class="sm permit-btn" aria-pressed="false" aria-label="Permit Join for 5 minutes" title="Permit Join for 5 minutes">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.1"></circle>
+                <path d="M4.6 11.4a4.8 4.8 0 0 1 0-6.8"></path>
+                <path d="M11.4 4.6a4.8 4.8 0 0 1 0 6.8"></path>
+              </svg>
+              <span id="permitJoinLabel">Permit Join</span>
+            </button>
+            <button type="button" id="permitJoinMenuBtn" class="sm permit-caret" popovertarget="permitJoinMenu" aria-haspopup="menu" aria-expanded="false" aria-label="Choose Permit Join duration" title="Permit Join duration">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 6l4 4 4-4"></path>
+              </svg>
+            </button>
+            <div id="permitJoinMenu" popover="auto" class="combo-menu">
+              <div focusgroup="menu nomemory" aria-labelledby="permitJoinMenuBtn">
+                <button type="button" data-seconds="600">10 minutes</button>
+                <button type="button" data-seconds="1800">30 minutes</button>
+                <button type="button" data-seconds="3600">1 hour</button>
+                <button type="button" data-seconds="14400">4 hours</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" id="refreshBtn" class="sm refresh-btn" aria-label="Refresh AP data">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"></path>
+              <path d="M13.5 2.5v2.6h-2.6"></path>
+            </svg>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+      <div class="topbar-status">
+        <span id="wsBadge" class="badge dot">Live...</span>
+        <span id="statusBanner" class="status-text" role="status" aria-live="polite">Ready.</span>
+      </div>
+    </header>
+
+    <div class="tabs-bar" role="tablist" aria-label="Access Point Views">
+      <button type="button" role="tab" id="tabTagsBtn" aria-selected="true" aria-controls="panelTags" tabindex="0">Tags</button>
+      <button type="button" role="tab" id="tabImageBtn" aria-selected="false" aria-controls="panelImage" tabindex="-1">Image</button>
+      <button type="button" role="tab" id="tabTagCfgBtn" aria-selected="false" aria-controls="panelTagCfg" tabindex="-1">Tag Settings</button>
+      <button type="button" role="tab" id="tabApCfgBtn" aria-selected="false" aria-controls="panelApCfg" tabindex="-1">AP Settings</button>
+      <button type="button" role="tab" id="tabEventsBtn" aria-selected="false" aria-controls="panelEvents" tabindex="-1">Events (<span id="evtCountBadge">0</span>)</button>
+    </div>
+
+    <div id="panelTags" role="tabpanel" aria-labelledby="tabTagsBtn">
+      <div class="panel-stack">
+        <section class="tab-section" aria-label="Connected E-Paper Tags">
+          <div tabindex="0" role="region" aria-label="Connected E-Paper Tags" class="table-wrapper">
+            <table class="tags-table">
+              <thead>
+                <tr>
+                  <th scope="col">Tag</th>
+                  <th scope="col" class="col-disp">Display</th>
+                  <th scope="col">Info</th>
+                  <th scope="col" class="col-checkin">Check-in</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tagsBody">
+                <tr><td colspan="6" class="muted">Loading tags...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="panelImage" role="tabpanel" aria-labelledby="tabImageBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="studio-heading">
+          <div class="section-head">
+            <h2 id="studio-heading">Content Studio &amp; Image Push</h2>
+            <div class="section-meta">
+              <span class="muted" id="studioDimLabel">Canvas preview</span>
+              <span class="tag-header-status" id="studioHeaderStatus" hidden>
+                <span class="checkin-cell" id="studioCheckin"></span>
+                <span class="badge" id="studioStateBadge"></span>
+              </span>
+            </div>
+          </div>
+
+          <div class="studio-grid">
+            <form id="pushForm" aria-labelledby="studio-heading">
+              <div class="field">
+                <label for="targetMac">Target Tag</label>
+                <select id="targetMac" name="mac" required></select>
+              </div>
+
+              <fieldset>
+                <legend>Content Source</legend>
+                <div class="radio-row">
+                  <label class="radio-item" for="srcText">
+                    <input type="radio" id="srcText" name="srcMode" value="text" checked>
+                    <span>Text / Card</span>
+                  </label>
+                  <label class="radio-item" for="srcImage">
+                    <input type="radio" id="srcImage" name="srcMode" value="image">
+                    <span>Upload Image</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div id="textControls">
+                <div class="row-2">
+                  <div class="field">
+                    <label for="tplStyle">Template</label>
+                    <select id="tplStyle" name="tplStyle">
+                      <option value="notice">Red Header Banner</option>
+                      <option value="clean">Clean Light Card</option>
+                      <option value="split">Two-Tone Split Card</option>
+                      <option value="dark">High-Contrast Dark</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="accentChoice">Accent Color</label>
+                    <select id="accentChoice" name="accentChoice">
+                      <option value="red">Red (BWR)</option>
+                      <option value="black">Black Only</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="txtTitle">Headline</label>
+                  <input type="text" id="txtTitle" name="txtTitle" value="OpenEPaperLink">
+                </div>
+
+                <div class="field">
+                  <label for="txtBody">Body Text (multiple lines supported)</label>
+                  <textarea id="txtBody" name="txtBody">Ready to display room signs, schedules, Home Assistant metrics, or custom graphics.</textarea>
+                </div>
+
+                <div class="row-2">
+                  <div class="field">
+                    <label for="txtFooter">Footer Note</label>
+                    <input type="text" id="txtFooter" name="txtFooter" value="Updated via OEPL AP">
+                  </div>
+                  <div class="field">
+                    <label for="fontScale">Text Scale (%)</label>
+                    <input type="number" id="fontScale" name="fontScale" min="60" max="180" step="10" value="100">
+                  </div>
+                </div>
+              </div>
+
+              <div id="imageControls" hidden>
+                <div class="field">
+                  <label for="imgFile">Choose Image (PNG, JPEG, WebP, SVG)</label>
+                  <input type="file" id="imgFile" accept="image/*">
+                </div>
+                <div class="row-2">
+                  <div class="field">
+                    <label for="imgFit">Fit Mode</label>
+                    <select id="imgFit" name="imgFit">
+                      <option value="contain">Contain (keep aspect, white pad)</option>
+                      <option value="cover">Cover (fill &amp; crop)</option>
+                      <option value="stretch">Stretch to fit</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="imgCaption">Optional Bottom Caption</label>
+                    <input type="text" id="imgCaption" name="imgCaption" placeholder="Leave blank for none">
+                  </div>
+                </div>
+              </div>
+
+              <fieldset>
+                <legend>Display Delivery Options</legend>
+                <div class="row-2">
+                  <div class="field">
+                    <label for="optDither">Dithering</label>
+                    <select id="optDither" name="dither">
+                      <option value="0" selected>Nearest Color (0)</option>
+                      <option value="1">Error Diffusion (1)</option>
+                      <option value="2">Pattern / Checker (2)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="optRotate">Rotate</label>
+                    <select id="optRotate" name="rotate">
+                      <option value="0">0 deg</option>
+                      <option value="1">90 deg</option>
+                      <option value="2">180 deg</option>
+                      <option value="3">270 deg</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="row-2">
+                  <div class="field">
+                    <label for="optLut">EPD LUT</label>
+                    <select id="optLut" name="lut">
+                      <option value="0">0 (Full BWR OTP)</option>
+                      <option value="1">1 (Full BWR - Default)</option>
+                      <option value="2">2 (Fast B&amp;W Global)</option>
+                      <option value="3">3 (Partial B&amp;W Diff)</option>
+                      <option value="4">4 (Fast BWR)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="optTtl">TTL (minutes)</label>
+                    <input type="number" id="optTtl" name="ttl" min="1" max="1440" value="10">
+                  </div>
+                </div>
+                <div class="check-row">
+                  <label class="check-item" for="optInvert">
+                    <input type="checkbox" id="optInvert" name="invert">
+                    <span>Invert image colors</span>
+                  </label>
+                  <label class="check-item" for="optBwrSim">
+                    <input type="checkbox" id="optBwrSim" checked>
+                    <span>Simulate e-paper B/W/R dithering in preview</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="btn-row">
+                <button type="submit" class="primary" id="pushBtn">Send to Tag</button>
+                <button type="button" id="clearPreviewBtn">Reset Text</button>
+              </div>
+            </form>
+
+            <div class="preview-box">
+              <canvas id="epdCanvas" width="800" height="480"></canvas>
+              <span class="muted" id="previewHint">Live 1:1 canvas preview at tag resolution</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="panelTagCfg" role="tabpanel" aria-labelledby="tabTagCfgBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="tag-cfg-heading">
+          <div class="section-head">
+            <h2 id="tag-cfg-heading">Tag Settings &amp; Actions</h2>
+            <div class="section-meta">
+              <span class="muted" id="tagCfgSummary">Select a tag</span>
+              <span class="tag-header-status" id="tagCfgHeaderStatus" hidden>
+                <span class="checkin-cell" id="tagCfgCheckin"></span>
+                <span class="badge" id="tagCfgStateBadge"></span>
+              </span>
+            </div>
+          </div>
+
+          <div id="tagTelemetryGrid" class="telemetry-grid" aria-label="Tag Telemetry &amp; State"></div>
+
+          <div class="studio-grid">
+            <form id="tagCfgForm" aria-labelledby="tag-cfg-heading">
+              <div class="field">
+                <label for="cfgMac">Selected Tag</label>
+                <select id="cfgMac" name="mac" required></select>
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label for="cfgAlias">Tag Alias</label>
+                  <input type="text" id="cfgAlias" name="alias" maxlength="32" autocorrect="off" autocapitalize="none" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="cfgRotate">Default Rotation</label>
+                  <select id="cfgRotate" name="rotate">
+                    <option value="0">0 deg</option>
+                    <option value="1">90 deg</option>
+                    <option value="2">180 deg</option>
+                    <option value="3">270 deg</option>
+                  </select>
+                </div>
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label for="cfgPullSec">Pull Interval (seconds)</label>
+                  <input type="number" id="cfgPullSec" name="pullinterval" min="0" max="86400" value="0" aria-describedby="cfgPullHelp">
+                  <span id="cfgPullHelp" class="muted">0 = AP default; 5–86400 = custom interval.</span>
+                </div>
+                <div class="field">
+                  <label for="cfgTagTxPower">Tag Baseline TX Power</label>
+                  <select id="cfgTagTxPower" name="tagtxpower" aria-describedby="cfgTxPwrHelp">
+                    <option value="127">Use AP Default</option>
+                    <option value="0">0 dBm</option>
+                    <option value="3">+3 dBm</option>
+                    <option value="6">+6 dBm</option>
+                    <option value="8">+8 dBm</option>
+                    <option value="10">+10 dBm</option>
+                  </select>
+                  <span id="cfgTxPwrHelp" class="muted">Applied on next idle check-in (+10 dBm kept for retry/scan).</span>
+                </div>
+              </div>
+              <label class="check-item" for="cfgInvert">
+                <input type="checkbox" id="cfgInvert" name="invert">
+                <span>Invert display by default</span>
+              </label>
+              <div class="btn-row">
+                <button type="submit" class="primary" id="tagCfgSaveBtn">Save Tag Settings</button>
+              </div>
+            </form>
+
+            <div class="panel-stack">
+              <fieldset>
+                <legend>Quick Tag Actions</legend>
+                <div class="btn-row">
+                  <button type="button" id="actFlashLedBtn">Flash LED</button>
+                  <button type="button" id="actResendBtn">Resend Pending</button>
+                  <button type="button" id="actRebootBtn">Reboot Tag</button>
+                  <button type="button" id="actScanBtn">Scan Channels</button>
+                  <button type="button" class="danger" id="actDelBtn">Delete Tag</button>
+                </div>
+              </fieldset>
+
+              <form id="tagOtaForm" aria-label="Update Tag Firmware">
+                <fieldset>
+                  <legend>Update Tag Firmware (802.15.4 OTA)</legend>
+                  <div class="muted" id="tagOtaTarget">-</div>
+                  <div class="field">
+                    <label for="tagFwFile">Tag Firmware Binary (.bin)</label>
+                    <input type="file" id="tagFwFile" name="file" accept=".bin" required>
+                  </div>
+                  <div class="row-2">
+                    <div class="field">
+                      <label for="tagOtaTtl">TTL (minutes)</label>
+                      <input type="number" id="tagOtaTtl" name="ttl" min="1" max="1440" value="15">
+                    </div>
+                    <label class="check-item" for="tagOtaForce" style="align-self:end">
+                      <input type="checkbox" id="tagOtaForce" name="force">
+                      <span>Force image type</span>
+                    </label>
+                  </div>
+                  <div class="muted">The AP verifies the Telink header &amp; CRC-32 and queues the update; the tag installs into the inactive bank and reboots on its next check-in.</div>
+                  <pre id="tagOtaMsg" class="status-banner mono" style="margin:0;white-space:pre-wrap" hidden></pre>
+                  <div class="btn-row">
+                    <button type="submit" class="primary" id="tagOtaSaveBtn">Upload &amp; Queue OTA</button>
+                  </div>
+                </fieldset>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="panelApCfg" role="tabpanel" aria-labelledby="tabApCfgBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="ap-cfg-heading">
+          <div class="section-head">
+            <h2 id="ap-cfg-heading">Access Point Configuration &amp; Firmware Updates</h2>
+          </div>
+
+          <div id="apTelemetryGrid" class="telemetry-grid" aria-label="Access Point Telemetry &amp; State">
+            <div class="telemetry-item"><span class="t-k">Tags</span><span class="t-v" id="stTags">-</span></div>
+            <div class="telemetry-item"><span class="t-k">Pending</span><span class="t-v" id="stPending">-</span></div>
+            <div class="telemetry-item"><span class="t-k">Channel</span><span class="t-v" id="stChan">-</span></div>
+            <div class="telemetry-item"><span class="t-k">TX Power</span><span class="t-v" id="stPwr">-</span></div>
+            <div class="telemetry-item"><span class="t-k">RX / TX</span><span class="t-v" id="stFrames">-</span></div>
+            <div class="telemetry-item"><span class="t-k">TLSR FW</span><span class="t-v mono" id="stFw">-</span></div>
+            <div class="telemetry-item"><span class="t-k">PSRAM</span><span class="t-v" id="stPsram">-</span></div>
+            <div class="telemetry-item"><span class="t-k">SPIFFS</span><span class="t-v" id="stSpiffs">-</span></div>
+            <div class="telemetry-item"><span class="t-k">Clock Offset</span><span class="t-v" id="stClock">-</span></div>
+          </div>
+
+          <div class="studio-grid">
+            <form id="apCfgForm" aria-label="Access Point RF Configuration">
+              <div class="row-2">
+                <div class="field">
+                  <label for="apAlias">AP Alias</label>
+                  <input type="text" id="apAlias" name="alias" maxlength="31" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <div class="field">
+                  <label for="apChannel">802.15.4 Channel</label>
+                  <select id="apChannel" name="channel">
+                    <option value="0">Auto (Scan for free channel)</option>
+                    <option value="11">11 (2405 MHz)</option>
+                    <option value="15">15 (2425 MHz)</option>
+                    <option value="20">20 (2450 MHz)</option>
+                    <option value="25">25 (2475 MHz)</option>
+                    <option value="26">26 (2480 MHz)</option>
+                    <option value="27">27 (2485 MHz)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label for="apTxPower">AP TX Power (dBm)</label>
+                  <input type="number" id="apTxPower" name="txpower" min="-8" max="10" required>
+                </div>
+                <div class="field">
+                  <label for="apTagTxPower">Default Tag TX Power</label>
+                  <select id="apTagTxPower" name="tagtxpower">
+                    <option value="0">0 dBm</option>
+                    <option value="3">+3 dBm (Default)</option>
+                    <option value="6">+6 dBm</option>
+                    <option value="8">+8 dBm</option>
+                    <option value="10">+10 dBm</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="apMaxSleep">Pull Interval / Extra Sleep (`maxsleep` min)</label>
+                <input type="number" id="apMaxSleep" name="maxsleep" min="0" max="1440" value="0" aria-describedby="maxSleepHelp" required>
+                <span id="maxSleepHelp" class="muted">0 = 40 s default; N &gt; 0 configures (1 + N) minutes.</span>
+              </div>
+              <div class="btn-row">
+                <button type="submit" class="primary" id="saveApBtn">Save AP Settings</button>
+              </div>
+            </form>
+
+            <div class="panel-stack">
+              <fieldset>
+                <legend>Quick AP Actions</legend>
+                <div class="btn-row">
+                  <button type="button" id="rescanChanBtn">Rescan Channel</button>
+                  <button type="button" id="rebootRadioBtn">Reboot TLSR8258</button>
+                  <button type="button" class="danger" id="rebootApBtn">Reboot AP</button>
+                </div>
+              </fieldset>
+
+              <form id="apOtaForm" aria-label="Update AP Firmware (ESP32 OTA)">
+                <fieldset>
+                  <legend>Update AP Firmware (ESP32 OTA)</legend>
+                  <div class="muted" id="apOtaInfo">Loading ESP32 OTA status...</div>
+                  <div class="field">
+                    <label for="apFwFile">ESP32 Firmware Binary (.bin)</label>
+                    <input type="file" id="apFwFile" accept=".bin" required>
+                  </div>
+                  <div class="muted">Upload <code>firmware.ota.bin</code> (not <code>firmware.factory.bin</code>). The AP validates the chip ID &amp; app descriptor before rebooting into the new slot.</div>
+                  <progress id="apOtaProg" value="0" max="1"></progress>
+                  <pre id="apOtaMsg" class="status-banner mono" style="margin:0;white-space:pre-wrap" hidden></pre>
+                  <div class="btn-row">
+                    <button type="submit" class="primary" id="apOtaBtn">Upload &amp; Flash AP FW</button>
+                  </div>
+                </fieldset>
+              </form>
+
+              <form id="otaForm" aria-label="Update TLSR8258 Firmware (UART OTA)">
+                <fieldset>
+                  <legend>Update TLSR8258 Firmware (UART OTA)</legend>
+                  <div class="muted" id="tlsrOtaInfo">-</div>
+                  <div class="field">
+                    <label for="fwFile">TLSR8258 Coprocessor Firmware (.bin)</label>
+                    <input type="file" id="fwFile" accept=".bin" required>
+                  </div>
+                  <label class="check-item" for="forceType">
+                    <input type="checkbox" id="forceType">
+                    <span>Force image type</span>
+                  </label>
+                  <progress id="otaProg" value="0" max="1"></progress>
+                  <pre id="otaMsg" class="status-banner mono" style="margin:0;white-space:pre-wrap">Ready</pre>
+                  <div class="btn-row">
+                    <button type="submit" id="otaBtn">Upload &amp; Flash TLSR FW</button>
+                  </div>
+                </fieldset>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="panelEvents" role="tabpanel" aria-labelledby="tabEventsBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="events-heading">
+          <div class="section-head">
+            <h2 id="events-heading">Transfer &amp; Command History</h2>
+            <button type="button" id="refreshEventsBtn" class="sm">Refresh History</button>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="events-heading" class="table-wrapper">
+            <table class="evt-table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Tag</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Identifier</th>
+                  <th scope="col">Details</th>
+                </tr>
+              </thead>
+              <tbody id="eventsBody">
+                <tr><td colspan="6" class="muted">Loading events...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog for destructive actions -->
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <h1 id="confirmTitle">Confirm Action</h1>
+    <p id="confirmBody" style="margin:0"></p>
+    <form method="dialog" class="btn-row" style="justify-content:flex-end">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="confirm" class="danger" id="confirmOkBtn">Confirm</button>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      // Fallback for browsers without <dialog closedby="any">
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (e, dlg) => {
+          const r = dlg.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+          let downOut = false;
+          dlg.addEventListener('pointerdown', (e) => { downOut = outside(e, dlg); });
+          dlg.addEventListener('pointerup', (e) => { if (downOut && outside(e, dlg)) dlg.close(); });
+        }
+      }
+
+      const $ = (id) => document.getElementById(id);
+      const state = {
+        tags: [],
+        events: [],
+        tagTypes: {},
+        selectedMac: '',
+        loadedImage: null,
+        pendingConfirm: null,
+        otaTimer: null,
+        clockOffsetSec: 0,
+        serverClockSynced: false,
+        permitJoinActive: false,
+        permitJoinEndsAtMs: 0,
+        permitJoinTicker: null,
+        radioOnline: null,
+        wsConnected: false,
+        wsRetrying: false,
+      };
+
+      const WAKE_NAMES = {
+        0: 'Periodic',
+        1: 'Boot',
+        2: 'GPIO',
+        3: 'NFC',
+        4: 'Button 1',
+        5: 'Button 2',
+        15: 'RF',
+        224: 'Failed OTA',
+        252: 'First Boot',
+        253: 'Network Scan',
+        254: 'WDT Reset',
+      };
+
+      const DT_NAMES = {
+        0x03: 'Firmware', 0x20: 'RAW 1bpp', 0x21: 'RAW 2bpp', 0x30: 'ZLIB', 0x31: 'G5', 0xAF: 'Cmd'
+      };
+
+      function fmtBytes(n) {
+        const v = Number(n || 0);
+        return v ? `${v.toLocaleString()} B` : '-';
+      }
+
+      function setBanner(msg, kind = 'info') {
+        const el = $('statusBanner');
+        el.textContent = msg;
+        el.dataset.kind = kind;
+      }
+
+      function fmtMmSs(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec));
+        if (s >= 3600) {
+          const hh = Math.floor(s / 3600);
+          const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+          const ss = String(s % 60).padStart(2, '0');
+          return `${hh}:${mm}:${ss}`;
+        }
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function getPermitJoinRemainingSec() {
+        if (!state.permitJoinActive || !state.permitJoinEndsAtMs) return 0;
+        return Math.max(0, Math.ceil((state.permitJoinEndsAtMs - Date.now()) / 1000));
+      }
+
+      function stopPermitJoinTicker() {
+        if (state.permitJoinTicker) {
+          clearInterval(state.permitJoinTicker);
+          state.permitJoinTicker = null;
+        }
+      }
+
+      function renderPermitJoinUi() {
+        const split = $('permitJoinSplit');
+        const btn = $('permitJoinBtn');
+        const lbl = $('permitJoinLabel');
+        const rem = getPermitJoinRemainingSec();
+        if (state.permitJoinActive && rem > 0) {
+          const clock = fmtMmSs(rem);
+          btn.classList.add('active');
+          if (split) split.classList.add('active');
+          btn.setAttribute('aria-pressed', 'true');
+          btn.setAttribute('aria-label', `Disable Permit Join (${clock} remaining)`);
+          btn.title = 'Click to disable Permit Join and lock AP';
+          lbl.textContent = `Disable Join (${clock})`;
+          return;
+        }
+        const expiredLocally = state.permitJoinActive;
+        state.permitJoinActive = false;
+        state.permitJoinEndsAtMs = 0;
+        stopPermitJoinTicker();
+        btn.classList.remove('active');
+        if (split) split.classList.remove('active');
+        btn.setAttribute('aria-pressed', 'false');
+        btn.setAttribute('aria-label', 'Permit Join for 5 minutes');
+        btn.title = 'Permit Join for 5 minutes';
+        lbl.textContent = 'Permit Join';
+        if (expiredLocally) {
+          setBanner('Permit Join expired — AP locked.', 'info');
+          loadStats();
+        }
+      }
+
+      function syncPermitJoinState(active, remainingSec) {
+        const rem = Math.max(0, Number(remainingSec || 0));
+        if (Boolean(active) && rem > 0) {
+          state.permitJoinActive = true;
+          state.permitJoinEndsAtMs = Date.now() + Math.ceil(rem) * 1000;
+          if (!state.permitJoinTicker) {
+            state.permitJoinTicker = setInterval(renderPermitJoinUi, 1000);
+          }
+        } else {
+          state.permitJoinActive = false;
+          state.permitJoinEndsAtMs = 0;
+          stopPermitJoinTicker();
+        }
+        renderPermitJoinUi();
+      }
+
+      function typeInfo(hwType) {
+        return state.tagTypes[String(hwType)] || { name: `Type 0x${Number(hwType).toString(16)}`, w: 800, h: 480, color: 'BWR' };
+      }
+
+      function syncClock(serverEpoch, rttMidMs = Date.now()) {
+        if (serverEpoch > 0) {
+          const browserSec = Math.round(rttMidMs / 1000);
+          state.clockOffsetSec = Math.round(serverEpoch - browserSec);
+          state.serverClockSynced = true;
+          const el = $('stClock');
+          if (el) {
+            if (serverEpoch <= 1600000000) {
+              el.textContent = `Uptime ${serverEpoch}s`;
+              el.title = 'AP uptime clock (SNTP not synced)';
+            } else {
+              const sign = state.clockOffsetSec >= 0 ? '+' : '';
+              el.textContent = `${sign}${state.clockOffsetSec}s`;
+              el.title = 'Clock offset between AP and browser';
+            }
+          }
+          updateTimeTicks();
+        }
+      }
+
+      function fmtRel(epochSec, futurePrefix = 'in ') {
+        if (!epochSec) return '-';
+        const now = Math.floor(Date.now() / 1000) + state.clockOffsetSec;
+        const diff = epochSec - now;
+        const abs = Math.abs(diff);
+        let unit = `${abs}s`;
+        if (abs >= 3600) unit = `${Math.floor(abs / 3600)}h ${Math.floor((abs % 3600) / 60)}m`;
+        else if (abs >= 60) unit = `${Math.floor(abs / 60)}m ${abs % 60}s`;
+        if (diff > 0) return `${futurePrefix}${unit}`;
+        if (diff === 0 && futurePrefix) return 'due now';
+        return `${unit} ago`;
+      }
+
+      function fmtCompactRel(sec) {
+        const abs = Math.abs(sec);
+        if (abs < 60) {
+          const s = Math.round(abs / 10) * 10;
+          return s >= 60 ? '1m' : `${s}s`;
+        }
+        if (abs < 3600) {
+          const m = Math.round(abs / 60);
+          return m >= 60 ? '1h' : `${m}m`;
+        }
+        if (abs < 86400) {
+          const h = Math.round(abs / 3600);
+          return h >= 24 ? '1d' : `${h}h`;
+        }
+        if (abs < 2592000) {
+          const d = Math.round(abs / 86400);
+          return d >= 30 ? '1mo' : `${d}d`;
+        }
+        if (abs < 31536000) {
+          const mo = Math.round(abs / 2592000);
+          return mo >= 12 ? '1y' : `${mo}mo`;
+        }
+        return `${Math.round(abs / 31536000)}y`;
+      }
+
+      const CHECKIN_RING_R = 9.2;
+      const CHECKIN_RING_C = 2 * Math.PI * CHECKIN_RING_R;
+
+      function checkinSvgMarkup() {
+        return (
+          `<svg class="checkin-svg" viewBox="0 0 116 24" role="img" aria-label="Check-in: Unknown">` +
+          `<g transform="rotate(-90 12 12)">` +
+          `<circle class="ring-track" cx="12" cy="12" r="${CHECKIN_RING_R}"></circle>` +
+          `<circle class="ring-bar" cx="12" cy="12" r="${CHECKIN_RING_R}" stroke-dasharray="${CHECKIN_RING_C.toFixed(2)}" stroke-dashoffset="${CHECKIN_RING_C.toFixed(2)}"></circle>` +
+          `</g>` +
+          `<text class="checkin-label" x="28" y="12.5" dominant-baseline="central"></text>` +
+          `</svg>`
+        );
+      }
+
+      function computeCheckinVisual(lastseen, nextcheckin, effectivePullSec) {
+        if (!lastseen || !nextcheckin) {
+          return { status: 'unknown', offset: CHECKIN_RING_C, label: 'Unknown' };
+        }
+        const now = Math.floor(Date.now() / 1000) + state.clockOffsetSec;
+        if (now <= nextcheckin) {
+          const total = Math.max(nextcheckin - lastseen, 1);
+          const progress = Math.min(Math.max((now - lastseen) / total, 0), 1);
+          const rem = nextcheckin - now;
+          const rounded = Math.round(rem / 10) * 10;
+          return {
+            status: 'ok',
+            offset: CHECKIN_RING_C * (1 - progress),
+            label: rounded <= 0 ? 'Due now' : `in ${fmtCompactRel(rem)}`,
+          };
+        }
+        const overdue = now - nextcheckin;
+        const pullSec = Math.max(Number(effectivePullSec || 40), 1);
+        const redThreshold = Math.max(pullSec * 5, 200);
+        if (overdue <= 10) {
+          return { status: 'ok', offset: 0, label: 'Due now' };
+        }
+        if (overdue < redThreshold) {
+          return { status: 'warn', offset: 0, label: `Late ${fmtCompactRel(overdue)}` };
+        }
+        return { status: 'late', offset: 0, label: `Missed ${fmtCompactRel(overdue)}` };
+      }
+
+      function applyCheckinVisual(cell) {
+        const last = Number(cell.dataset.last || 0);
+        const next = Number(cell.dataset.next || 0);
+        const pull = Number(cell.dataset.pull || 40);
+        const vis = computeCheckinVisual(last, next, pull);
+        const svg = cell.querySelector('.checkin-svg');
+        const bar = cell.querySelector('.ring-bar');
+        const lbl = cell.querySelector('.checkin-label');
+        if (svg) {
+          svg.dataset.status = vis.status;
+          svg.setAttribute('aria-label', `Check-in: ${vis.label}`);
+        }
+        if (bar) bar.style.strokeDashoffset = vis.offset.toFixed(2);
+        if (lbl) lbl.textContent = vis.label;
+        cell.title = last > 0
+          ? `Check-in: ${vis.label} · Last seen: ${fmtRel(last, '')} · Pull: ${pull}s`
+          : 'Check-in: Unknown';
+      }
+
+      function setCheckinCell(cell, tag) {
+        if (!cell) return;
+        if (!cell.querySelector('.checkin-svg')) {
+          cell.innerHTML = checkinSvgMarkup();
+        }
+        cell.dataset.last = String(tag?.lastseen || 0);
+        cell.dataset.next = String(tag?.nextcheckin || 0);
+        cell.dataset.pull = String(tag?.effectivePullSec || 40);
+        applyCheckinVisual(cell);
+      }
+
+      function applyTagStateBadge(el, tag) {
+        if (!el) return;
+        if (!tag) {
+          el.className = 'badge';
+          el.textContent = '-';
+          return;
+        }
+        if (tag.pending > 0) {
+          el.className = 'badge warn badge-pending';
+          el.textContent = '';
+          const txt = document.createElement('span');
+          txt.textContent = `Queued · ${fmtBytes(tag.pendingBytes)}`;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'badge-clear';
+          btn.setAttribute('aria-label', 'Cancel pending transfer');
+          btn.title = 'Cancel pending transfer';
+          btn.textContent = '×';
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            sendTagCmd(tag.mac, 'clear');
+          });
+          el.append(txt, btn);
+        } else if (tag.hash && !/^0+$/.test(tag.hash)) {
+          el.className = 'badge ok';
+          el.textContent = 'Synced';
+        } else {
+          el.className = 'badge';
+          el.textContent = 'No image';
+        }
+      }
+
+      function fmtFwVer(ver) {
+        const n = Number(ver || 0);
+        if (!Number.isFinite(n) || n <= 0) return 'Unknown';
+        const major = (n >> 8) & 0xFF;
+        const minor = n & 0xFF;
+        return `${major}.${String(minor).padStart(2, '0')}`;
+      }
+
+      function updateTimeTicks() {
+        for (const el of document.querySelectorAll('.rel-seen')) {
+          el.textContent = fmtRel(Number(el.dataset.epoch || 0), '');
+        }
+        for (const cell of document.querySelectorAll('.checkin-cell')) {
+          applyCheckinVisual(cell);
+        }
+      }
+
+      function openConfirm(title, message, okLabel, onConfirm) {
+        const dlg = $('confirmDialog');
+        dlg.returnValue = '';
+        $('confirmTitle').textContent = title;
+        $('confirmBody').textContent = message;
+        $('confirmOkBtn').textContent = okLabel;
+        state.pendingConfirm = onConfirm;
+        dlg.showModal();
+      }
+
+      $('confirmDialog').addEventListener('close', () => {
+        const dlg = $('confirmDialog');
+        const rv = dlg.returnValue;
+        dlg.returnValue = '';
+        const fn = state.pendingConfirm;
+        state.pendingConfirm = null;
+        if (rv === 'confirm' && fn) fn();
+      });
+
+      function fmtKb(kb) {
+        const n = Number(kb || 0);
+        if (n >= 1024) return `${(n / 1024).toFixed(1)} MB`;
+        return `${Math.round(n)} KB`;
+      }
+
+      function renderLiveBadge() {
+        const b = $('wsBadge');
+        if (!b) return;
+        if (state.radioOnline === false) {
+          b.textContent = 'Radio: off';
+          b.title = state.wsConnected ? 'Radio: OFFLINE · WebSocket connected' : 'Radio: OFFLINE';
+          b.className = 'badge dot err';
+        } else if (state.wsConnected) {
+          b.textContent = 'Live';
+          b.title = 'Live WebSocket: connected · Radio: online';
+          b.className = 'badge dot ok';
+        } else if (state.wsRetrying) {
+          b.textContent = 'Live: Retry';
+          b.title = 'Live WebSocket: reconnecting';
+          b.className = 'badge dot warn';
+        } else {
+          b.textContent = 'Live...';
+          b.title = 'Connecting...';
+          b.className = 'badge dot';
+        }
+      }
+
+      function setRadioOnline(online) {
+        state.radioOnline = Boolean(online);
+        renderLiveBadge();
+      }
+
+      function updateStorageUi(info) {
+        if (!info || (info.temp_storage === undefined && info.psram_total_kb === undefined && info.spiffs_free_kb === undefined && info.littlefsfree === undefined)) return;
+        const psEl = $('stPsram');
+        const spEl = $('stSpiffs');
+        const psTot = Number(info.psram_total_kb || 0);
+        const psFree = Number(info.psram_free_kb || 0);
+        const hasSpiffs = info.spiffs_free_kb !== undefined || info.littlefsfree !== undefined;
+        const spFree = Number(info.spiffs_free_kb ?? (info.littlefsfree !== undefined ? Math.round(Number(info.littlefsfree) / 1024) : 0));
+        const spTot = Number(info.spiffs_total_kb || 0);
+        const pendB = Number(info.psram_pending_bytes || 0);
+
+        if (psEl) {
+          if (psTot > 0) {
+            psEl.textContent = `${fmtKb(psFree)} / ${fmtKb(psTot)}`;
+            psEl.title = pendB > 0
+              ? `PSRAM free / total (${fmtBytes(pendB)} queued in PSRAM)`
+              : 'PSRAM free / total';
+          } else {
+            psEl.textContent = 'N/A';
+            psEl.title = 'No PSRAM available (using SPIFFS flash fallback)';
+          }
+        }
+        if (spEl) {
+          if (spTot > 0) {
+            spEl.textContent = `${fmtKb(spFree)} / ${fmtKb(spTot)}`;
+            spEl.title = 'SPIFFS flash free / total';
+          } else if (hasSpiffs) {
+            spEl.textContent = `${fmtKb(spFree)} free`;
+            spEl.title = 'SPIFFS flash free';
+          } else {
+            spEl.textContent = '-';
+          }
+        }
+      }
+
+      async function loadStats() {
+        try {
+          const t0 = Date.now();
+          const r = await fetch('/ap_stats');
+          const t1 = Date.now();
+          const j = await r.json();
+          if (j.epoch) syncClock(j.epoch, (t0 + t1) / 2);
+          const titleEl = $('apAliasTitle');
+          titleEl.textContent = j.alias ? `OEPL AP · ${j.alias}` : 'OEPL Access Point';
+          titleEl.title = j.hw || '';
+          $('apHwSub').textContent = j.hw || '';
+          setRadioOnline(j.online);
+          $('stTags').textContent = String(j.tags ?? 0);
+          $('stPending').textContent = String(j.pending ?? 0);
+          const chEl = $('stChan');
+          const cfgCh = Number(j.configured_channel ?? -1);
+          const actCh = Number(j.channel ?? 0);
+          const isScanning = Boolean(j.online) && (Boolean(j.channel_scanning) || actCh === 0);
+          if (!j.online) {
+            chEl.textContent = '-';
+            chEl.style.color = '';
+          } else if (isScanning) {
+            chEl.textContent = 'Scanning...';
+            chEl.style.color = 'var(--warn)';
+          } else if (cfgCh === 0) {
+            chEl.textContent = `Ch ${actCh} (Auto)`;
+            chEl.style.color = '';
+          } else {
+            chEl.textContent = `Ch ${actCh}`;
+            chEl.style.color = '';
+          }
+          const rescanBtn = $('rescanChanBtn');
+          if (rescanBtn) {
+            rescanBtn.disabled = !(j.online && cfgCh === 0);
+          }
+          $('stPwr').textContent = `${j.tx_power_dbm ?? '-'} dBm`;
+          $('stFrames').textContent = `${j.rx_frames ?? 0} / ${j.tx_frames ?? 0}`;
+          const fwTxt = j.ota_supported ? `${j.fw_version} (B${j.active_bank})` : (j.fw_version || '-');
+          $('stFw').textContent = fwTxt;
+          const tlsrInfo = $('tlsrOtaInfo');
+          if (tlsrInfo) {
+            tlsrInfo.textContent = j.online
+              ? `Current: ${fwTxt}${j.ota_supported ? ' · Ready for UART OTA' : ' · OTA unsupported'}`
+              : 'TLSR8258 radio offline';
+          }
+          updateStorageUi(j);
+          $('otaBtn').disabled = !(j.online && j.ota_supported);
+          if (j.permit_join !== undefined) {
+            syncPermitJoinState(j.permit_join, j.permit_join_remaining_s);
+          }
+        } catch (e) {
+          setBanner(`Failed reading AP stats: ${e}`, 'error');
+        }
+      }
+
+      async function loadTagTypes() {
+        try {
+          const r = await fetch('/tag_types');
+          state.tagTypes = await r.json();
+        } catch (_) {}
+      }
+
+      function fmtDbm(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '-';
+        return (n > 0 ? `+${n}` : `${n}`) + ' dBm';
+      }
+
+      async function loadApConfig() {
+        try {
+          const r = await fetch('/get_ap_config');
+          const c = await r.json();
+          $('apAlias').value = c.alias || '';
+          $('apChannel').value = String(c.channel ?? 27);
+          $('apTxPower').value = String(c.txpower ?? 10);
+          const defTagPwr = Number(c.tagtxpower ?? 3);
+          state.apDefaultTagTxPower = defTagPwr;
+          $('apTagTxPower').value = String(defTagPwr);
+          const defOpt = $('cfgTagTxPower')?.querySelector('option[value="127"]');
+          if (defOpt) defOpt.textContent = `Use AP Default (${fmtDbm(defTagPwr)})`;
+          if (c.permit_join !== undefined) {
+            syncPermitJoinState(c.permit_join, c.permit_join_remaining_s);
+          }
+          const ms = Number(c.maxsleep ?? 0);
+          $('apMaxSleep').value = String(ms);
+        } catch (_) {}
+      }
+
+      let loadTagsPromise = null;
+      let loadTagsQueued = false;
+
+      async function fetchAllTagPages() {
+        const tags = [];
+        const seen = new Set();
+        let pos = 0;
+        for (let page = 0; page < 64; page++) {
+          const url = pos > 0 ? `/get_db?pos=${pos}` : '/get_db';
+          const r = await fetch(url);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const j = await r.json();
+          if (Array.isArray(j.tags)) {
+            for (const t of j.tags) {
+              if (t && t.mac && !seen.has(t.mac)) {
+                seen.add(t.mac);
+                tags.push(t);
+              }
+            }
+          }
+          const nextPos = Number(j.continu);
+          if (!Number.isFinite(nextPos) || nextPos <= pos) break;
+          pos = nextPos;
+        }
+        return tags;
+      }
+
+      async function loadTags() {
+        if (loadTagsPromise) {
+          loadTagsQueued = true;
+          return loadTagsPromise;
+        }
+        loadTagsPromise = (async () => {
+          do {
+            loadTagsQueued = false;
+            state.tags = await fetchAllTagPages();
+            renderTags();
+          } while (loadTagsQueued);
+        })();
+        try {
+          await loadTagsPromise;
+        } catch (e) {
+          setBanner(`Failed loading tags: ${e}`, 'error');
+        } finally {
+          loadTagsPromise = null;
+        }
+      }
+
+      async function loadEvents() {
+        try {
+          const r = await fetch('/events');
+          const j = await r.json();
+          state.events = Array.isArray(j.events) ? j.events : [];
+          renderEvents();
+        } catch (_) {}
+      }
+
+      const EVT_META = {
+        image_queued: { label: 'Image Queued', cls: '' },
+        command_queued: { label: 'Cmd Queued', cls: '' },
+        fw_queued: { label: 'FW Queued', cls: '' },
+        image_success: { label: 'Image OK', cls: 'ok' },
+        command_success: { label: 'Cmd OK', cls: 'ok' },
+        fw_success: { label: 'FW OK', cls: 'ok' },
+        image_failed: { label: 'Image Failed', cls: 'warn' },
+        command_failed: { label: 'Cmd Failed', cls: 'warn' },
+        fw_failed: { label: 'FW Failed', cls: 'warn' },
+        xfer_cancelled: { label: 'Cancelled', cls: 'warn' },
+      };
+
+      function renderEvents() {
+        $('evtCountBadge').textContent = String(state.events.length);
+        const body = $('eventsBody');
+        body.innerHTML = '';
+        if (!state.events.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No image or command events recorded yet.';
+          tr.appendChild(td);
+          body.appendChild(tr);
+          return;
+        }
+        for (const ev of state.events) {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th');
+          th.scope = 'row';
+          if (ev.ts > 1600000000) {
+            const dt = new Date(ev.ts * 1000);
+            const dEl = document.createElement('div');
+            dEl.textContent = dt.toLocaleTimeString();
+            const subEl = document.createElement('div');
+            subEl.className = 'muted';
+            subEl.textContent = dt.toLocaleDateString();
+            th.append(dEl, subEl);
+          } else {
+            th.textContent = `#${ev.id} (${ev.ts || 0}s)`;
+          }
+
+          const tdTag = document.createElement('td');
+          const tagTitle = document.createElement('div');
+          tagTitle.textContent = ev.alias || 'Tag';
+          const tagMac = document.createElement('div');
+          tagMac.className = 'mono muted';
+          tagMac.textContent = ev.mac || '-';
+          tdTag.append(tagTitle, tagMac);
+
+          const tdEv = document.createElement('td');
+          const meta = EVT_META[ev.kind] || { label: ev.kind || 'Event', cls: '' };
+          const b = document.createElement('span');
+          b.className = 'badge' + (meta.cls ? ' ' + meta.cls : '');
+          b.textContent = meta.label;
+          tdEv.appendChild(b);
+
+          const tdSz = document.createElement('td');
+          tdSz.textContent = fmtBytes(ev.bytes);
+
+          const tdId = document.createElement('td');
+          tdId.className = 'mono';
+          tdId.textContent = ev.identifier || '-';
+
+          const tdDet = document.createElement('td');
+          tdDet.textContent = ev.detail || '-';
+
+          tr.append(th, tdTag, tdEv, tdSz, tdId, tdDet);
+          body.appendChild(tr);
+        }
+      }
+
+      function populateTagSelect(sel, prevMac) {
+        const desired = state.tags.length
+          ? state.tags.map((t) => {
+              const ti = typeInfo(t.hwType);
+              return {
+                value: t.mac,
+                text: `${t.alias ? t.alias + ' · ' : ''}${t.mac} (${ti.w}x${ti.h} ${ti.color})`,
+              };
+            })
+          : [{ value: '', text: 'No tags available' }];
+
+        const nextMac = state.tags.length
+          ? ((prevMac && state.tags.some((x) => x.mac === prevMac)) ? prevMac : state.tags[0].mac)
+          : '';
+
+        const isFocused = document.activeElement === sel;
+        let same = sel.options.length === desired.length;
+        if (same) {
+          for (let i = 0; i < desired.length; i++) {
+            if (sel.options[i].value !== desired[i].value || sel.options[i].textContent !== desired[i].text) {
+              same = false;
+              break;
+            }
+          }
+        }
+
+        if (!same) {
+          const currentVal = sel.value;
+          for (let i = 0; i < desired.length; i++) {
+            if (i < sel.options.length) {
+              const opt = sel.options[i];
+              if (opt.value !== desired[i].value) opt.value = desired[i].value;
+              if (opt.textContent !== desired[i].text) opt.textContent = desired[i].text;
+            } else {
+              const opt = document.createElement('option');
+              opt.value = desired[i].value;
+              opt.textContent = desired[i].text;
+              sel.appendChild(opt);
+            }
+          }
+          while (sel.options.length > desired.length) {
+            sel.remove(sel.options.length - 1);
+          }
+          const currentStillExists = desired.some((d) => d.value === currentVal);
+          if (!currentStillExists && !isFocused) {
+            sel.value = nextMac;
+          }
+        }
+
+        if (!isFocused && sel.value !== nextMac) {
+          sel.value = nextMac;
+        }
+        return isFocused ? (sel.value || nextMac) : nextMac;
+      }
+
+      function validRssi(rssi) {
+        const val = Number(rssi);
+        return (Number.isFinite(val) && val !== 0) ? val : null;
+      }
+
+      function validPct(pct) {
+        const val = Number(pct);
+        return (Number.isFinite(val) && val >= 0 && val <= 100) ? Math.round(val) : null;
+      }
+
+      function renderSignalSvg(apRssi, tagRssi, txSuccessPct, dlSuccessPct) {
+        const apVal = validRssi(apRssi);
+        const tagVal = validRssi(tagRssi);
+        const txVal = validPct(txSuccessPct);
+        const dlVal = validPct(dlSuccessPct);
+        const val = (apVal !== null && tagVal !== null)
+          ? Math.min(apVal, tagVal)
+          : (apVal ?? tagVal);
+        let bars = 2;
+        let color = 'var(--ring-yellow)';
+        if (val === null) {
+          bars = 0;
+          color = 'var(--muted)';
+        } else if (val >= -65) {
+          bars = 4;
+          color = 'var(--ok)';
+        } else if (val >= -75) {
+          bars = 3;
+          color = 'var(--ok)';
+        }
+        // Keep >= 2 bars unless tag TX success rate drops below 80%; DL rate is reference-only
+        if (txVal !== null && txVal < 80) {
+          bars = 1;
+          color = 'var(--ring-red)';
+        }
+        const heights = [4, 8, 12, 16];
+        const rects = heights.map((h, i) => {
+          const fill = i < bars ? color : 'var(--border)';
+          return `<rect x="${i * 5 + 1}" y="${17 - h}" width="3.5" height="${h}" rx="1" fill="${fill}"></rect>`;
+        }).join('');
+        let label = 'Signal: unknown';
+        if (apVal !== null && tagVal !== null) {
+          label = `Signal: ${val} dBm (Tag→AP: ${apVal} dBm · AP→Tag: ${tagVal} dBm)`;
+        } else if (val !== null) {
+          label = `Signal: ${val} dBm (${apVal !== null ? 'Tag→AP' : 'AP→Tag'})`;
+        }
+        const extras = [];
+        if (txVal !== null) extras.push(`TX OK: ${txVal}%`);
+        if (dlVal !== null) extras.push(`DL OK: ${dlVal}%`);
+        if (extras.length > 0) label += ` · ${extras.join(' · ')}`;
+        const pctHtml = txVal !== null
+          ? `<span class="sig-pct${txVal < 80 ? ' low' : ''}">${txVal}%</span>`
+          : '';
+        return `<span class="info-icon" title="${label}" aria-label="${label}">` +
+          `<svg class="sig-svg" width="21" height="18" viewBox="0 0 21 18" aria-hidden="true">${rects}</svg>${pctHtml}</span>`;
+      }
+
+      function renderBatterySvg(batteryMv) {
+        const mv = Number(batteryMv || 0);
+        const pct = mv > 0 ? Math.min(Math.max((mv - 2200) / 900, 0.08), 1) : 0;
+        let color = 'var(--ok)';
+        if (mv <= 0) color = 'var(--muted)';
+        else if (mv < 2600) color = 'var(--ring-red)';
+        else if (mv < 2850) color = 'var(--ring-yellow)';
+        const fillW = (17 * pct).toFixed(1);
+        const label = mv > 0 ? `Battery: ${(mv / 1000).toFixed(2)} V` : 'Battery: unknown';
+        return `<span class="info-icon" title="${label}" aria-label="${label}">` +
+          `<svg class="bat-svg" width="26" height="16" viewBox="0 0 26 16" aria-hidden="true">` +
+          `<rect x="1" y="2.5" width="21" height="11" rx="2" fill="none" stroke="var(--muted)" stroke-width="1.5"></rect>` +
+          `<rect x="22.5" y="5.5" width="2.5" height="5" rx="0.8" fill="var(--muted)"></rect>` +
+          `<rect x="3" y="4.5" width="${fillW}" height="7" rx="1" fill="${color}"></rect>` +
+          `</svg></span>`;
+      }
+
+      function renderTags() {
+        const body = $('tagsBody');
+        const prevMac = state.selectedMac || $('targetMac').value || $('cfgMac').value;
+        const hadTags = state.tags.length > 0;
+        const stTags = $('stTags');
+        const stPending = $('stPending');
+        if (stTags) stTags.textContent = String(state.tags.length);
+        if (stPending) stPending.textContent = String(state.tags.filter((t) => Number(t.pending || 0) > 0).length);
+
+        body.innerHTML = '';
+        const nextMac = populateTagSelect($('targetMac'), prevMac);
+        populateTagSelect($('cfgMac'), nextMac);
+
+        const actionBtns = [
+          'pushBtn', 'tagCfgSaveBtn', 'tagOtaSaveBtn',
+          'actFlashLedBtn', 'actResendBtn',
+          'actRebootBtn', 'actScanBtn', 'actDelBtn'
+        ];
+        for (const id of actionBtns) $(id).disabled = !hadTags;
+
+        if (!hadTags) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No tags checked in yet. Power on a tag on this channel and wait ~60 s.';
+          tr.appendChild(td);
+          body.appendChild(tr);
+          state.selectedMac = '';
+          syncStudioHeaderStatus();
+          syncTagSettingsPanel(true);
+          return;
+        }
+
+        for (const t of state.tags) {
+          const ti = typeInfo(t.hwType);
+
+          // Table row
+          const tr = document.createElement('tr');
+
+          const th = document.createElement('th');
+          th.scope = 'row';
+          const nameDiv = document.createElement('div');
+          nameDiv.textContent = t.alias || 'Unnamed Tag';
+          const macDiv = document.createElement('div');
+          macDiv.className = 'mono muted';
+          macDiv.textContent = t.mac;
+          const dispInline = document.createElement('div');
+          dispInline.className = 'tag-disp-inline muted';
+          dispInline.textContent = `${ti.w}×${ti.h} ${ti.color}`;
+          th.append(nameDiv, macDiv, dispInline);
+
+          const tdDisp = document.createElement('td');
+          tdDisp.className = 'col-disp';
+          const dName = document.createElement('div');
+          dName.textContent = ti.name;
+          const dSpec = document.createElement('div');
+          dSpec.className = 'muted';
+          dSpec.textContent = `${ti.w}x${ti.h} · ${ti.color}`;
+          tdDisp.append(dName, dSpec);
+
+          const tdInfo = document.createElement('td');
+          const infoWrap = document.createElement('div');
+          infoWrap.className = 'info-icons';
+          infoWrap.innerHTML = renderSignalSvg(t.RSSI, t.tagRSSI, t.tagTxSuccessPct, t.dlSuccessPct) + renderBatterySvg(t.batteryMv);
+          tdInfo.appendChild(infoWrap);
+
+          const tdTime = document.createElement('td');
+          tdTime.className = 'col-checkin';
+          const checkinCell = document.createElement('div');
+          checkinCell.className = 'checkin-cell';
+          setCheckinCell(checkinCell, t);
+          tdTime.appendChild(checkinCell);
+
+          const tdState = document.createElement('td');
+          const stBadge = document.createElement('span');
+          applyTagStateBadge(stBadge, t);
+          tdState.appendChild(stBadge);
+
+          const tdAct = document.createElement('td');
+          const wrap = document.createElement('div');
+          wrap.className = 'actions-cell';
+
+          const mkBtn = (label, cls, fn) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'sm' + (cls ? ' ' + cls : '');
+            b.textContent = label;
+            b.addEventListener('click', fn);
+            return b;
+          };
+
+          wrap.appendChild(mkBtn('Image', 'primary', () => {
+            state.selectedMac = t.mac;
+            $('targetMac').value = t.mac;
+            $('cfgMac').value = t.mac;
+            syncStudioToSelectedTag();
+            syncTagSettingsPanel(true);
+            selectTab($('tabImageBtn'));
+          }));
+
+          wrap.appendChild(mkBtn('Settings', '', () => {
+            state.selectedMac = t.mac;
+            $('targetMac').value = t.mac;
+            $('cfgMac').value = t.mac;
+            syncStudioToSelectedTag();
+            syncTagSettingsPanel(true);
+            selectTab($('tabTagCfgBtn'));
+          }));
+
+          tdAct.appendChild(wrap);
+          tr.append(th, tdDisp, tdInfo, tdTime, tdState, tdAct);
+          body.appendChild(tr);
+        }
+
+        const selChanged = nextMac !== state.selectedMac;
+        state.selectedMac = nextMac;
+        if (selChanged) {
+          syncStudioToSelectedTag();
+          syncTagSettingsPanel(true);
+        } else {
+          syncStudioHeaderStatus();
+          syncTagSettingsPanel(false);
+        }
+      }
+
+      async function flashTagLed(mac) {
+        if (!mac) return;
+        try {
+          const r = await fetch(`/led_flash?mac=${encodeURIComponent(mac)}&pattern=010001`);
+          const txt = await r.text();
+          setBanner(r.ok ? `Queued LED flash for ${mac}` : `LED flash failed: ${txt}`, r.ok ? 'ok' : 'error');
+          loadTags();
+        } catch (e) {
+          setBanner(`LED flash error: ${e}`, 'error');
+        }
+      }
+
+      async function sendTagCmd(mac, cmd) {
+        if (!mac) return;
+        try {
+          const r = await fetch('/tag_cmd', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ mac, cmd }).toString(),
+          });
+          const txt = await r.text();
+          setBanner(r.ok ? `Command "${cmd}" queued for ${mac}` : `Command failed: ${txt}`, r.ok ? 'ok' : 'error');
+          if (r.ok && cmd === 'del') selectTab($('tabTagsBtn'));
+          loadTags();
+          loadStats();
+        } catch (e) {
+          setBanner(`Command error: ${e}`, 'error');
+        }
+      }
+
+      function syncTagSettingsPanel(populateInputs = true) {
+        const mac = $('cfgMac').value || state.selectedMac;
+        const tag = state.tags.find((x) => x.mac === mac);
+        const grid = $('tagTelemetryGrid');
+        const hdrStatus = $('tagCfgHeaderStatus');
+        if (!tag) {
+          $('tagCfgSummary').textContent = 'No tag selected';
+          $('tagOtaTarget').textContent = 'Select a tag above to queue OTA firmware.';
+          if (hdrStatus) hdrStatus.hidden = true;
+          if (grid) grid.innerHTML = '';
+          return;
+        }
+        const ti = typeInfo(tag.hwType);
+        const pullTxt = Number(tag.effectivePullSec || 40) + 's' + (Number(tag.pullIntervalSec || 0) > 0 ? ' (custom)' : ' (AP)');
+        $('tagCfgSummary').textContent = `${tag.mac} · ${ti.name} (${ti.w}x${ti.h}) · Pull ${pullTxt}`;
+        if (hdrStatus) {
+          hdrStatus.hidden = false;
+          setCheckinCell($('tagCfgCheckin'), tag);
+          applyTagStateBadge($('tagCfgStateBadge'), tag);
+        }
+        $('tagOtaTarget').textContent = `Target: ${tag.alias || 'Unnamed Tag'} · ${tag.mac} (${ti.name}, SW ${fmtFwVer(tag.ver)})`;
+
+        if (grid) {
+          const mv = Number(tag.batteryMv || 0);
+          const wakeName = WAKE_NAMES[tag.wakeupReason] || `Wake ${tag.wakeupReason}`;
+          const hashTxt = tag.hash && !/^0+$/.test(tag.hash) ? tag.hash.slice(0, 16) : 'None';
+          const pendTxt = tag.pending > 0
+            ? `Queued (${fmtBytes(tag.pendingBytes)} · ${DT_NAMES[tag.pendingType] || `Type ${tag.pendingType}`})`
+            : 'Idle';
+          const tagToApTxt = validRssi(tag.RSSI) !== null ? `${tag.RSSI} dBm · LQI ${tag.LQI}` : 'N/A';
+          const apToTagTxt = validRssi(tag.tagRSSI) !== null ? `${tag.tagRSSI} dBm · LQI ${tag.tagLQI}` : 'N/A';
+          const txOkVal = validPct(tag.tagTxSuccessPct);
+          const txOkTxt = txOkVal !== null ? `${txOkVal}% (last ≤64 TX)` : 'N/A (legacy FW)';
+          const dlOkVal = validPct(tag.dlSuccessPct);
+          const dlDeliv = Number(tag.dlPartsDelivered || 0);
+          const dlReq = Number(tag.dlPartsRequested || 0);
+          const dlOkCnt = Number(tag.dlXferOk || 0);
+          const dlFailCnt = Number(tag.dlXferFail || 0);
+          const dlOkTxt = dlOkVal !== null
+            ? `${dlOkVal}% (${dlDeliv}/${dlReq} parts · ${dlOkCnt} ok${dlFailCnt > 0 ? `, ${dlFailCnt} fail` : ''})`
+            : (dlOkCnt + dlFailCnt > 0 ? `N/A (${dlOkCnt} ok, ${dlFailCnt} fail)` : 'N/A (no xfers)');
+          const effTx = Number(tag.effectiveTagTxPower ?? 3);
+          const cfgTx = Number(tag.tagTxPower ?? 127);
+          const repTx = Number(tag.reportedTagTxPower ?? 127);
+          let txPwrTxt = `${fmtDbm(effTx)} (${cfgTx === 127 ? 'AP' : 'custom'})`;
+          if (repTx !== 127 && repTx !== effTx) {
+            txPwrTxt += ` · active ${fmtDbm(repTx)}`;
+          } else if (tag.pendingTxPowerSync) {
+            txPwrTxt += ' · sync pending';
+          }
+          const items = [
+            ['Model', `${ti.name} (${ti.color})`],
+            ['Firmware', `<span class="mono">${fmtFwVer(tag.ver)}</span>`],
+            ['Tag → AP Signal', tagToApTxt],
+            ['AP → Tag Signal', apToTagTxt],
+            ['Tag → AP TX OK', txOkTxt],
+            ['AP → Tag DL OK', dlOkTxt],
+            ['Tag TX Power', txPwrTxt],
+            ['Power', mv > 0 ? `${(mv / 1000).toFixed(2)} V` : 'Unknown'],
+            ['Temperature', `${tag.temperature}°C`],
+            ['Last Wakeup', wakeName],
+            ['Updates', String(tag.updatecount ?? 0)],
+            ['Last Check-in', `<span class="rel-seen" data-epoch="${tag.lastseen || 0}">${fmtRel(tag.lastseen, '')}</span>`],
+            ['Image Hash', `<span class="mono">${hashTxt}</span>`],
+            ['Transfer', pendTxt],
+          ];
+          grid.innerHTML = items.map(([k, v]) =>
+            `<div class="telemetry-item"><span class="t-k">${k}</span><span class="t-v">${v}</span></div>`
+          ).join('');
+        }
+
+        if (populateInputs) {
+          $('cfgAlias').value = tag.alias || '';
+          $('cfgRotate').value = String(tag.rotate ?? 0);
+          $('cfgPullSec').value = String(tag.pullIntervalSec ?? 0);
+          $('cfgTagTxPower').value = String(tag.tagTxPower ?? 127);
+          $('cfgInvert').checked = Boolean(tag.invert);
+          $('tagOtaForce').checked = false;
+          $('tagOtaMsg').hidden = true;
+          $('tagOtaMsg').textContent = '';
+        }
+      }
+
+      $('cfgMac').addEventListener('change', () => {
+        state.selectedMac = $('cfgMac').value;
+        $('targetMac').value = state.selectedMac;
+        syncTagSettingsPanel(true);
+        syncStudioToSelectedTag();
+      });
+
+      $('actFlashLedBtn').addEventListener('click', () => flashTagLed($('cfgMac').value));
+      $('actResendBtn').addEventListener('click', () => sendTagCmd($('cfgMac').value, 'refresh'));
+      $('actRebootBtn').addEventListener('click', () => sendTagCmd($('cfgMac').value, 'reboot'));
+      $('actScanBtn').addEventListener('click', () => sendTagCmd($('cfgMac').value, 'scan'));
+      $('actDelBtn').addEventListener('click', () => {
+        const mac = $('cfgMac').value;
+        const tag = state.tags.find((x) => x.mac === mac);
+        if (!mac) return;
+        openConfirm('Delete Tag', `Remove ${tag?.alias || mac} (${mac}) from the AP database?`, 'Delete', () => sendTagCmd(mac, 'del'));
+      });
+
+      $('tagCfgForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const mac = $('cfgMac').value;
+        if (!mac) return;
+        const btn = $('tagCfgSaveBtn');
+        btn.disabled = true;
+        try {
+          const r = await fetch('/save_cfg', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              mac,
+              alias: $('cfgAlias').value.trim(),
+              rotate: $('cfgRotate').value,
+              pullinterval: $('cfgPullSec').value || '0',
+              tagtxpower: $('cfgTagTxPower').value || '127',
+              invert: $('cfgInvert').checked ? '1' : '0',
+            }).toString(),
+          });
+          const txt = await r.text();
+          if (r.ok) {
+            setBanner(`Saved settings for ${mac}`, 'ok');
+            await loadTags();
+            syncTagSettingsPanel(true);
+          } else {
+            setBanner(`Save failed: ${txt}`, 'error');
+          }
+        } catch (e) {
+          setBanner(`Save error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      $('tagOtaForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const mac = $('cfgMac').value;
+        const fi = $('tagFwFile').files[0];
+        if (!mac || !fi) return;
+        const btn = $('tagOtaSaveBtn');
+        const msgEl = $('tagOtaMsg');
+        btn.disabled = true;
+        msgEl.hidden = false;
+        msgEl.textContent = `Validating & uploading ${fi.name} (${fi.size.toLocaleString()} B)...`;
+        try {
+          const fd = new FormData();
+          fd.append('mac', mac);
+          fd.append('ttl', $('tagOtaTtl').value || '15');
+          fd.append('force', $('tagOtaForce').checked ? '1' : '0');
+          fd.append('file', fi);
+          const r = await fetch('/tag_ota', { method: 'POST', body: fd });
+          const j = await r.json();
+          msgEl.textContent = JSON.stringify(j, null, 2);
+          if (r.ok) {
+            setBanner(`Firmware OTA queued for ${mac} (${j.bytes} B, type ${j.image_type}).`, 'ok');
+            loadTags();
+            loadStats();
+          } else {
+            setBanner(`Tag OTA failed: ${j.error || r.status}`, 'error');
+          }
+        } catch (e) {
+          msgEl.textContent = `Upload error: ${e}`;
+          setBanner(`Tag OTA error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      function getActiveTagType() {
+        const tag = state.tags.find((x) => x.mac === $('targetMac').value);
+        return tag ? typeInfo(tag.hwType) : { name: 'Default', w: 800, h: 480, color: 'BWR' };
+      }
+
+      function syncStudioHeaderStatus() {
+        const mac = $('targetMac').value || state.selectedMac;
+        const tag = state.tags.find((x) => x.mac === mac);
+        const hdrStatus = $('studioHeaderStatus');
+        if (tag) {
+          const ti = typeInfo(tag.hwType);
+          $('studioDimLabel').textContent = `${ti.name} · ${ti.w}x${ti.h} (${ti.color})`;
+          if (hdrStatus) {
+            hdrStatus.hidden = false;
+            setCheckinCell($('studioCheckin'), tag);
+            applyTagStateBadge($('studioStateBadge'), tag);
+          }
+        } else {
+          $('studioDimLabel').textContent = 'Canvas preview';
+          if (hdrStatus) hdrStatus.hidden = true;
+        }
+      }
+
+      function syncStudioToSelectedTag() {
+        const tag = state.tags.find((x) => x.mac === $('targetMac').value);
+        const ti = getActiveTagType();
+        const canvas = $('epdCanvas');
+        if (canvas.width !== ti.w || canvas.height !== ti.h) {
+          canvas.width = ti.w;
+          canvas.height = ti.h;
+        }
+        syncStudioHeaderStatus();
+        if (tag) {
+          $('optRotate').value = String(tag.rotate ?? 0);
+          $('optInvert').checked = Boolean(tag.invert);
+        }
+        drawStudioPreview();
+      }
+
+      function encodeG5Plane(plane, width, height) {
+        const rowBytes = width >> 3;
+        const out = [];
+        let bitBuf = 0;
+        let bitCnt = 0;
+        const putBits = (val, nbits) => {
+          const mask = nbits >= 32 ? 0xFFFFFFFF : ((1 << nbits) - 1);
+          bitBuf = ((bitBuf << nbits) | (val & mask)) >>> 0;
+          bitCnt += nbits;
+          while (bitCnt >= 8) {
+            bitCnt -= 8;
+            out.push((bitBuf >>> bitCnt) & 0xFF);
+          }
+        };
+        const putRun = (run) => {
+          if (run <= 15) putBits(run & 0x0F, 5);
+          else if (run <= 271) putBits(0x200 | ((run - 16) & 0xFF), 10);
+          else putBits(0x3000 | ((run - 272) & 0xFFF), 14);
+        };
+        const getPx = (buf, off, x) => (x < 0 ? 0 : ((buf[off + (x >> 3)] >> (7 - (x & 7))) & 1));
+        const nextChange = (buf, off, a0, curColor) => {
+          let x = a0 + 1;
+          const expect = curColor ? 0xFF : 0x00;
+          while (x < width) {
+            if ((x & 7) === 0 && x + 8 <= width) {
+              while (x + 8 <= width && buf[off + (x >> 3)] === expect) x += 8;
+              if (x >= width) return width;
+            }
+            if (((buf[off + (x >> 3)] >> (7 - (x & 7))) & 1) !== curColor) return x;
+            x++;
+          }
+          return width;
+        };
+        const nextRefChange = (ref, a0, curColor) => {
+          let x = a0;
+          if (getPx(ref, 0, a0) !== curColor) {
+            x = nextChange(ref, 0, a0, curColor ^ 1);
+            if (x >= width) return width;
+          }
+          return nextChange(ref, 0, x, curColor);
+        };
+
+        const ref = new Uint8Array(rowBytes);
+        for (let y = 0; y < height; y++) {
+          const rowOff = y * rowBytes;
+          let same = true;
+          for (let b = 0; b < rowBytes; b++) {
+            if (plane[rowOff + b] !== ref[b]) { same = false; break; }
+          }
+          if (same) {
+            putBits(1, 1);
+            continue;
+          }
+          putBits(0, 1);
+          let a0 = -1;
+          let c = 0;
+          while (a0 < width) {
+            const a1 = nextChange(plane, rowOff, a0, c);
+            const b1 = nextRefChange(ref, a0, c);
+            const b2 = (b1 < width) ? nextChange(ref, 0, b1, c ^ 1) : width;
+            if (b2 < a1) {
+              putBits(0x01, 4);
+              a0 = b2;
+              continue;
+            }
+            const d = a1 - b1;
+            if (d >= -3 && d <= 3) {
+              if (d === 0) putBits(0x01, 1);
+              else if (d === 1) putBits(0x03, 3);
+              else if (d === -1) putBits(0x02, 3);
+              else if (d === 2) putBits(0x03, 6);
+              else if (d === -2) putBits(0x02, 6);
+              else if (d === 3) putBits(0x03, 7);
+              else putBits(0x02, 7);
+              a0 = a1;
+              c ^= 1;
+              continue;
+            }
+            putBits(0x01, 3);
+            const start = a0 < 0 ? 0 : a0;
+            const run1 = a1 - start;
+            const a2 = (a1 < width) ? nextChange(plane, rowOff, a1, c ^ 1) : width;
+            const run2 = a2 - a1;
+            putRun(run1);
+            putRun(run2);
+            a0 = a2;
+          }
+          ref.set(plane.subarray(rowOff, rowOff + rowBytes));
+        }
+        if (bitCnt > 0) putBits(0, 8 - bitCnt);
+        return new Uint8Array(out);
+      }
+
+      function buildDirectBitmapPayload(srcCanvas, ti, tagRotate, ditherMode, invert, allowG5, previewCtx, forceBw = false) {
+        const srcW = srcCanvas.width;
+        const srcH = srcCanvas.height;
+        const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+        const srcData = srcCtx.getImageData(0, 0, srcW, srcH).data;
+
+        // Match AP StreamingQuantizer eff_rot_ exactly (controller framebuffer rotation)
+        const rb = Number(ti.rot || 0);
+        const rot = ((tagRotate % 4) + 4) % 4;
+        const effRot = (rb % 2) ? ((rot + 3 + (rb - 1)) % 4) : ((rot + rb) % 4);
+        const bufw = (effRot % 2) ? srcH : srcW;
+        const bufh = (effRot % 2) ? srcW : srcH;
+        const planeBytes = (bufw * bufh + 7) >> 3;
+        const bpp = forceBw ? 1 : Number(ti.bpp || (ti.color === 'BW' ? 1 : 2));
+        const p0 = new Uint8Array(planeBytes);
+        const p1 = (bpp > 1) ? new Uint8Array(planeBytes) : null;
+
+        const outPal = [[255, 255, 255], [0, 0, 0]];
+        const matchPal = [[255, 255, 255], [0, 0, 0]];
+        if (bpp > 1) {
+          if (ti.color === 'BWR') {
+            outPal.push([215, 24, 24]);
+            matchPal.push([255, 0, 0]);
+          } else if (ti.color === 'BWY') {
+            outPal.push([235, 200, 20]);
+            matchPal.push([255, 255, 0]);
+          } else if (ti.color === 'BWRY') {
+            outPal.push([215, 24, 24], [235, 200, 20]);
+            matchPal.push([255, 0, 0], [255, 255, 0]);
+          }
+        }
+        const pal = matchPal.map((c) => c.slice());
+        if (invert) { const t = pal[0]; pal[0] = pal[1]; pal[1] = t; }
+        const isGrey = (r, g, b) => Math.abs(r - g) < 20 && Math.abs(b - g) < 20;
+        const colorDist = (r, g, b, grey, pr, pg, pb, isCol) => {
+          if (grey && isCol) return 1e12;
+          const dr = r - pr, dg = g - pg, db = b - pb;
+          return ((300 * dr * dr + 547 * dg * dg + 153 * db * db) / 100) | 0;
+        };
+
+        const previewImg = previewCtx ? previewCtx.createImageData(ti.w, ti.h) : null;
+        const pd = previewImg ? previewImg.data : null;
+        const errCur = (ditherMode === 1) ? new Int32Array((srcW + 4) * 3) : null;
+        const errNext = (ditherMode === 1) ? new Int32Array((srcW + 4) * 3) : null;
+        let hasColor = false;
+
+        for (let sy = 0; sy < srcH; sy++) {
+          if (errNext) errNext.fill(0);
+          const rev = (errCur !== null) && ((sy & 1) !== 0);
+          const dir = rev ? -1 : 1;
+          for (let i = 0; i < srcW; i++) {
+            const sx = rev ? (srcW - 1 - i) : i;
+            const so = (sy * srcW + sx) * 4;
+            const sr = srcData[so], sg = srcData[so + 1], sb = srcData[so + 2];
+
+            let dx = sx, dy = sy;
+            if (effRot === 1) { dx = bufw - 1 - sy; dy = sx; }
+            else if (effRot === 2) { dx = bufw - 1 - sx; dy = bufh - 1 - sy; }
+            else if (effRot === 3) { dx = sy; dy = bufh - 1 - sx; }
+
+            let chosen = -1;
+            for (let c = 0; c < pal.length; c++) {
+              if (sr === pal[c][0] && sg === pal[c][1] && sb === pal[c][2]) { chosen = c; break; }
+            }
+
+            if (chosen < 0 && ditherMode === 1) {
+              const ci = (sx + 2) * 3;
+              const er = sr + ((errCur[ci] + 16) >> 5);
+              const eg = sg + ((errCur[ci + 1] + 16) >> 5);
+              const eb = sb + ((errCur[ci + 2] + 16) >> 5);
+              const grey = isGrey(sr, sg, sb);
+              let best = 0, bestD = 1e15;
+              for (let c = 0; c < pal.length; c++) {
+                const dist = colorDist(er, eg, eb, grey, pal[c][0], pal[c][1], pal[c][2], c >= 2);
+                if (dist < bestD) { bestD = dist; best = c; if (dist === 0) break; }
+              }
+              chosen = best;
+              const mp = pal[best];
+              let xr = er - mp[0], xg = eg - mp[1], xb = eb - mp[2];
+              const m = Math.max(Math.abs(xr), Math.abs(xg), Math.abs(xb));
+              if (m > 255) { xr = (xr * 255) / m | 0; xg = (xg * 255) / m | 0; xb = (xb * 255) / m | 0; }
+              const addE = (buf, px, wt) => {
+                const k = (px + 2) * 3;
+                buf[k] += xr * wt; buf[k + 1] += xg * wt; buf[k + 2] += xb * wt;
+              };
+              addE(errCur, sx + dir, 8);
+              addE(errCur, sx + 2 * dir, 4);
+              addE(errNext, sx - 2, 2);
+              addE(errNext, sx - 1, 4);
+              addE(errNext, sx, 8);
+              addE(errNext, sx + 1, 4);
+              addE(errNext, sx + 2, 2);
+            } else if (chosen < 0) {
+              const grey = isGrey(sr, sg, sb);
+              let c1 = 0, c2 = 1, d1 = 1e15, d2 = 1e15;
+              for (let c = 0; c < pal.length; c++) {
+                const dist = colorDist(sr, sg, sb, grey, pal[c][0], pal[c][1], pal[c][2], c >= 2);
+                if (dist < d1) { c2 = c1; d2 = d1; c1 = c; d1 = dist; }
+                else if (dist < d2) { c2 = c; d2 = dist; }
+              }
+              chosen = c1;
+              if (ditherMode === 2) {
+                const rgb1 = (pal[c1][0] << 16) | (pal[c1][1] << 8) | pal[c1][2];
+                const rgb2 = (pal[c2][0] << 16) | (pal[c2][1] << 8) | pal[c2][2];
+                if (rgb2 > rgb1) { const tc = c1; c1 = c2; c2 = tc; const td = d1; d1 = d2; d2 = td; }
+                const wt = (d1 + d2 > 0) ? (d1 / (d1 + d2)) : 0;
+                let lvl = 4;
+                if (wt <= 0.03) lvl = 0;
+                else if (wt < 0.30) lvl = 1;
+                else if (wt < 0.70) lvl = 2;
+                else if (wt < 0.97) lvl = 3;
+                const checker = ((dx + dy) & 1) !== 0;
+                const sparse = ((dy & 1) !== 0) && ((((dy >> 1) + dx) & 1) !== 0);
+                if (lvl === 0) chosen = c1;
+                else if (lvl === 1) chosen = sparse ? c2 : c1;
+                else if (lvl === 2) chosen = checker ? c2 : c1;
+                else if (lvl === 3) chosen = sparse ? c1 : c2;
+                else chosen = c2;
+              }
+            }
+
+            if (chosen >= 2) hasColor = true;
+            const bitPos = dy * bufw + dx;
+            const byteIdx = bitPos >> 3;
+            const mask = 1 << (7 - (bitPos & 7));
+            if (chosen === 1 || chosen === 3) p0[byteIdx] |= mask;
+            if (p1 && (chosen === 2 || chosen === 3)) p1[byteIdx] |= mask;
+
+            if (pd) {
+              let ux = sx, uy = sy;
+              if (rot === 1) { ux = ti.w - 1 - sy; uy = sx; }
+              else if (rot === 2) { ux = ti.w - 1 - sx; uy = ti.h - 1 - sy; }
+              else if (rot === 3) { ux = sy; uy = ti.h - 1 - sx; }
+              const po = (uy * ti.w + ux) * 4;
+              const dp = outPal[chosen];
+              pd[po] = dp[0]; pd[po + 1] = dp[1]; pd[po + 2] = dp[2]; pd[po + 3] = 255;
+            }
+          }
+          if (errCur && errNext) errCur.set(errNext);
+        }
+
+        if (previewCtx && previewImg) {
+          previewCtx.putImageData(previewImg, 0, 0);
+        }
+
+        const writeTwoPlanes = (bpp > 1) && hasColor;
+        const rawBytes = writeTwoPlanes ? (planeBytes * 2) : planeBytes;
+
+        if (allowG5 && bufw > 0 && bufh > 0 && bufw <= 1024 && (bufw & 7) === 0 && ((bufw >> 3) * bufh) === planeBytes) {
+          const c0 = encodeG5Plane(p0, bufw, bufh);
+          const c1 = writeTwoPlanes ? encodeG5Plane(p1, bufw, bufh) : new Uint8Array(0);
+          const g5Total = 16 + c0.length + c1.length;
+          if (g5Total < rawBytes) {
+            const g5 = new Uint8Array(g5Total);
+            const dv = new DataView(g5.buffer);
+            g5[0] = 0x47; g5[1] = 0x35;
+            g5[2] = writeTwoPlanes ? 1 : 0; g5[3] = 0;
+            dv.setUint16(4, bufw, true);
+            dv.setUint16(6, bufh, true);
+            dv.setUint32(8, c0.length, true);
+            dv.setUint32(12, writeTwoPlanes ? c1.length : 0, true);
+            g5.set(c0, 16);
+            if (writeTwoPlanes) g5.set(c1, 16 + c0.length);
+            return { payload: g5, bytes: g5.length, datatype: 0x31, label: 'G5', rawBytes };
+          }
+        }
+
+        const raw = new Uint8Array(rawBytes);
+        raw.set(p0, 0);
+        if (writeTwoPlanes && p1) raw.set(p1, planeBytes);
+        return {
+          payload: raw,
+          bytes: raw.length,
+          datatype: writeTwoPlanes ? 0x21 : 0x20,
+          label: writeTwoPlanes ? 'RAW 2bpp' : 'RAW 1bpp',
+          rawBytes
+        };
+      }
+
+      function drawWrappedText(ctx, text, x, y, maxW, lineH) {
+        const paragraphs = text.split('\n');
+        let curY = y;
+        for (const para of paragraphs) {
+          const words = para.split(/\s+/);
+          let line = '';
+          for (const word of words) {
+            const test = line ? `${line} ${word}` : word;
+            if (ctx.measureText(test).width > maxW && line) {
+              ctx.fillText(line, x, curY);
+              line = word;
+              curY += lineH;
+            } else {
+              line = test;
+            }
+          }
+          ctx.fillText(line, x, curY);
+          curY += lineH;
+        }
+      }
+
+      function drawCleanSourceCanvas(targetCanvas) {
+        const w = targetCanvas.width;
+        const h = targetCanvas.height;
+        const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+
+        const mode = $('srcImage').checked ? 'image' : 'text';
+        if (mode === 'image') {
+          if (state.loadedImage) {
+            const img = state.loadedImage;
+            const fit = $('imgFit').value;
+            let dx = 0, dy = 0, dw = w, dh = h;
+            if (fit !== 'stretch') {
+              const s = (fit === 'cover')
+                ? Math.max(w / img.width, h / img.height)
+                : Math.min(w / img.width, h / img.height);
+              dw = Math.round(img.width * s);
+              dh = Math.round(img.height * s);
+              dx = Math.round((w - dw) / 2);
+              dy = Math.round((h - dh) / 2);
+            }
+            ctx.drawImage(img, dx, dy, dw, dh);
+          } else {
+            ctx.fillStyle = '#000000';
+            ctx.font = `600 ${Math.round(h * 0.06)}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.fillText('Select an image file to preview', w / 2, h / 2);
+            ctx.textAlign = 'start';
+          }
+          const cap = $('imgCaption').value.trim();
+          if (cap) {
+            const bh = Math.round(h * 0.12);
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, h - bh, w, bh);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `600 ${Math.round(bh * 0.5)}px sans-serif`;
+            ctx.fillText(cap, Math.round(w * 0.03), h - Math.round(bh * 0.32));
+          }
+          return;
+        }
+
+        const tpl = $('tplStyle').value;
+        const accent = $('accentChoice').value === 'red' ? '#ff0000' : '#000000';
+        const scale = Number($('fontScale').value || 100) / 100;
+        const pad = Math.round(w * 0.05);
+        const isDark = tpl === 'dark';
+
+        if (isDark) {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        const titlePx = Math.round(h * 0.11 * scale);
+        const bodyPx = Math.round(h * 0.068 * scale);
+        const footPx = Math.round(h * 0.048 * scale);
+
+        if (tpl === 'notice') {
+          const bh = Math.round(h * 0.25);
+          ctx.fillStyle = accent;
+          ctx.fillRect(0, 0, w, bh);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 ${titlePx}px sans-serif`;
+          ctx.fillText($('txtTitle').value, pad, Math.round(bh * 0.65), w - pad * 2);
+
+          ctx.fillStyle = '#000000';
+          ctx.font = `500 ${bodyPx}px sans-serif`;
+          drawWrappedText(ctx, $('txtBody').value, pad, bh + pad + bodyPx, w - pad * 2, Math.round(bodyPx * 1.35));
+        } else if (tpl === 'split') {
+          const lw = Math.round(w * 0.34);
+          ctx.fillStyle = accent;
+          ctx.fillRect(0, 0, lw, h);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 ${Math.round(titlePx * 0.85)}px sans-serif`;
+          drawWrappedText(ctx, $('txtTitle').value, Math.round(pad * 0.7), pad + titlePx, lw - pad * 1.4, Math.round(titlePx * 1.1));
+
+          ctx.fillStyle = '#000000';
+          ctx.font = `500 ${bodyPx}px sans-serif`;
+          drawWrappedText(ctx, $('txtBody').value, lw + pad, pad + bodyPx, w - lw - pad * 2, Math.round(bodyPx * 1.35));
+        } else {
+          ctx.fillStyle = isDark ? accent : '#000000';
+          if (tpl === 'clean') {
+            ctx.fillStyle = accent;
+            ctx.fillRect(pad, pad, w - pad * 2, 6);
+            ctx.fillStyle = '#000000';
+          } else {
+            ctx.fillStyle = accent;
+            ctx.fillRect(0, 0, w, 10);
+            ctx.fillStyle = '#ffffff';
+          }
+          ctx.font = `700 ${titlePx}px sans-serif`;
+          ctx.fillText($('txtTitle').value, pad, pad + titlePx + 14, w - pad * 2);
+
+          ctx.fillStyle = isDark ? '#ffffff' : '#000000';
+          ctx.font = `500 ${bodyPx}px sans-serif`;
+          drawWrappedText(ctx, $('txtBody').value, pad, pad + titlePx + bodyPx + 42, w - pad * 2, Math.round(bodyPx * 1.35));
+        }
+
+        const foot = $('txtFooter').value.trim();
+        if (foot) {
+          ctx.fillStyle = isDark ? accent : '#000000';
+          ctx.font = `600 ${footPx}px sans-serif`;
+          const fx = tpl === 'split' ? Math.round(w * 0.34) + pad : pad;
+          ctx.fillText(foot, fx, h - Math.round(pad * 0.65));
+        }
+      }
+
+      function drawStudioPreview() {
+        const tag = state.tags.find((x) => x.mac === $('targetMac').value);
+        const ti = getActiveTagType();
+        const rot = Number($('optRotate').value || 0) % 4;
+        const dither = Number($('optDither').value || 0);
+        const lut = Number($('optLut').value || 0);
+        const forceBw = (lut === 2 || lut === 3);
+        const invert = $('optInvert').checked;
+        const simulate = $('optBwrSim').checked;
+        const allowG5 = tag ? ((Number(tag.capabilities || 0) & 8) !== 0) : true;
+
+        const src = document.createElement('canvas');
+        src.width = (rot % 2) ? ti.h : ti.w;
+        src.height = (rot % 2) ? ti.w : ti.h;
+        drawCleanSourceCanvas(src);
+
+        const canvas = $('epdCanvas');
+        canvas.width = ti.w;
+        canvas.height = ti.h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        const encoded = buildDirectBitmapPayload(src, ti, rot, dither, invert, allowG5, simulate ? ctx : null, forceBw);
+        const dLabel = dither === 2 ? 'Pattern' : (dither === 1 ? 'Error Diffusion' : 'Nearest');
+        const colorLabel = forceBw ? 'BW (Fast LUT)' : ti.color;
+        const sizeLabel = `${encoded.label}: ${fmtBytes(encoded.bytes)}`;
+
+        if (simulate) {
+          $('previewHint').textContent = `E-paper preview (${colorLabel}, ${dLabel}${invert ? ', Inverted' : ''}, Rot ${rot * 90}° · ${sizeLabel})`;
+        } else {
+          ctx.save();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, ti.w, ti.h);
+          if (rot === 1) { ctx.translate(ti.w, 0); ctx.rotate(Math.PI / 2); }
+          else if (rot === 2) { ctx.translate(ti.w, ti.h); ctx.rotate(Math.PI); }
+          else if (rot === 3) { ctx.translate(0, ti.h); ctx.rotate(-Math.PI / 2); }
+          ctx.drawImage(src, 0, 0);
+          ctx.restore();
+          if (invert) {
+            const img = ctx.getImageData(0, 0, ti.w, ti.h);
+            for (let i = 0; i < img.data.length; i += 4) {
+              img.data[i] = 255 - img.data[i];
+              img.data[i + 1] = 255 - img.data[i + 1];
+              img.data[i + 2] = 255 - img.data[i + 2];
+            }
+            ctx.putImageData(img, 0, 0);
+          }
+          $('previewHint').textContent = `Source preview (${src.width}x${src.height}, Rot ${rot * 90}°${invert ? ', Inverted' : ''} · ${sizeLabel})`;
+        }
+      }
+
+      // Studio UI bindings
+      $('targetMac').addEventListener('change', () => {
+        state.selectedMac = $('targetMac').value;
+        $('cfgMac').value = state.selectedMac;
+        syncStudioToSelectedTag();
+        syncTagSettingsPanel(true);
+      });
+
+      const updateSourceVisibility = () => {
+        const isImg = $('srcImage').checked;
+        $('textControls').hidden = isImg;
+        $('imageControls').hidden = !isImg;
+        drawStudioPreview();
+      };
+      $('srcText').addEventListener('change', updateSourceVisibility);
+      $('srcImage').addEventListener('change', updateSourceVisibility);
+
+      for (const id of [
+        'tplStyle', 'accentChoice', 'txtTitle', 'txtBody', 'txtFooter', 'fontScale',
+        'imgFit', 'imgCaption', 'optBwrSim', 'optDither', 'optRotate', 'optLut', 'optInvert'
+      ]) {
+        $(id).addEventListener('input', drawStudioPreview);
+        $(id).addEventListener('change', drawStudioPreview);
+      }
+
+      $('imgFile').addEventListener('change', () => {
+        const file = $('imgFile').files[0];
+        if (!file) return;
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          state.loadedImage = img;
+          drawStudioPreview();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          setBanner('Could not decode selected image file', 'error');
+        };
+        img.src = url;
+      });
+
+      $('clearPreviewBtn').addEventListener('click', () => {
+        $('srcText').checked = true;
+        $('txtTitle').value = 'OpenEPaperLink';
+        $('txtBody').value = 'Ready to display room signs, schedules, Home Assistant metrics, or custom graphics.';
+        $('txtFooter').value = 'Updated via OEPL AP';
+        $('fontScale').value = '100';
+        updateSourceVisibility();
+      });
+
+      $('pushForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const mac = $('targetMac').value;
+        if (!mac) {
+          setBanner('No tag selected', 'error');
+          return;
+        }
+        const btn = $('pushBtn');
+        btn.disabled = true;
+        try {
+          // Quantize and encode RAW / G5 directly in the browser for exact WYSIWYG parity
+          const tag = state.tags.find((x) => x.mac === mac);
+          const ti = getActiveTagType();
+          const rot = Number($('optRotate').value || 0) % 4;
+          const dither = Number($('optDither').value || 0);
+          const lut = Number($('optLut').value || 0);
+          const forceBw = (lut === 2 || lut === 3);
+          const invert = $('optInvert').checked;
+          const allowG5 = tag ? ((Number(tag.capabilities || 0) & 8) !== 0) : false;
+
+          const src = document.createElement('canvas');
+          src.width = (rot % 2) ? ti.h : ti.w;
+          src.height = (rot % 2) ? ti.w : ti.h;
+          drawCleanSourceCanvas(src);
+
+          const encoded = buildDirectBitmapPayload(src, ti, rot, dither, invert, allowG5, null, forceBw);
+          const params = new URLSearchParams({
+            mac,
+            datatype: String(encoded.datatype),
+            lut: $('optLut').value,
+            ttl: $('optTtl').value || '10',
+            rotate: String(rot),
+            invert: invert ? '1' : '0',
+            dither: String(dither),
+            contentmode: '25',
+          });
+
+          setBanner(`Uploading ${encoded.label} bitmap (${fmtBytes(encoded.bytes)}) for ${mac}...`);
+          const r = await fetch(`/rawupload?${params.toString()}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: encoded.payload,
+          });
+          const txt = await r.text();
+          if (r.ok) {
+            setBanner(`${encoded.label} bitmap (${fmtBytes(encoded.bytes)}) queued for ${mac} — will transfer on next check-in.`, 'ok');
+            loadTags();
+            loadStats();
+          } else {
+            setBanner(`Upload failed: ${txt}`, 'error');
+          }
+        } catch (e) {
+          setBanner(`Upload error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      // AP Configuration
+      $('apCfgForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const btn = $('saveApBtn');
+        btn.disabled = true;
+        try {
+          const r = await fetch('/save_apcfg', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              alias: $('apAlias').value.trim(),
+              channel: $('apChannel').value,
+              txpower: $('apTxPower').value,
+              tagtxpower: $('apTagTxPower').value,
+              maxsleep: $('apMaxSleep').value || '0',
+            }).toString(),
+          });
+          const txt = await r.text();
+          setBanner(r.ok ? 'Saved AP configuration.' : `Failed: ${txt}`, r.ok ? 'ok' : 'error');
+          loadStats();
+          await loadApConfig();
+          loadTags();
+        } catch (e) {
+          setBanner(`AP config error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      $('rescanChanBtn').addEventListener('click', async () => {
+        const btn = $('rescanChanBtn');
+        btn.disabled = true;
+        try {
+          const r = await fetch('/rescan_channel', { method: 'POST' });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok) {
+            setBanner('Auto channel rescan started...', 'warn');
+            setTimeout(loadStats, 300);
+          } else {
+            setBanner(`Rescan failed: ${j.error || r.status}`, 'error');
+          }
+        } catch (e) {
+          setBanner(`Rescan error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      $('rebootRadioBtn').addEventListener('click', () => {
+        openConfirm('Reboot TLSR8258 Coprocessor', 'Power-cycle and re-initialize the TLSR8258 IEEE 802.15.4 coprocessor now?', 'Reboot TLSR8258', async () => {
+          try {
+            const r = await fetch('/reboot_radio', { method: 'POST' });
+            const j = await r.json().catch(() => ({}));
+            if (r.ok) {
+              setBanner('TLSR8258 coprocessor power-cycle triggered.', 'warn');
+              setTimeout(loadStats, 800);
+            } else {
+              setBanner(`Radio reboot failed: ${j.error || r.status}`, 'error');
+            }
+          } catch (e) {
+            setBanner(`Radio reboot error: ${e}`, 'error');
+          }
+        });
+      });
+
+      $('rebootApBtn').addEventListener('click', () => {
+        openConfirm('Reboot Access Point', 'Reboot the ESP32 + TLSR8258 Access Point now?', 'Reboot AP', async () => {
+          try {
+            await fetch('/reboot', { method: 'POST' });
+            setBanner('AP is rebooting — reconnect in a few seconds...', 'warn');
+          } catch (e) {
+            setBanner(`Reboot error: ${e}`, 'error');
+          }
+        });
+      });
+
+      // ESP32 AP Firmware OTA
+      async function loadApOtaStatus() {
+        const el = $('apOtaInfo');
+        if (!el) return;
+        try {
+          const r = await fetch('/ap_ota');
+          if (!r.ok) {
+            el.textContent = 'AP OTA status unavailable';
+            return;
+          }
+          const j = await r.json();
+          const maxKb = j.max_size ? `${Math.round(j.max_size / 1024)} KB` : '?';
+          const ver = j.version || 'unknown';
+          const runPart = j.running_partition || '-';
+          const nextPart = j.next_partition || '-';
+          el.textContent = `Running: ${ver} (${runPart}) · Target slot: ${nextPart} (max ${maxKb})`;
+        } catch (e) {
+          el.textContent = `AP OTA status error: ${e}`;
+        }
+      }
+
+      async function waitForApBackOnline(targetVer) {
+        for (let i = 0; i < 40; i++) {
+          await new Promise((res) => setTimeout(res, 1500));
+          try {
+            const r = await fetch('/ap_ota', { cache: 'no-store' });
+            if (r.ok) {
+              const j = await r.json();
+              setBanner(`AP back online (version ${j.version || targetVer || 'updated'}).`, 'ok');
+              loadStats();
+              loadApOtaStatus();
+              loadTags();
+              return;
+            }
+          } catch (_) {}
+        }
+      }
+
+      $('apOtaForm').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const fi = $('apFwFile').files[0];
+        if (!fi) return;
+        const btn = $('apOtaBtn');
+        const prog = $('apOtaProg');
+        const msgEl = $('apOtaMsg');
+        btn.disabled = true;
+        prog.max = fi.size || 1;
+        prog.value = 0;
+        msgEl.hidden = false;
+        msgEl.textContent = `Uploading ${fi.name} (${fi.size.toLocaleString()} B)...`;
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/ap_ota', true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            prog.max = e.total;
+            prog.value = e.loaded;
+            const pct = Math.round((e.loaded / e.total) * 100);
+            msgEl.textContent = `Uploading ${fi.name}: ${pct}% (${e.loaded.toLocaleString()} / ${e.total.toLocaleString()} B)`;
+          }
+        };
+        xhr.onload = () => {
+          let j = {};
+          try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+          msgEl.textContent = xhr.responseText || `HTTP ${xhr.status}`;
+          if (xhr.status >= 200 && xhr.status < 300) {
+            prog.value = prog.max;
+            setBanner(`AP firmware uploaded (v${j.version || '?'} -> ${j.partition || '?'}). Rebooting...`, 'warn');
+            waitForApBackOnline(j.version);
+          } else {
+            setBanner(`AP OTA failed: ${j.error || xhr.status}`, 'error');
+          }
+          btn.disabled = false;
+        };
+        xhr.onerror = () => {
+          msgEl.textContent = 'Network error during AP OTA upload';
+          setBanner('AP OTA upload error.', 'error');
+          btn.disabled = false;
+        };
+        xhr.send(fi);
+      });
+
+      // TLSR8258 Firmware OTA
+      async function pollOta() {
+        try {
+          const r = await fetch('/tlsr_ota');
+          const j = await r.json();
+          $('otaProg').max = j.total_bytes || 1;
+          $('otaProg').value = j.bytes_sent || 0;
+          $('otaMsg').textContent = JSON.stringify(j, null, 2);
+          if (j.state === 'done' || j.state === 'error' || j.state === 'idle') {
+            clearInterval(state.otaTimer);
+            state.otaTimer = null;
+            $('otaBtn').disabled = false;
+            loadStats();
+          }
+        } catch (e) {
+          $('otaMsg').textContent = 'Poll error: ' + e;
+        }
+      }
+
+      $('otaForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fi = $('fwFile').files[0];
+        if (!fi) return;
+        $('otaBtn').disabled = true;
+        $('otaMsg').textContent = `Uploading ${fi.name}...`;
+        const fd = new FormData();
+        fd.append('file', fi);
+        const fc = $('forceType').checked ? '?force=1' : '';
+        try {
+          const r = await fetch('/tlsr_ota' + fc, { method: 'POST', body: fd });
+          const j = await r.json();
+          $('otaMsg').textContent = JSON.stringify(j, null, 2);
+          if (r.ok) state.otaTimer = setInterval(pollOta, 300);
+          else $('otaBtn').disabled = false;
+        } catch (e) {
+          $('otaMsg').textContent = 'Upload error: ' + e;
+          $('otaBtn').disabled = false;
+        }
+      });
+
+      // WebSocket live updates
+      function upsertTagsFromWs(updatedTags) {
+        if (!updatedTags.length) {
+          loadTags();
+          return;
+        }
+        for (const ut of updatedTags) {
+          const idx = state.tags.findIndex((x) => x.mac === ut.mac);
+          if (idx >= 0) state.tags[idx] = ut;
+          else state.tags.push(ut);
+        }
+        renderTags();
+      }
+
+      function applySysFromWs(sys) {
+        if (sys.currtime) syncClock(sys.currtime);
+        if (sys.apstate !== undefined) setRadioOnline(Number(sys.apstate) === 1);
+        if (sys.recordcount !== undefined) $('stTags').textContent = String(sys.recordcount);
+        if (sys.pending !== undefined) $('stPending').textContent = String(sys.pending);
+        if (sys.channel !== undefined) $('stChan').textContent = `Ch ${sys.channel}`;
+        if (sys.txpower !== undefined) $('stPwr').textContent = `${sys.txpower} dBm`;
+        if (sys.rxframes !== undefined && sys.txframes !== undefined) {
+          $('stFrames').textContent = `${sys.rxframes} / ${sys.txframes}`;
+        }
+        updateStorageUi(sys);
+        updateTimeTicks();
+        if (sys.permit_join !== undefined) {
+          syncPermitJoinState(sys.permit_join, sys.permit_join_remaining_s);
+        }
+        if (sys.recordcount !== undefined && Number(sys.recordcount) !== state.tags.length) {
+          loadTags();
+        }
+      }
+
+      function connectWs() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${location.host}/ws`);
+        ws.addEventListener('open', () => {
+          state.wsConnected = true;
+          state.wsRetrying = false;
+          renderLiveBadge();
+        });
+        ws.addEventListener('message', (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (Array.isArray(msg.tags)) {
+              upsertTagsFromWs(msg.tags);
+            } else if (msg.event) {
+              const idx = state.events.findIndex((x) => x.id === msg.event.id);
+              if (idx >= 0) state.events[idx] = msg.event;
+              else state.events.unshift(msg.event);
+              if (state.events.length > 50) state.events.length = 50;
+              renderEvents();
+            } else if (msg.sys) {
+              applySysFromWs(msg.sys);
+            } else if (msg.apitem) {
+              if (msg.apitem.permit_join !== undefined) {
+                syncPermitJoinState(msg.apitem.permit_join, msg.apitem.permit_join_remaining_s);
+              }
+              loadApConfig();
+              loadStats();
+            } else if (msg.logMsg) {
+              setBanner(msg.logMsg);
+            }
+          } catch (_) {}
+        });
+        ws.addEventListener('close', () => {
+          state.wsConnected = false;
+          state.wsRetrying = true;
+          renderLiveBadge();
+          setTimeout(connectWs, 3000);
+        });
+      }
+
+      // Tab navigation (ARIA tablist with roving tabindex)
+      const tabPairs = [
+        { tab: $('tabTagsBtn'), panel: $('panelTags') },
+        { tab: $('tabImageBtn'), panel: $('panelImage') },
+        { tab: $('tabTagCfgBtn'), panel: $('panelTagCfg') },
+        { tab: $('tabApCfgBtn'), panel: $('panelApCfg') },
+        { tab: $('tabEventsBtn'), panel: $('panelEvents') },
+      ];
+      function selectTab(targetTab, focusTab = false) {
+        for (const p of tabPairs) {
+          const on = p.tab === targetTab;
+          p.tab.setAttribute('aria-selected', on ? 'true' : 'false');
+          p.tab.tabIndex = on ? 0 : -1;
+          p.panel.hidden = !on;
+        }
+        if (targetTab === $('tabApCfgBtn')) {
+          loadApOtaStatus();
+        }
+        targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (focusTab) targetTab.focus();
+      }
+      for (const p of tabPairs) {
+        p.tab.addEventListener('click', () => selectTab(p.tab, false));
+        p.tab.addEventListener('keydown', (ev) => {
+          const i = tabPairs.findIndex((x) => x.tab === p.tab);
+          if (ev.key === 'ArrowRight') { ev.preventDefault(); selectTab(tabPairs[(i + 1) % tabPairs.length].tab, true); }
+          else if (ev.key === 'ArrowLeft') { ev.preventDefault(); selectTab(tabPairs[(i - 1 + tabPairs.length) % tabPairs.length].tab, true); }
+          else if (ev.key === 'Home') { ev.preventDefault(); selectTab(tabPairs[0].tab, true); }
+          else if (ev.key === 'End') { ev.preventDefault(); selectTab(tabPairs[tabPairs.length - 1].tab, true); }
+        });
+      }
+
+      async function setPermitJoin(enable, seconds = 300) {
+        const btn = $('permitJoinBtn');
+        const menuBtn = $('permitJoinMenuBtn');
+        btn.disabled = true;
+        if (menuBtn) menuBtn.disabled = true;
+        try {
+          const r = await fetch('/permit_join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(enable ? { enable: '1', seconds: String(seconds) } : { enable: '0' }).toString(),
+          });
+          const j = await r.json();
+          if (!r.ok || !j.ok) {
+            setBanner('Failed to update Permit Join state.', 'error');
+          } else {
+            syncPermitJoinState(j.permit_join, j.permit_join_remaining_s);
+            setBanner(
+              j.permit_join
+                ? `Permit Join enabled for ${fmtMmSs(j.permit_join_remaining_s)}.`
+                : 'Permit Join disabled — AP locked.',
+              j.permit_join ? 'warn' : 'ok'
+            );
+          }
+        } catch (e) {
+          setBanner(`Permit Join error: ${e}`, 'error');
+        } finally {
+          btn.disabled = false;
+          if (menuBtn) menuBtn.disabled = false;
+        }
+      }
+
+      $('permitJoinBtn').addEventListener('click', () => {
+        setPermitJoin(!state.permitJoinActive, 300);
+      });
+
+      const permitMenu = $('permitJoinMenu');
+      const permitMenuBtn = $('permitJoinMenuBtn');
+      if (permitMenu && permitMenuBtn) {
+        const positionPermitMenuFallback = () => {
+          if (window.CSS && CSS.supports && CSS.supports('position-area: block-end')) return;
+          const r = permitMenuBtn.getBoundingClientRect();
+          const mw = permitMenu.offsetWidth || 160;
+          const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw));
+          const top = Math.min(window.innerHeight - 160, r.bottom + 4);
+          permitMenu.style.left = `${left}px`;
+          permitMenu.style.top = `${top}px`;
+        };
+        permitMenu.addEventListener('toggle', (ev) => {
+          const open = ev.newState === 'open';
+          permitMenuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          if (open) positionPermitMenuFallback();
+        });
+        permitMenuBtn.addEventListener('keydown', (ev) => {
+          if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            if (!permitMenu.matches(':popover-open') && permitMenu.showPopover) {
+              permitMenu.showPopover();
+            }
+            const first = permitMenu.querySelector('button[data-seconds]');
+            if (first) first.focus();
+          }
+        });
+        const menuGroup = permitMenu.querySelector('[focusgroup~="menu"]');
+        if (menuGroup && !('focusGroup' in HTMLElement.prototype)) {
+          menuGroup.setAttribute('role', 'menu');
+          menuGroup.querySelectorAll('button').forEach((b) => b.setAttribute('role', 'menuitem'));
+          menuGroup.addEventListener('keydown', (ev) => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+            const items = [...menuGroup.querySelectorAll('button')];
+            const idx = items.indexOf(document.activeElement);
+            if (idx < 0) return;
+            ev.preventDefault();
+            const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1
+              : (idx + (ev.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+            items[next].focus();
+          });
+        }
+        permitMenu.querySelectorAll('button[data-seconds]').forEach((item) => {
+          item.addEventListener('click', () => {
+            const sec = Number(item.dataset.seconds || 300);
+            if (permitMenu.hidePopover) permitMenu.hidePopover();
+            setPermitJoin(true, sec);
+          });
+        });
+      }
+
+      $('refreshBtn').addEventListener('click', () => {
+        loadStats();
+        loadTags();
+        loadApConfig();
+        loadApOtaStatus();
+        loadEvents();
+      });
+      $('refreshEventsBtn').addEventListener('click', loadEvents);
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          loadStats();
+          loadTags();
+          loadEvents();
+        }
+      });
+
+      // Boot sequence
+      (async () => {
+        await loadTagTypes();
+        await Promise.all([loadStats(), loadTags(), loadApConfig(), loadApOtaStatus(), loadEvents()]);
+        drawStudioPreview();
+        connectWs();
+        setInterval(updateTimeTicks, 1000);
+      })();
+    })();
+  </script>
+</body>
+</html>
