@@ -78,6 +78,10 @@ export function App() {
     []
   );
 
+  const handlePluginUpdated = useCallback((updated: PluginMeta) => {
+    setPlugins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 4500);
@@ -444,6 +448,7 @@ export function App() {
             plugins={plugins}
             onOpenPluginSettings={() => pluginSettingsDialogRef.current?.showModal()}
             onRecentPlacesChange={handlePluginRecentPlacesChange}
+            onPluginUpdated={handlePluginUpdated}
             notify={notify}
           />
         )}

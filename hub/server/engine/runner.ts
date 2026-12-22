@@ -56,6 +56,7 @@ import {
 import type { ImageStore } from '../storage/imageStore.js';
 import { UploadStore } from '../storage/uploadStore.js';
 import { PluginFetchCache, computeDataConfigHash } from './fetchCache.js';
+import { resolveMockScenarioData } from './liveCaptureStore.js';
 import {
   renderLayoutToDisplayPayload,
   type DisplayHardwareSpec,
@@ -129,6 +130,7 @@ export class HubRunner {
   private onScheduleChange?: () => void;
   private onTriggersStateChange?: () => void;
   private haSnapshotProvider?: PluginContext['getHaStates'];
+  private haTodoProvider?: PluginContext['getHaTodoItems'];
 
   constructor(
     private readonly db: HubDatabase,
@@ -155,6 +157,10 @@ export class HubRunner {
 
   setHaSnapshotProvider(fn: PluginContext['getHaStates']): void {
     this.haSnapshotProvider = fn;
+  }
+
+  setHaTodoProvider(fn: PluginContext['getHaTodoItems']): void {
+    this.haTodoProvider = fn;
   }
 
   private getTargetApIdForTag(tag: TagCacheRow, binding?: BindingRow): string | null {
@@ -316,16 +322,25 @@ export class HubRunner {
 
         try {
           if (wantMock) {
-            const mock = plugin.mockScenarios?.find((m) => m.id === wantMock) ?? plugin.mockScenarios?.[0];
-            if (mock) {
-              fetched = await mock.getData(effectiveDataCfg, {
-                timezone: opts.timezone,
-                isTrigger: opts.isTrigger,
-                dataDir: this.db.dataDir,
-              });
+            const mockCtx: PluginContext = {
+              timezone: opts.timezone,
+              isTrigger: opts.isTrigger,
+              dataDir: this.db.dataDir,
+            };
+            fetched = await resolveMockScenarioData(
+              plugin,
+              wantMock,
+              effectiveDataCfg,
+              mockCtx,
+              this.db
+            );
+            // When useMock is active and the requested scenario no longer exists (e.g. deleted custom mock),
+            // fall back to the plugin's first built-in mock rather than unexpectedly calling live upstream APIs.
+            if (!fetched && opts.useMock && plugin.mockScenarios?.[0]) {
+              fetched = await plugin.mockScenarios[0].getData(effectiveDataCfg, mockCtx);
             }
           }
-          if (!fetched) {
+          if (!fetched && !opts.useMock) {
             const res = await this.fetchCache.getOrFetch(
               plugin.id,
               effectiveDataCfg,
@@ -335,10 +350,29 @@ export class HubRunner {
                   isTrigger: opts.isTrigger,
                   dataDir: this.db.dataDir,
                   getHaStates: this.haSnapshotProvider,
+                  getHaTodoItems: this.haTodoProvider,
                 }),
               { bypassCache: opts.bypassCache }
             );
             fetched = res.result;
+          } else if (!fetched && opts.useMock && !wantMock) {
+            // Explicit 'live' override in scenarioMap while opts.useMock is true (e.g. predefined-image in ensure-preview)
+            const res = await this.fetchCache.getOrFetch(
+              plugin.id,
+              effectiveDataCfg,
+              () =>
+                plugin.fetchData(effectiveDataCfg, {
+                  timezone: opts.timezone,
+                  isTrigger: opts.isTrigger,
+                  dataDir: this.db.dataDir,
+                  getHaStates: this.haSnapshotProvider,
+                  getHaTodoItems: this.haTodoProvider,
+                }),
+              { bypassCache: opts.bypassCache }
+            );
+            fetched = res.result;
+          } else if (!fetched) {
+            fetchErr = `Unknown mock scenario: ${wantMock}`;
           }
         } catch (err) {
           fetchErr = formatErrorMessage(err);

@@ -27,6 +27,7 @@ import type {
   LayoutNode,
   LayoutStyle,
   LayoutVersionDto,
+  MockScenarioMeta,
   PluginLookupItem,
   PluginRecentPlaceDto,
   Rotation,
@@ -49,6 +50,18 @@ import {
 } from './config.js';
 import type { ApSyncedTag } from './oepl/client.js';
 import { DEFAULT_LAYOUT_PRESETS } from './defaultLayouts.js';
+
+export interface PluginCustomMockRow {
+  id: string;
+  plugin_id: string;
+  label: string;
+  data_json: string;
+  content_hash: string;
+  summary: string;
+  source_config_json: string;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface LayoutRow {
   id: string;
@@ -599,6 +612,22 @@ export class HubDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_plugin_recent_places_order
         ON plugin_recent_places (plugin_id, field_key, used_at DESC);
+
+      CREATE TABLE IF NOT EXISTS plugin_custom_mocks (
+        id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        source_config_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_plugin_custom_mocks_plugin
+        ON plugin_custom_mocks (plugin_id, updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS layouts (
         id TEXT PRIMARY KEY,
@@ -1335,6 +1364,95 @@ export class HubDatabase {
       .prepare('DELETE FROM plugin_recent_places WHERE plugin_id = ? AND field_key = ?')
       .run(pluginId, fieldKey);
     return Number(res.changes);
+  }
+
+  // ── Plugin Custom Saved Mocks ─────────────────────────────────────────
+
+  listPluginCustomMocks(pluginId: string): PluginCustomMockRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, plugin_id, label, data_json, content_hash, summary, source_config_json, created_at, updated_at
+         FROM plugin_custom_mocks
+         WHERE plugin_id = ?
+         ORDER BY updated_at DESC, rowid DESC`
+      )
+      .all(pluginId) as unknown as PluginCustomMockRow[];
+  }
+
+  listPluginCustomMockMeta(pluginId: string): MockScenarioMeta[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, label, updated_at
+         FROM plugin_custom_mocks
+         WHERE plugin_id = ?
+         ORDER BY updated_at DESC, rowid DESC`
+      )
+      .all(pluginId) as unknown as Array<{ id: string; label: string; updated_at: string }>;
+    return rows.map((r) => ({
+      id: r.id,
+      label: r.label,
+      isCustom: true,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  getPluginCustomMock(pluginId: string, scenarioId: string): PluginCustomMockRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT id, plugin_id, label, data_json, content_hash, summary, source_config_json, created_at, updated_at
+         FROM plugin_custom_mocks
+         WHERE plugin_id = ? AND id = ?`
+      )
+      .get(pluginId, scenarioId) as unknown as PluginCustomMockRow | undefined;
+  }
+
+  upsertPluginCustomMock(params: {
+    id?: string;
+    pluginId: string;
+    label: string;
+    dataJson: string;
+    contentHash: string;
+    summary?: string;
+    sourceConfig?: Record<string, unknown>;
+  }): PluginCustomMockRow {
+    const now = new Date().toISOString();
+    const id = params.id && params.id.trim() ? params.id.trim() : `custom:${crypto.randomBytes(6).toString('hex')}`;
+    const existing = this.getPluginCustomMock(params.pluginId, id);
+    const createdAt = existing?.created_at ?? now;
+    const summary = params.summary ?? '';
+    const sourceConfigJson = JSON.stringify(params.sourceConfig ?? {});
+    this.db
+      .prepare(
+        `INSERT INTO plugin_custom_mocks
+           (id, plugin_id, label, data_json, content_hash, summary, source_config_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(plugin_id, id) DO UPDATE SET
+           label = excluded.label,
+           data_json = excluded.data_json,
+           content_hash = excluded.content_hash,
+           summary = excluded.summary,
+           source_config_json = excluded.source_config_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        id,
+        params.pluginId,
+        params.label.trim(),
+        params.dataJson,
+        params.contentHash,
+        summary,
+        sourceConfigJson,
+        createdAt,
+        now
+      );
+    return this.getPluginCustomMock(params.pluginId, id)!;
+  }
+
+  deletePluginCustomMock(pluginId: string, scenarioId: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM plugin_custom_mocks WHERE plugin_id = ? AND id = ?')
+      .run(pluginId, scenarioId);
+    return Number(res.changes) > 0;
   }
 
   // ── Access Points ─────────────────────────────────────────────────────

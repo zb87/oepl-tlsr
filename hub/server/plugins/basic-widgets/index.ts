@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { normalizeFontConfig } from '../../../shared/fonts.js';
 import type { ConfigField, FontConfig, TextHitBox } from '../../../shared/types.js';
-import { getZonedDateParts } from '../swiss-weather/localize.js';
+import { getZonedDateParts } from '../../utils/datetime.js';
 import {
   PIXEL_FONT_12,
   measureUnifiedTextWidth,
@@ -414,8 +414,9 @@ const basicWidgetsPlugin: EpaperPlugin<Record<string, unknown>, BasicWidgetsData
         },
         VALIGN_FIELD,
       ],
-      computeContentHash(_data, config, ctx) {
-        const { isoDate } = getZonedDateParts(ctx.now, ctx.timezone);
+      computeContentHash(data, config, ctx) {
+        const refDate = data?.isMock && data.nowIso ? new Date(data.nowIso) : ctx.now;
+        const { isoDate } = getZonedDateParts(refDate, ctx.timezone);
         return crypto
           .createHash('sha256')
           .update(

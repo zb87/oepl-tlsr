@@ -6,6 +6,10 @@ import type {
 } from '../../shared/types.js';
 import type { HubDatabase } from '../db.js';
 import type { PluginFetchCache } from '../engine/fetchCache.js';
+import {
+  resolveMockScenarioData,
+  type LiveCaptureStore,
+} from '../engine/liveCaptureStore.js';
 import { renderSingleTilePreview } from '../engine/pipeline.js';
 import type { PluginRegistry } from '../plugins/registry.js';
 import { resolveEffectiveDataConfig, type PluginContext } from '../plugins/sdk.js';
@@ -14,7 +18,11 @@ export function createPreviewRouter(
   db: HubDatabase,
   registry: PluginRegistry,
   fetchCache: PluginFetchCache,
-  opts?: { getHaStates?: PluginContext['getHaStates'] }
+  opts?: {
+    getHaStates?: PluginContext['getHaStates'];
+    getHaTodoItems?: PluginContext['getHaTodoItems'];
+    liveCaptureStore?: LiveCaptureStore;
+  }
 ): Router {
   const router = Router();
 
@@ -35,23 +43,36 @@ export function createPreviewRouter(
 
       const scenarioId = body.scenarioId || 'live';
       let fetched: { data: unknown; contentHash: string; summary?: string };
+      let liveCaptureId: string | undefined;
 
       if (scenarioId !== 'live') {
-        const mock = plugin.mockScenarios?.find((m) => m.id === scenarioId);
-        if (!mock) {
+        const resolvedMock = await resolveMockScenarioData(
+          plugin,
+          scenarioId,
+          effectiveDataCfg,
+          { timezone: settings.timezone, dataDir: db.dataDir },
+          db
+        );
+        if (!resolvedMock) {
           res.status(400).json({ error: `Unknown mock scenario: ${scenarioId}` });
           return;
         }
-        fetched = await mock.getData(effectiveDataCfg, { timezone: settings.timezone, dataDir: db.dataDir });
+        fetched = resolvedMock;
       } else {
         const cached = await fetchCache.getOrFetch(plugin.id, effectiveDataCfg, () =>
           plugin.fetchData(effectiveDataCfg, {
             timezone: settings.timezone,
             dataDir: db.dataDir,
             getHaStates: opts?.getHaStates,
+            getHaTodoItems: opts?.getHaTodoItems,
           })
         );
         fetched = cached.result;
+        liveCaptureId = opts?.liveCaptureStore?.record({
+          plugin,
+          fetched,
+          effectiveDataConfig: effectiveDataCfg,
+        });
       }
 
       const now = new Date();
@@ -99,6 +120,7 @@ export function createPreviewRouter(
         renderedAt: now.toISOString(),
         pngDataUrl: `data:image/png;base64,${Buffer.from(pngBuffer).toString('base64')}`,
         textHitBoxes,
+        ...(liveCaptureId ? { liveCaptureId } : {}),
       };
       res.json(resp);
     } catch (err) {

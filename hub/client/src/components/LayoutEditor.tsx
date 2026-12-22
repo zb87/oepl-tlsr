@@ -638,6 +638,8 @@ export function LayoutEditor({
               ) : (
                 layoutPluginsWithMocks.map((p) => {
                   const selectedId = activeScenarioMap?.[p.id] ?? p.mockScenarios[0].id;
+                  const builtins = p.mockScenarios.filter((m) => !m.isCustom);
+                  const saved = p.mockScenarios.filter((m) => m.isCustom);
                   return (
                     <label key={p.id} className="mock-plugin-field">
                       <span>{p.name}</span>
@@ -651,11 +653,32 @@ export function LayoutEditor({
                           }))
                         }
                       >
-                        {p.mockScenarios.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
+                        {saved.length > 0 ? (
+                          <>
+                            {builtins.length > 0 && (
+                              <optgroup label="Built-in Mocks">
+                                {builtins.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <optgroup label="Saved Live Snapshots">
+                              {saved.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  Saved: {m.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          p.mockScenarios.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.label}
+                            </option>
+                          ))
+                        )}
                       </select>
                     </label>
                   );

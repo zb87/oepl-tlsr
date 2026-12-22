@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { RefreshCw, Settings2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { BookmarkPlus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import type {
   ColorVariant,
   DitherMode,
@@ -15,6 +15,7 @@ interface PreviewStudioProps {
   plugins: PluginMeta[];
   onOpenPluginSettings: () => void;
   onRecentPlacesChange?: (pluginId: string, fieldKey: string, items: PluginRecentPlaceDto[]) => void;
+  onPluginUpdated?: (plugin: PluginMeta) => void;
   notify: (msg: string, isError?: boolean) => void;
 }
 
@@ -31,6 +32,7 @@ export function PreviewStudio({
   plugins,
   onOpenPluginSettings,
   onRecentPlacesChange,
+  onPluginUpdated,
   notify,
 }: PreviewStudioProps) {
   const uid = useId();
@@ -61,6 +63,36 @@ export function PreviewStudio({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TilePreviewResponse | null>(null);
 
+  // Save Live Data as Mock UI state
+  const [saveMockOpen, setSaveMockOpen] = useState(false);
+  const [saveMockLabel, setSaveMockLabel] = useState('');
+  const [saveMockOverwriteId, setSaveMockOverwriteId] = useState('');
+  const [savingMock, setSavingMock] = useState(false);
+  const [deletingMock, setDeletingMock] = useState(false);
+
+  const builtinMocks = useMemo(
+    () => (activePlugin?.mockScenarios ?? []).filter((m) => !m.isCustom),
+    [activePlugin]
+  );
+  const customMocks = useMemo(
+    () => (activePlugin?.mockScenarios ?? []).filter((m) => m.isCustom),
+    [activePlugin]
+  );
+  const activeCustomMock = useMemo(
+    () => customMocks.find((m) => m.id === scenarioId) ?? null,
+    [customMocks, scenarioId]
+  );
+  const canSaveLiveMock = Boolean(
+    activePlugin &&
+      activePlugin.allowCustomMocks !== false &&
+      scenarioId === 'live' &&
+      !loading &&
+      result &&
+      result.scenarioId === 'live' &&
+      result.pluginId === activePlugin.id &&
+      result.liveCaptureId
+  );
+
   const dragRef = useRef<{
     mode: 'right' | 'bottom' | 'corner';
     startX: number;
@@ -74,6 +106,8 @@ export function PreviewStudio({
   // Sync defaults when plugin changes
   useEffect(() => {
     if (!activePlugin) return;
+    setResult(null);
+    setSaveMockOpen(false);
     const nextTile = activePlugin.tiles.find((t) => t.id === tileType) ?? activePlugin.tiles[0];
     if (nextTile && nextTile.id !== tileType) {
       setTileType(nextTile.id);
@@ -88,6 +122,14 @@ export function PreviewStudio({
     }
     setConfig(defs);
   }, [activePlugin?.id]);
+
+  // Repair scenarioId if a previously selected custom mock was deleted
+  useEffect(() => {
+    if (!activePlugin || scenarioId === 'live') return;
+    if (!activePlugin.mockScenarios.some((m) => m.id === scenarioId)) {
+      setScenarioId(activePlugin.mockScenarios[0]?.id ?? 'live');
+    }
+  }, [activePlugin, scenarioId]);
 
   // Sync tile-specific defaults when tileType changes within same plugin
   useEffect(() => {
@@ -108,6 +150,9 @@ export function PreviewStudio({
 
   const runPreview = useCallback(async () => {
     if (!activePlugin || !activeTile) return;
+    if (scenarioId !== 'live' && !activePlugin.mockScenarios.some((m) => m.id === scenarioId)) {
+      return;
+    }
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
@@ -129,6 +174,8 @@ export function PreviewStudio({
       }
     } catch (err) {
       if (reqSeqRef.current === seq) {
+        setResult(null);
+        setSaveMockOpen(false);
         notify(err instanceof Error ? err.message : String(err), true);
       }
     } finally {
@@ -156,7 +203,63 @@ export function PreviewStudio({
     const timer = window.setTimeout(() => {
       void runPreview();
     }, 180);
-    return () => window.clearTimeout(timer);
+    const openSaveMockForm = () => {
+    if (!activePlugin || !result) return;
+    const defaultLabel = (result.summary || `${activePlugin.name} Snapshot`).trim().slice(0, 60);
+    setSaveMockLabel(defaultLabel);
+    setSaveMockOverwriteId('');
+    setSaveMockOpen(true);
+  };
+
+  const handleSaveLiveAsMock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePlugin || !result?.liveCaptureId) return;
+    const label = saveMockLabel.trim();
+    if (!label) {
+      notify('Please enter a name for the saved mock scenario', true);
+      return;
+    }
+    setSavingMock(true);
+    try {
+      const res = await api.savePluginMock(activePlugin.id, {
+        label,
+        captureId: result.liveCaptureId,
+        config,
+        ...(saveMockOverwriteId ? { overwriteId: saveMockOverwriteId } : {}),
+      });
+      onPluginUpdated?.(res.plugin);
+      setSaveMockOpen(false);
+      setScenarioId(res.scenario.id);
+      notify(
+        saveMockOverwriteId
+          ? `Updated saved mock "${res.scenario.label}"`
+          : `Saved live data as mock "${res.scenario.label}"`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingMock(false);
+    }
+  };
+
+  const handleDeleteCustomMock = async () => {
+    if (!activePlugin || !activeCustomMock) return;
+    if (!window.confirm(`Delete saved mock "${activeCustomMock.label}"?`)) return;
+    setDeletingMock(true);
+    try {
+      const res = await api.deletePluginMock(activePlugin.id, activeCustomMock.id);
+      const fallbackScenario = res.plugin.mockScenarios[0]?.id ?? 'live';
+      setScenarioId(fallbackScenario);
+      onPluginUpdated?.(res.plugin);
+      notify(`Deleted saved mock "${activeCustomMock.label}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDeletingMock(false);
+    }
+  };
+
+  return () => window.clearTimeout(timer);
   }, [runPreview, isDragging, plugins]);
 
   const startResize = (mode: 'right' | 'bottom' | 'corner', e: React.PointerEvent<HTMLDivElement>) => {
@@ -193,6 +296,62 @@ export function PreviewStudio({
       }
       dragRef.current = null;
       setIsDragging(false);
+    }
+  };
+
+  const openSaveMockForm = () => {
+    if (!activePlugin || !result) return;
+    const defaultLabel = (result.summary || `${activePlugin.name} Snapshot`).trim().slice(0, 60);
+    setSaveMockLabel(defaultLabel);
+    setSaveMockOverwriteId('');
+    setSaveMockOpen(true);
+  };
+
+  const handleSaveLiveAsMock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePlugin || !result?.liveCaptureId) return;
+    const label = saveMockLabel.trim();
+    if (!label) {
+      notify('Please enter a name for the saved mock scenario', true);
+      return;
+    }
+    setSavingMock(true);
+    try {
+      const res = await api.savePluginMock(activePlugin.id, {
+        label,
+        captureId: result.liveCaptureId,
+        config,
+        ...(saveMockOverwriteId ? { overwriteId: saveMockOverwriteId } : {}),
+      });
+      onPluginUpdated?.(res.plugin);
+      setSaveMockOpen(false);
+      setScenarioId(res.scenario.id);
+      notify(
+        saveMockOverwriteId
+          ? `Updated saved mock "${res.scenario.label}"`
+          : `Saved live data as mock "${res.scenario.label}"`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingMock(false);
+    }
+  };
+
+  const handleDeleteCustomMock = async () => {
+    if (!activePlugin || !activeCustomMock) return;
+    if (!window.confirm(`Delete saved mock "${activeCustomMock.label}"?`)) return;
+    setDeletingMock(true);
+    try {
+      const res = await api.deletePluginMock(activePlugin.id, activeCustomMock.id);
+      const fallbackScenario = res.plugin.mockScenarios[0]?.id ?? 'live';
+      setScenarioId(fallbackScenario);
+      onPluginUpdated?.(res.plugin);
+      notify(`Deleted saved mock "${activeCustomMock.label}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDeletingMock(false);
     }
   };
 
@@ -243,18 +402,119 @@ export function PreviewStudio({
 
           <div className="field">
             <label htmlFor={`${uid}-scen`}>Data Scenario</label>
-            <select
-              id={`${uid}-scen`}
-              value={scenarioId}
-              onChange={(e) => setScenarioId(e.target.value)}
-            >
-              <option value="live">Live Upstream API Data</option>
-              {activePlugin?.mockScenarios.map((m) => (
-                <option key={m.id} value={m.id}>
-                  Mock: {m.label}
-                </option>
-              ))}
-            </select>
+            <div className="scenario-row">
+              <select
+                id={`${uid}-scen`}
+                value={scenarioId}
+                onChange={(e) => {
+                  setSaveMockOpen(false);
+                  setScenarioId(e.target.value);
+                }}
+              >
+                <option value="live">Live Upstream API Data</option>
+                {customMocks.length > 0 ? (
+                  <>
+                    {builtinMocks.length > 0 && (
+                      <optgroup label="Built-in Mocks">
+                        {builtinMocks.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            Mock: {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Saved Live Snapshots">
+                      {customMocks.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          Saved: {m.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                ) : (
+                  builtinMocks.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      Mock: {m.label}
+                    </option>
+                  ))
+                )}
+              </select>
+              {activeCustomMock && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  title={`Delete saved mock "${activeCustomMock.label}"`}
+                  aria-label={`Delete saved mock ${activeCustomMock.label}`}
+                  disabled={deletingMock}
+                  onClick={() => void handleDeleteCustomMock()}
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+
+            {canSaveLiveMock && !saveMockOpen && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: '0.35rem', alignSelf: 'flex-start' }}
+                onClick={openSaveMockForm}
+              >
+                <BookmarkPlus size={13} /> Save Live Data as Mock
+              </button>
+            )}
+
+            {saveMockOpen && canSaveLiveMock && (
+              <form className="save-mock-panel" onSubmit={(e) => void handleSaveLiveAsMock(e)}>
+                <div className="field">
+                  <label htmlFor={`${uid}-mock-name`}>Snapshot Name</label>
+                  <input
+                    id={`${uid}-mock-name`}
+                    type="text"
+                    maxLength={80}
+                    required
+                    value={saveMockLabel}
+                    placeholder="e.g. Morning Rush HB"
+                    onChange={(e) => setSaveMockLabel(e.target.value)}
+                  />
+                </div>
+                {customMocks.length > 0 && (
+                  <div className="field">
+                    <label htmlFor={`${uid}-mock-ov`}>Save Target</label>
+                    <select
+                      id={`${uid}-mock-ov`}
+                      value={saveMockOverwriteId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSaveMockOverwriteId(val);
+                        const found = customMocks.find((m) => m.id === val);
+                        if (found) setSaveMockLabel(found.label);
+                      }}
+                    >
+                      <option value="">Create new saved mock</option>
+                      {customMocks.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          Overwrite: {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="save-mock-actions">
+                  <button type="submit" className="btn btn-sm btn-primary" disabled={savingMock}>
+                    {savingMock ? 'Saving…' : saveMockOverwriteId ? 'Overwrite Mock' : 'Save Mock'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={savingMock}
+                    onClick={() => setSaveMockOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           <div className="field-row">

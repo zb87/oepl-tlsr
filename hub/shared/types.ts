@@ -255,6 +255,14 @@ export type ConfigField =
   | {
       key: string;
       label: string;
+      type: 'date';
+      default: string;
+      help?: string;
+      required?: boolean;
+    }
+  | {
+      key: string;
+      label: string;
       type: 'number';
       default: number;
       min?: number;
@@ -334,6 +342,8 @@ export type ScheduleConfig =
 export interface MockScenarioMeta {
   id: string;
   label: string;
+  isCustom?: boolean;
+  updatedAt?: string;
 }
 
 export type TriggerSource = 'api' | 'plugin' | 'manual' | 'ha';
@@ -419,6 +429,7 @@ export interface PluginMeta {
   dataConfigSchema: ConfigField[];
   tiles: PluginTileMeta[];
   mockScenarios: MockScenarioMeta[];
+  allowCustomMocks?: boolean;
   recentPlaces?: Record<string, PluginRecentPlaceDto[]>;
 }
 
@@ -716,6 +727,7 @@ export interface TilePreviewResponse {
   renderedAt: string;
   pngDataUrl: string;
   textHitBoxes: TextHitBox[];
+  liveCaptureId?: string;
 }
 
 export interface TileRenderStatusDto {

@@ -5,11 +5,20 @@ import type { HubDatabase } from '../db.js';
 import type { PluginFetchCache } from '../engine/fetchCache.js';
 import type { HubRunner } from '../engine/runner.js';
 import { extractHaEntityIdsFromTile } from '../plugins/home-assistant/tiles.js';
-import { fetchHaStates, haStateToSummary, normalizeHaBaseUrl, testHaConnection, toHaWsUrl } from './client.js';
+import type { HaTodoItem } from '../plugins/sdk.js';
+import {
+  fetchHaStates,
+  fetchHaTodoItems,
+  haStateToSummary,
+  normalizeHaBaseUrl,
+  testHaConnection,
+  toHaWsUrl,
+} from './client.js';
 import { evaluateHaRule } from './rules.js';
 import type { HaConnectionConfig, HaEntityState, HaWebSocketLike } from './types.js';
 
 export const HA_PLUGIN_ID = 'home-assistant';
+export const TASKS_PLUGIN_ID = 'tasks';
 
 interface TriggerRuleTracker {
   ruleKey: string;
@@ -132,6 +141,7 @@ export class HomeAssistantService {
 
   onSettingsUpdated(): void {
     this.fetchCache.invalidatePlugin(HA_PLUGIN_ID);
+    this.fetchCache.invalidatePlugin(TASKS_PLUGIN_ID);
     this.states.clear();
     this.statesFetchedAtMs = 0;
     this.haVersion = null;
@@ -322,6 +332,7 @@ export class HomeAssistantService {
         this.statesFetchedAtMs = this.nowFn();
         this.lastEventAt = new Date(this.statesFetchedAtMs).toISOString();
         this.fetchCache.invalidatePlugin(HA_PLUGIN_ID);
+        this.fetchCache.invalidatePlugin(TASKS_PLUGIN_ID);
         this.rebuildLiveWatchIndex();
         this.evaluateAllHaTriggers();
         return;
@@ -348,6 +359,9 @@ export class HomeAssistantService {
         this.statesFetchedAtMs = this.nowFn();
         this.lastEventAt = new Date(this.statesFetchedAtMs).toISOString();
         this.fetchCache.invalidatePlugin(HA_PLUGIN_ID);
+        if (entityId.startsWith('todo.')) {
+          this.fetchCache.invalidatePlugin(TASKS_PLUGIN_ID);
+        }
         this.onEntityStateChanged(entityId);
       }
     });
@@ -481,6 +495,22 @@ export class HomeAssistantService {
     if (!trimmed) return null;
     const state = this.states.get(trimmed);
     return state ? haStateToSummary(state) : null;
+  }
+
+  async getTodoItems(opts: {
+    entityId: string;
+    signal?: AbortSignal;
+  }): Promise<{ items: HaTodoItem[]; friendlyName?: string }> {
+    const cfg = this.getConnectionConfig();
+    const items = await fetchHaTodoItems(cfg.baseUrl, cfg.accessToken, opts.entityId, {
+      signal: opts.signal,
+      fetchImpl: this.fetchImpl,
+    });
+    const summary = this.getCachedEntitySummary(opts.entityId);
+    return {
+      items,
+      ...(summary?.friendlyName ? { friendlyName: summary.friendlyName } : {}),
+    };
   }
 
   // ── HA Auto-Trigger Rules ─────────────────────────────────────────────
@@ -640,13 +670,38 @@ export class HomeAssistantService {
         continue;
       }
 
+      const tasksGlobal = this.db.getPluginSettings(TASKS_PLUGIN_ID) ?? {};
+      const globalTasksProvider =
+        typeof tasksGlobal.provider === 'string' && tasksGlobal.provider.trim()
+          ? tasksGlobal.provider.trim()
+          : 'ha-todo';
+      const globalTasksHaEntity =
+        typeof tasksGlobal.haEntityId === 'string' ? tasksGlobal.haEntityId.trim() : '';
+
       const entityIds = new Set<string>();
       for (const tile of collectTileNodes(tree)) {
-        if (tile.pluginId !== HA_PLUGIN_ID) continue;
-        const tileIds = extractHaEntityIdsFromTile(tile.tileType, tile.config);
-        if (tileIds.length === 0) continue;
-        if (eff.livePushEnabled || tile.config?.livePush === true) {
-          for (const id of tileIds) entityIds.add(id);
+        if (tile.pluginId === HA_PLUGIN_ID) {
+          const tileIds = extractHaEntityIdsFromTile(tile.tileType, tile.config);
+          if (tileIds.length === 0) continue;
+          if (eff.livePushEnabled || tile.config?.livePush === true) {
+            for (const id of tileIds) entityIds.add(id);
+          }
+          continue;
+        }
+        if (tile.pluginId === TASKS_PLUGIN_ID) {
+          const tileProvider =
+            typeof tile.config?.provider === 'string' && tile.config.provider.trim()
+              ? tile.config.provider.trim()
+              : globalTasksProvider;
+          if (tileProvider !== 'ha-todo') continue;
+          const tileEntity =
+            typeof tile.config?.haEntityId === 'string' && tile.config.haEntityId.trim()
+              ? tile.config.haEntityId.trim()
+              : globalTasksHaEntity;
+          if (!tileEntity || !tileEntity.startsWith('todo.')) continue;
+          if (eff.livePushEnabled || tile.config?.livePush === true) {
+            entityIds.add(tileEntity);
+          }
         }
       }
 
@@ -675,6 +730,7 @@ export class HomeAssistantService {
         if (this.stopped) return;
         this.livePushLastMs.set(watch.mac, this.nowFn());
         this.fetchCache.invalidatePlugin(HA_PLUGIN_ID);
+        this.fetchCache.invalidatePlugin(TASKS_PLUGIN_ID);
         void this.runner.runTagEffective(watch.mac, 'ha_live', false);
       }, waitMs);
       timer.unref?.();

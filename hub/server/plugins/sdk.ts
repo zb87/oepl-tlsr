@@ -36,6 +36,14 @@ export interface HaEntityLookupSummary {
   unitOfMeasurement?: string;
 }
 
+export interface HaTodoItem {
+  uid?: string;
+  summary: string;
+  status: string;
+  due?: string;
+  description?: string;
+}
+
 export interface PluginContext {
   timezone: string;
   signal?: AbortSignal;
@@ -46,6 +54,10 @@ export interface PluginContext {
     accessToken?: string;
     signal?: AbortSignal;
   }) => Promise<Record<string, unknown>>;
+  getHaTodoItems?: (opts: {
+    entityId: string;
+    signal?: AbortSignal;
+  }) => Promise<{ items: HaTodoItem[]; friendlyName?: string }>;
   searchHaEntities?: (opts?: {
     q?: string;
     domain?: string;
@@ -143,6 +155,10 @@ export interface EpaperPlugin<
   dataConfigSchema: ConfigField[];
   tiles: PluginTileDefinition<TDataConfig, Record<string, unknown>, TData>[];
   mockScenarios?: PluginMockScenario<TDataConfig, TData>[];
+  /** Set false for plugins whose live data cannot be meaningfully snapshotted (e.g. uploaded images). Defaults to true. */
+  allowCustomMocks?: boolean;
+  /** Optional sanitizer/freezer applied before persisting live data as a saved mock snapshot. */
+  prepareMockSnapshot?(data: TData, ctx: { now: Date; timezone: string }): TData;
   fetchData(config: TDataConfig, ctx: PluginContext): Promise<PluginFetchResult<TData>>;
   searchFieldOptions?(
     fieldKey: string,
@@ -192,7 +208,7 @@ export function resolveEffectiveDataConfig(
   const rawTile = tileConfig ?? {};
   for (const field of plugin.dataConfigSchema) {
     const val = rawTile[field.key];
-    if (field.type === 'string' || field.type === 'select' || field.type === 'image') {
+    if (field.type === 'string' || field.type === 'date' || field.type === 'select' || field.type === 'image') {
       if (typeof val === 'string' && val.trim() !== '') {
         effective[field.key] = val.trim();
       } else if (effective[field.key] === undefined) {

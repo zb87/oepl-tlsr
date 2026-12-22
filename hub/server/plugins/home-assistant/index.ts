@@ -69,6 +69,39 @@ const homeAssistantPlugin: EpaperPlugin<Record<string, unknown>, HomeAssistantDa
     },
   })),
 
+  prepareMockSnapshot(data) {
+    const SAFE_ATTR_KEYS = new Set([
+      'friendly_name',
+      'unit_of_measurement',
+      'device_class',
+      'state_class',
+      'icon',
+      'attribution',
+    ]);
+    const sanitized: Record<string, HaEntityState> = {};
+    const rawEntities = data?.entities && typeof data.entities === 'object' ? data.entities : {};
+    for (const [id, ent] of Object.entries(rawEntities)) {
+      if (!ent || typeof ent !== 'object') continue;
+      const attrs: Record<string, unknown> = {};
+      if (ent.attributes && typeof ent.attributes === 'object') {
+        for (const [k, v] of Object.entries(ent.attributes)) {
+          if (!SAFE_ATTR_KEYS.has(k)) continue;
+          if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+            attrs[k] = v;
+          }
+        }
+      }
+      sanitized[id] = {
+        entity_id: ent.entity_id || id,
+        state: String(ent.state ?? ''),
+        attributes: attrs,
+        ...(ent.last_changed ? { last_changed: ent.last_changed } : {}),
+        ...(ent.last_updated ? { last_updated: ent.last_updated } : {}),
+      };
+    }
+    return { entities: sanitized, isMock: true };
+  },
+
   async fetchData(config, ctx) {
     const baseUrl = typeof config.baseUrl === 'string' && config.baseUrl.trim() ? config.baseUrl.trim() : DEFAULT_HA_URL;
     const accessToken =

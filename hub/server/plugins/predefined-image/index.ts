@@ -100,6 +100,7 @@ const predefinedImagePlugin: EpaperPlugin<Record<string, unknown>, PredefinedIma
   description: 'Displays an uploaded static image (PNG, JPEG, GIF, SVG) with configurable fit and dithering.',
   globalConfigSchema: [],
   dataConfigSchema: [],
+  allowCustomMocks: false,
   mockScenarios: [
     {
       id: 'dnd-sample',

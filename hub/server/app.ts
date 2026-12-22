@@ -4,9 +4,15 @@ import path from 'node:path';
 import { CLIENT_DIST_DIR, DATA_DIR } from './config.js';
 import { HubDatabase, type AccessPointRow } from './db.js';
 import { PluginFetchCache } from './engine/fetchCache.js';
+import { LiveCaptureStore } from './engine/liveCaptureStore.js';
 import { HubRunner } from './engine/runner.js';
 import { TagScheduler } from './engine/scheduler.js';
-import { HA_PLUGIN_ID, HomeAssistantService, type HomeAssistantServiceOptions } from './ha/service.js';
+import {
+  HA_PLUGIN_ID,
+  HomeAssistantService,
+  TASKS_PLUGIN_ID,
+  type HomeAssistantServiceOptions,
+} from './ha/service.js';
 import { OeplApClient } from './oepl/client.js';
 import { OeplApManager } from './oepl/manager.js';
 import { PluginRegistry } from './plugins/registry.js';
@@ -31,6 +37,7 @@ export interface HubAppContext {
   imageStore: ImageStore;
   uploadStore: UploadStore;
   fetchCache: PluginFetchCache;
+  liveCaptureStore: LiveCaptureStore;
   runner: HubRunner;
   scheduler: TagScheduler;
   haService: HomeAssistantService;
@@ -60,9 +67,11 @@ export async function createHubApp(options?: {
   const imageStore = new ImageStore(db);
   const uploadStore = new UploadStore(db.dataDir);
   const fetchCache = new PluginFetchCache(options?.fetchCacheTtlMs ?? 15_000, options?.nowFn);
+  const liveCaptureStore = new LiveCaptureStore(64, 30 * 60_000, undefined, options?.nowFn);
   const runner = new HubRunner(db, registry, apManager, imageStore, uploadStore, fetchCache);
   const haService = new HomeAssistantService(db, runner, fetchCache, options?.haOptions);
   runner.setHaSnapshotProvider((opts) => haService.getStatesSnapshot(opts));
+  runner.setHaTodoProvider((opts) => haService.getTodoItems(opts));
 
   const scheduler = new TagScheduler(db, {
     onTriggerTag: async (mac) => {
@@ -95,9 +104,13 @@ export async function createHubApp(options?: {
     createPluginsRouter(db, registry, fetchCache, {
       onPluginSettingsUpdated: (pluginId) => {
         if (pluginId === HA_PLUGIN_ID) haService.onSettingsUpdated();
+        else if (pluginId === TASKS_PLUGIN_ID) haService.rebuildLiveWatchIndex();
       },
       searchHaEntities: (opts) => haService.searchEntities(opts),
       getHaCachedEntity: (entityId) => haService.getCachedEntitySummary(entityId),
+      getHaStates: (opts) => haService.getStatesSnapshot(opts),
+      getHaTodoItems: (opts) => haService.getTodoItems(opts),
+      liveCaptureStore,
     })
   );
   app.use('/api/ha', createHaRouter(haService));
@@ -130,6 +143,8 @@ export async function createHubApp(options?: {
     '/api/preview',
     createPreviewRouter(db, registry, fetchCache, {
       getHaStates: (opts) => haService.getStatesSnapshot(opts),
+      getHaTodoItems: (opts) => haService.getTodoItems(opts),
+      liveCaptureStore,
     })
   );
   app.use('/api/uploads', createUploadsRouter(uploadStore));
@@ -187,6 +202,7 @@ export async function createHubApp(options?: {
     imageStore,
     uploadStore,
     fetchCache,
+    liveCaptureStore,
     runner,
     scheduler,
     haService,

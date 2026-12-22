@@ -69,7 +69,7 @@ describe('epaper-hub REST API integration', () => {
 
     const health = await request(ctx.app).get('/api/health').expect(200);
     expect(health.body.ok).toBe(true);
-    expect(health.body.plugins).toBe(5);
+    expect(health.body.plugins).toBe(7);
     expect(health.body.layouts).toBe(6);
 
     const plugins = await request(ctx.app).get('/api/plugins').expect(200);

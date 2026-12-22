@@ -1,4 +1,5 @@
 import type { HaEntitySummaryDto, HaTestResultDto } from '../../shared/types.js';
+import type { HaTodoItem } from '../plugins/sdk.js';
 import type { HaEntityState } from './types.js';
 
 export function normalizeHaBaseUrl(rawUrl: string): string {
@@ -131,4 +132,88 @@ export async function testHaConnection(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+function extractHaTodoItemsFromResponse(raw: unknown, entityId: string): HaTodoItem[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const obj = raw as Record<string, unknown>;
+  const sr =
+    obj.service_response && typeof obj.service_response === 'object'
+      ? (obj.service_response as Record<string, unknown>)
+      : obj;
+  const entityBlock = sr[entityId] ?? Object.values(sr)[0];
+  if (!entityBlock || typeof entityBlock !== 'object') return [];
+  const rawItems = (entityBlock as Record<string, unknown>).items;
+  if (!Array.isArray(rawItems)) return [];
+
+  const out: HaTodoItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const summary = typeof rec.summary === 'string' ? rec.summary.trim() : '';
+    if (!summary) continue;
+    out.push({
+      ...(typeof rec.uid === 'string' && rec.uid.trim() ? { uid: rec.uid.trim() } : {}),
+      summary,
+      status: typeof rec.status === 'string' ? rec.status.trim() : 'needs_action',
+      ...(typeof rec.due === 'string' && rec.due.trim() ? { due: rec.due.trim() } : {}),
+      ...(typeof rec.description === 'string' && rec.description.trim()
+        ? { description: rec.description.trim() }
+        : {}),
+    });
+  }
+  return out;
+}
+
+export async function fetchHaTodoItems(
+  baseUrl: string,
+  accessToken: string,
+  entityId: string,
+  opts?: { signal?: AbortSignal; fetchImpl?: typeof fetch }
+): Promise<HaTodoItem[]> {
+  const cleanUrl = normalizeHaBaseUrl(baseUrl);
+  const cleanToken = accessToken.trim();
+  const cleanEntity = entityId.trim();
+  if (!cleanUrl) throw new Error('Home Assistant URL is not configured (set in Home Assistant Plugin Settings)');
+  if (!cleanToken) throw new Error('Home Assistant Access Token is not configured');
+  if (!cleanEntity || !cleanEntity.startsWith('todo.')) {
+    throw new Error(`Invalid Home Assistant To-do entity ID "${cleanEntity || '(empty)'}" — must start with "todo."`);
+  }
+
+  const doFetch = opts?.fetchImpl ?? fetch;
+  const endpoint = `${cleanUrl}/api/services/todo/get_items?return_response`;
+  const headers = {
+    Authorization: `Bearer ${cleanToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+
+  const makeSignal = () =>
+    opts?.signal
+      ? AbortSignal.any([opts.signal, AbortSignal.timeout(12_000)])
+      : AbortSignal.timeout(12_000);
+
+  let res = await doFetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ entity_id: cleanEntity, status: ['needs_action', 'completed'] }),
+    signal: makeSignal(),
+  });
+
+  // Some older Home Assistant versions reject an array for `status`; gracefully fall back to default open items.
+  if (res.status === 400) {
+    res = await doFetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ entity_id: cleanEntity }),
+      signal: makeSignal(),
+    });
+  }
+
+  if (!res.ok) {
+    throw new Error(`Home Assistant todo.get_items HTTP ${res.status}: ${res.statusText || 'request failed'}`);
+  }
+
+  const json = (await res.json()) as unknown;
+  return extractHaTodoItemsFromResponse(json, cleanEntity);
 }

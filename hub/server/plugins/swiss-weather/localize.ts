@@ -1,3 +1,6 @@
+import { getZonedDateParts } from '../../utils/datetime.js';
+
+export { getZonedDateParts };
 export type WeatherLocale = 'zh-CN' | 'en' | 'de';
 
 const WEEKDAYS_LONG: Record<WeatherLocale, string[]> = {
@@ -45,34 +48,6 @@ const MONTHS_DE = [
 export function normalizeLocale(raw?: string): WeatherLocale {
   if (raw === 'en' || raw === 'de' || raw === 'zh-CN') return raw;
   return 'zh-CN';
-}
-
-export function getZonedDateParts(
-  date: Date,
-  timezone = 'Europe/Zurich'
-): { year: number; month: number; day: number; hour: number; minute: number; weekday: number; isoDate: string } {
-  const fmt = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    weekday: 'short',
-    hour12: false,
-  });
-  const parts = fmt.formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  const year = Number(get('year'));
-  const month = Number(get('month'));
-  const day = Number(get('day'));
-  const hour = Number(get('hour')) % 24;
-  const minute = Number(get('minute'));
-  const wdStr = get('weekday');
-  const wdMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  const weekday = wdMap[wdStr] ?? date.getDay();
-  const isoDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  return { year, month, day, hour, minute, weekday, isoDate };
 }
 
 export function formatLongDate(date: Date, locale: WeatherLocale, timezone = 'Europe/Zurich'): string {

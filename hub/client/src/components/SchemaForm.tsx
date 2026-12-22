@@ -315,6 +315,31 @@ export function SchemaForm({
           );
         }
 
+        if (field.type === 'date') {
+          return (
+            <div className="field" key={field.key}>
+              <label htmlFor={inputId}>
+                {field.label}
+                {field.required ? ' *' : ''}
+              </label>
+              <input
+                id={inputId}
+                name={field.key}
+                type="date"
+                value={String(rawVal ?? '')}
+                required={field.required}
+                aria-describedby={helpId}
+                onChange={(e) => updateKey(field.key, e.target.value)}
+              />
+              {field.help && (
+                <span id={helpId} className="hint">
+                  {field.help}
+                </span>
+              )}
+            </div>
+          );
+        }
+
         const isSecret = field.type === 'string' && Boolean(field.secret);
         const isRevealed = Boolean(revealedSecrets[field.key]);
         const globalHintVal = isSecret ? undefined : globalDefaults?.[field.key];

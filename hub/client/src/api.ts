@@ -17,6 +17,7 @@ import type {
   LayoutPreviewResponse,
   LayoutStyle,
   LayoutVersionDto,
+  MockScenarioMeta,
   PluginLookupItem,
   PluginLookupResponse,
   PluginMeta,
@@ -113,6 +114,27 @@ export const api = {
       { method: 'DELETE' }
     );
   },
+  savePluginMock: (
+    pluginId: string,
+    payload: {
+      label: string;
+      captureId?: string;
+      config?: Record<string, unknown>;
+      overwriteId?: string;
+    }
+  ) =>
+    requestJson<{ scenario: MockScenarioMeta; plugin: PluginMeta }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/mocks`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deletePluginMock: (pluginId: string, scenarioId: string) =>
+    requestJson<{ ok: boolean; plugin: PluginMeta }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/mocks/${encodeURIComponent(scenarioId)}`,
+      { method: 'DELETE' }
+    ),
 
   getLayouts: () => requestJson<{ layouts: LayoutDto[] }>('/api/layouts'),
   createLayout: (payload: {

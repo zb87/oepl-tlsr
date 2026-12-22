@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { PluginMeta, PluginRecentPlaceDto } from '../../shared/types.js';
+import type { MockScenarioMeta, PluginMeta, PluginRecentPlaceDto } from '../../shared/types.js';
 import { EXTERNAL_PLUGINS_DIR } from '../config.js';
 import { applyConfigDefaults, type EpaperPlugin, type PluginTileDefinition } from './sdk.js';
 
@@ -95,8 +95,19 @@ export class PluginRegistry {
   toPluginMeta(
     p: EpaperPlugin,
     storedGlobalConfig?: Record<string, unknown>,
-    recentPlaces?: Record<string, PluginRecentPlaceDto[]>
+    recentPlaces?: Record<string, PluginRecentPlaceDto[]>,
+    customMocks?: MockScenarioMeta[]
   ): PluginMeta {
+    const builtinMocks: MockScenarioMeta[] = (p.mockScenarios ?? []).map((m) => ({
+      id: m.id,
+      label: m.label,
+    }));
+    const savedMocks: MockScenarioMeta[] = (customMocks ?? []).map((m) => ({
+      id: m.id,
+      label: m.label,
+      isCustom: true,
+      ...(m.updatedAt ? { updatedAt: m.updatedAt } : {}),
+    }));
     return {
       id: p.id,
       name: p.name,
@@ -114,17 +125,24 @@ export class PluginRegistry {
         defaultMinWidth: t.defaultMinWidth,
         defaultMinHeight: t.defaultMinHeight,
       })),
-      mockScenarios: (p.mockScenarios ?? []).map((m) => ({ id: m.id, label: m.label })),
+      mockScenarios: [...builtinMocks, ...savedMocks],
+      allowCustomMocks: p.allowCustomMocks !== false,
       recentPlaces: recentPlaces ?? {},
     };
   }
 
   listMeta(
     getStoredGlobalConfig?: (pluginId: string) => Record<string, unknown> | undefined,
-    getRecentPlaces?: (pluginId: string) => Record<string, PluginRecentPlaceDto[]> | undefined
+    getRecentPlaces?: (pluginId: string) => Record<string, PluginRecentPlaceDto[]> | undefined,
+    getCustomMocks?: (pluginId: string) => MockScenarioMeta[] | undefined
   ): PluginMeta[] {
     return this.list().map((p) =>
-      this.toPluginMeta(p, getStoredGlobalConfig?.(p.id), getRecentPlaces?.(p.id))
+      this.toPluginMeta(
+        p,
+        getStoredGlobalConfig?.(p.id),
+        getRecentPlaces?.(p.id),
+        getCustomMocks?.(p.id)
+      )
     );
   }
 }
