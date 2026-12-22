@@ -1,0 +1,68 @@
+# ==============================================================================
+# Opt-in Virtual Sub-Device Overlay for OpenEPaperLink Access Point
+#
+# Include alongside `esphome/oepl-ap-base.yaml` on multi-function boards
+# (e.g. ComfoAir V2, Doorman V2) to expose OEPL AP entities under a dedicated
+# Home Assistant child device instead of mixing them with the host device.
+#
+# Optional substitution override in caller:
+#   oepl_device_name: "Custom Name"   # defaults to ${ap_alias}
+# ==============================================================================
+
+substitutions:
+  oepl_device_name: ${ap_alias}
+
+esphome:
+  devices:
+    - id: oepl_ap_device
+      name: ${oepl_device_name}
+      relation: child
+
+binary_sensor:
+  - id: !extend oepl_radio_online
+    device_id: oepl_ap_device
+    name: "Radio Online"
+
+text_sensor:
+  - id: !extend oepl_radio_info
+    device_id: oepl_ap_device
+    name: "Radio Info"
+
+sensor:
+  - id: !extend oepl_tag_count
+    device_id: oepl_ap_device
+    name: "Known Tags"
+  - id: !extend oepl_pending_count
+    device_id: oepl_ap_device
+    name: "Pending Transfers"
+  - id: !extend oepl_rx_frames
+    device_id: oepl_ap_device
+    name: "Radio RX Frames"
+  - id: !extend oepl_tx_frames
+    device_id: oepl_ap_device
+    name: "Radio TX Frames"
+  - id: !extend oepl_spiffs_free
+    device_id: oepl_ap_device
+    name: "Storage Free"
+  - id: !extend oepl_permit_join_remaining
+    device_id: oepl_ap_device
+    name: "Permit Join Remaining"
+
+switch:
+  - id: !extend oepl_permit_join_switch
+    device_id: oepl_ap_device
+    name: "Permit Join"
+
+select:
+  - id: !extend oepl_channel_select
+    device_id: oepl_ap_device
+    name: "802.15.4 Channel"
+
+number:
+  - id: !extend oepl_tx_power_number
+    device_id: oepl_ap_device
+    name: "TX Power"
+
+button:
+  - id: !extend oepl_power_cycle_btn
+    device_id: oepl_ap_device

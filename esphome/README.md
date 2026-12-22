@@ -9,6 +9,7 @@ Reusable ESPHome external component and board-agnostic package that turns an ESP
 ```text
 esphome/
 ├── oepl-ap-base.yaml              # Board-agnostic ESPHome package (UART, oepl_ap, HA entities)
+├── oepl-ap-subdevice.yaml         # Opt-in overlay: move OEPL entities to a child HA sub-device
 ├── components/
 │   └── oepl_ap/
 │       ├── __init__.py            # ESPHome schema, ESP-IDF deps, SPIFFS partition & HTML embed
@@ -174,6 +175,23 @@ esphome run oepl-ap.yaml
 4. **Pairing Tags:** `oepl_ap` always boots with Permit Join **locked**. Enable **`OEPL Permit Join`** (default 300 s window) from Home Assistant or the AP Web UI whenever adding a new tag.
 
 `oepl-ap-base.yaml` exposes Home Assistant entities for `OEPL Radio Online`, `OEPL Radio Info`, `OEPL Known Tags`, `OEPL Pending Transfers`, `OEPL Radio RX/TX Frames`, `OEPL Storage Free`, `OEPL Permit Join` (switch + remaining-seconds sensor), `OEPL 802.15.4 Channel`, `OEPL TX Power`, and `Power-Cycle TLSR8258 Radio`.
+
+### Multi-Function Boards (Optional Child Sub-Device)
+
+On boards that combine OEPL AP with another primary feature (e.g., ComfoAir V2 or Doorman V2), opt into [`oepl-ap-subdevice.yaml`](oepl-ap-subdevice.yaml) alongside `oepl-ap-base.yaml` to group all 12 OEPL AP entities under a dedicated Home Assistant child device (`relation: child`) and trim redundant `"OEPL "` prefixes from entity names:
+
+```yaml
+packages:
+  oepl_base:
+    url: https://github.com/zb87/oepl-tlsr
+    ref: main
+    files:
+      - esphome/oepl-ap-base.yaml
+      - esphome/oepl-ap-subdevice.yaml
+    refresh: 0s
+```
+
+By default, the sub-device name follows `${ap_alias}`. Set the `oepl_device_name` substitution in your board YAML to override it. Standalone OEPL AP configs that only include `oepl-ap-base.yaml` remain single-device.
 
 ---
 
