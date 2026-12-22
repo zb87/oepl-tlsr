@@ -8,8 +8,8 @@ Support-free, snap-fit 3D-printed enclosures (`Top Plate` + `Base Plate`) and ha
 
 | Folder | Target Tag | Power Configuration | Outer Enclosure (mm) | Slide Sleeve (mm) | Pre-Exported STLs | Guide |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| [`endor0420/`](endor0420/) | BLOZI Endor 4.2" (`endor0420`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger | `99.0 × 88.0 × 12.8` | `102.7 × 46.0 × 15.85` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`endor0420/README.md`](endor0420/README.md) |
-| [`endor0750/`](endor0750/) | BLOZI Endor 7.5" (`endor0750`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger *(fits 180×180 mm A1 Mini)* | `177.5 × 122.9 × 10.9` | `181.2 × 62.0 × 13.95` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`endor0750/README.md`](endor0750/README.md) |
+| [`endor0420/`](endor0420/) | BLOZI Endor 4.2" (`endor0420`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger | `99.0 × 88.0 × 10.6` | `102.7 × 46.0 × 14.7` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`endor0420/README.md`](endor0420/README.md) |
+| [`endor0750/`](endor0750/) | BLOZI Endor 7.5" (`endor0750`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger *(fits 180×180 mm A1 Mini)* | `177.5 × 122.9 × 10.9` | `181.2 × 62.0 × 15.2` *(2× `97.0 × 62.0 × 15.2`)* | `top_plate.stl`, `base_plate.stl`, `case_sleeve_left.stl`, `case_sleeve_right.stl`, `case_sleeve.stl` | [`endor0750/README.md`](endor0750/README.md) |
 | [`xm3na/`](xm3na/) | Hanshow Stellar-XM3N@ (`xm3na`) | Stock 3× CR2450 battery pack | `85.0 × 42.3 × 10.05` | `88.7 × 17.65 × 25.0` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`xm3na/README.md`](xm3na/README.md) |
 
 ---
@@ -20,11 +20,10 @@ Support-free, snap-fit 3D-printed enclosures (`Top Plate` + `Base Plate`) and ha
 case/<board>/
 ├── README.md        # Exact hardware dimensions, printing notes & assembly guide
 ├── model.py         # Parametric build123d source (standalone, no external SDK needed)
-├── stl/             # Print-ready binary STLs laid flat on Z = 0
-│   ├── top_plate.stl
-│   ├── base_plate.stl
-│   └── case_sleeve.stl
-└── renders/         # Verification preview PNGs (where included)
+└── stl/             # Print-ready binary STLs laid flat on Z = 0
+    ├── top_plate.stl
+    ├── base_plate.stl
+    └── case_sleeve.stl
 ```
 
 ---
@@ -37,7 +36,7 @@ Every file in `stl/` is already oriented flat on `Z = 0` for **100% support-free
 - **Nozzle / Layer Height:** `0.4 mm` nozzle, **`0.20 mm` layer height** (or `0.16 mm` for crispest 45° bezel chamfers and snap detents)
 - **Walls / Infill:** `3` perimeters, `15–20%` gyroid/grid infill
 - **Supports:** **Off** (all overhangs are 45° chamfered)
-- **Orientation:** `top_plate.stl` front-face down, `base_plate.stl` back-face down, `case_sleeve.stl` upright on its bottom edge (rotate `endor0750`'s sleeve **45° diagonally** on a `180 × 180 mm` bed)
+- **Orientation:** `top_plate.stl` front-face down, `base_plate.stl` back-face down, `case_sleeve*.stl` **flat on its back** for `endor0420`/`endor0750` (for `endor0750`, stack `case_sleeve_left.stl` + `case_sleeve_right.stl` at `0°` on a single `180 × 180 mm` plate, or rotate 1-piece `case_sleeve.stl` **45° diagonally**); `xm3na`'s sleeve prints upright on its bottom edge
 
 ---
 

@@ -1,0 +1,62 @@
+{
+  "active": {
+    "back_t": 1.6,
+    "bat_l": 51.5,
+    "bat_t": 6,
+    "bat_w": 34.1,
+    "case_clear": 0.25,
+    "case_h": 62,
+    "corner_r": 4,
+    "disp_h": 111.3,
+    "disp_t": 1.8,
+    "disp_w": 170.5,
+    "front_t": 1,
+    "joint_clear": 0.2,
+    "pcb_total_h": 4.1,
+    "print_layout": false,
+    "show_case": true,
+    "show_hardware": true,
+    "snap_clear": 0.15,
+    "split_case": true,
+    "usb_d": 11.6,
+    "usb_pcb_h": 2.1,
+    "usb_stick_out": 0.8,
+    "usb_w": 11.1,
+    "wall": 2
+  },
+  "presets": {},
+  "partDisplay": {
+    "Top Plate": {
+      "visible": true,
+      "ghost": false
+    },
+    "Base Plate": {
+      "visible": true,
+      "ghost": false
+    },
+    "Case Left": {
+      "visible": true,
+      "ghost": false
+    },
+    "Case Right": {
+      "visible": true,
+      "ghost": false
+    },
+    "REF: E-Paper Glass": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Endor0750 PCB": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Battery 523450": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: USB-battery-3V3-mini": {
+      "visible": false,
+      "ghost": false
+    }
+  }
+}

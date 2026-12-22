@@ -9,8 +9,8 @@ Parametric 3D-printed enclosure (`Top Plate` + `Base Plate`) and XL3N-style half
 | Component | Measured / Modeled Dimensions | Notes |
 | :--- | :--- | :--- |
 | **Endor0420 Display Glass** | `91.1 × 77.1 × 1.2 mm` | Active screen `84.5 × 63.5 mm` (`3.3 mm` L/R/T bezels, `10.3 mm` bottom white chin masked) |
-| **Endor0420 Back PCB** | `0.9 mm` PCB + `1.8 mm` max components (`2.7 mm` total) | `+3.0 mm` top antenna/LED strip (`7.5 mm` tall, `5.9 mm` from front-right glass edge); `+0.8 mm` bottom FPC; front LED `8.5 mm` from right glass edge |
-| **523450 LiPo Battery** | `51.5 × 34.1 × 6.0 mm` | Placed on back-left (front-right `+X`) in a flat cradle behind the PCB (`0.3 mm` air gap above `1.8 mm` max SMD height) |
+| **Endor0420 Back PCB** | `1.0 mm` modeled PCB clearance (`0.9 mm` PCB) | `+3.0 mm` top antenna/LED strip (`7.5 mm` tall, `5.9 mm` from front-right glass edge); `+0.8 mm` bottom FPC; front LED `8.5 mm` from right glass edge |
+| **523450 LiPo Battery** | `51.5 × 34.1 × 5.5 mm` | Placed on back-left (front-right `+X`) in a flat cradle behind the PCB (`0.3 mm` air gap behind the `1.0 mm` modeled PCB clearance) |
 | **USB-battery-3V3-mini** | `11.1 (W) × 11.6 (D, incl. 0.8 mm USB-C) × 2.1 mm` (excl. USB-C) | Mounted at bottom of back-left zone with bottom-edge USB-C exit, molded insertion backstop, and `1.8 mm` back pinhole over charging LED |
 
 ---
@@ -19,10 +19,10 @@ Parametric 3D-printed enclosure (`Top Plate` + `Base Plate`) and XL3N-style half
 
 | Part | Outer Dimensions (mm) | Key Features |
 | :--- | :---: | :--- |
-| **`Top Plate`** | `99.0 × 88.0 × 11.4` | `1.0 mm` front bezel, 45° chamfered `84.5 × 63.5 mm` display window, chamfered top-right status LED window, clean full-depth inner cavity (clicks straight onto `Base Plate`), 12 support-free 45° snap-fit detent grooves (`4 Top, 4 Bottom, 2 Left, 2 Right`) with `0.06 mm` wedge preload to pull the seam flush, bottom USB-C U-notch + cable-boot recess, discreet bottom pry notch |
-| **`Base Plate`** | `99.0 × 88.0 × 11.45` (`1.4 mm` back wall) | Solid back cover with `1.8 mm` charging-LED pinhole, 12 perimeter cantilever snap-fit tabs (`0.55 mm` detents; `4 Top, 4 Bottom, 2 Left, 2 Right`, no screws), 10 perimeter e-paper glass-alignment guide walls (`Z = -0.35 mm`, framing all 4 edges of the `91.1 × 77.1 mm` glass), 523450 battery cradle whose bare-glass walls rise to glass-support height (`Z = -1.35 mm`), USB-battery-3V3-mini cradle with `1.1 mm` SMD clearance rails, `8.4 mm` wide wire-exit gap, and L-shaped retaining walls raised to glass-support height (`Z = -1.35 mm`) + bottom U-notch filler lip, plus 4 broad chamfered glass-support plateaus (`~2,180 mm²` total distributed glass support) |
-| **Assembled Enclosure** | **`99.0 × 88.0 × 12.8`** | Tool-less snap-fit closure; `3.95 mm` compact side/bottom borders past display glass |
-| **`Case` (Slide-In Sleeve)** | `102.7 × 46.0 × 15.85` | Half-height U-channel dock (`1.6 mm` walls, `0.25 mm` slide clearance, `4.5 mm` front retaining lip clear of active screen); covers and protects the bottom USB-C port & pry notch while docked |
+| **`Top Plate`** | `99.0 × 88.0 × 9.2` | `1.0 mm` front bezel, 45° chamfered `84.5 × 63.5 mm` display window, chamfered top-right status LED window, clean full-depth inner cavity (clicks straight onto `Base Plate`), 12 support-free 45° snap-fit detent grooves (`4 Top, 4 Bottom, 2 Left, 2 Right`) with `0.06 mm` wedge preload to pull the seam flush, bottom USB-C U-notch + cable-boot recess, discreet bottom pry notch |
+| **`Base Plate`** | `99.0 × 88.0 × 9.25` (`1.4 mm` back wall) | Solid back cover with `1.8 mm` charging-LED pinhole, 12 perimeter cantilever snap-fit tabs (`0.55 mm` detents; `4 Top, 4 Bottom, 2 Left, 2 Right`, no screws), 10 perimeter e-paper glass-alignment guide walls (`Z = -0.35 mm`, framing all 4 edges of the `91.1 × 77.1 mm` glass), 523450 battery cradle whose bare-glass walls rise to glass-support height (`Z = -1.35 mm`), USB-battery-3V3-mini cradle with `1.1 mm` SMD clearance rails, `8.4 mm` wide wire-exit gap, and L-shaped retaining walls raised to glass-support height (`Z = -1.35 mm`) + bottom U-notch filler lip, plus 4 broad chamfered glass-support plateaus (`~2,180 mm²` total distributed glass support) |
+| **Assembled Enclosure** | **`99.0 × 88.0 × 10.6`** | Tool-less snap-fit closure; `3.95 mm` compact side/bottom borders past display glass |
+| **`Case` (Slide-In Sleeve)** | `102.7 × 46.0 × 14.7` | Half-height U-channel dock (`1.6 mm` walls, `0.25 mm` slide clearance, 45° chamfered `2.0 mm` front retaining lip staying `5.25 mm` clear of active screen L/R and `12.25 mm` bottom, `0.4 mm` blunt front edge); prints flat on its back without supports; covers and protects the bottom USB-C port & pry notch while docked |
 
 ---
 
@@ -30,7 +30,6 @@ Parametric 3D-printed enclosure (`Top Plate` + `Base Plate`) and XL3N-style half
 
 - [`stl/`](stl/) — Print-ready STL meshes exported flat on `Z = 0` (`top_plate.stl`, `base_plate.stl`, `case_sleeve.stl`)
 - [`model.py`](model.py) — Parametric `build123d` (OpenCASCADE) source model (edit `Params` to adjust dimensions, clearances, `show_hardware`, or `print_layout`)
-- [`renders/`](renders/) — Verification previews (`assembled_iso.png`, `assembled_front_back.png`, `base_plate_inside.png`, `top_plate_inside.png`)
 
 ---
 
@@ -40,7 +39,7 @@ All three parts are engineered to print **100% support-free**. Slice the ready-t
 
 - **Material:** PLA or PETG (PETG gives slightly more forgiving snap-fit flex if you open/close the case often; PLA works great with the `0.55 mm` 45° detent ramps)
 - **Nozzle / Layer Height:** `0.4 mm` nozzle, **`0.20 mm` layer height** (or `0.16 mm` for crispest 45° display bezel chamfer and snap detents)
-- **Perimeters / Infill:** `3` walls, `15–20%` gyroid/grid infill, **No supports**, **No brim** needed (optional outer brim on `Case` sleeve if bed adhesion is low)
+- **Perimeters / Infill:** `3` walls, `15–20%` gyroid/grid infill, **No supports**, **No brim** needed (`Case` sleeve prints **flat on its back** on `Z = 0` with a 45° chamfered inner lip — no upright corner overhangs)
 - **Surface Finish:** Printing `Top Plate` front-face down on a textured PEI or smooth plate gives a clean matte/satin front bezel
 
 ---

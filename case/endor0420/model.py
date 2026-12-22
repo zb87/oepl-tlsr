@@ -20,6 +20,7 @@ from build123d import (
     Plane,
     Polygon,
     Rectangle,
+    RectangleRounded,
     Shape,
     chamfer,
     extrude,
@@ -48,12 +49,12 @@ class Params:
     disp_w: float = param(91.1, min=50.0, max=200.0, step=0.1, unit="mm", group="Display & PCB", description="Display width (X)")
     disp_h: float = param(77.1, min=40.0, max=200.0, step=0.1, unit="mm", group="Display & PCB", description="Display height (Y)")
     disp_t: float = param(1.2, min=0.5, max=5.0, step=0.1, unit="mm", group="Display & PCB", description="Display glass thickness")
-    pcb_total_h: float = param(2.7, min=1.0, max=10.0, step=0.1, unit="mm", group="Display & PCB", description="PCB + max component height")
+    pcb_total_h: float = param(1.0, min=1.0, max=10.0, step=0.1, unit="mm", group="Display & PCB", description="PCB + max component height")
 
     # --- Battery 523450 Parameters ---
     bat_l: float = param(51.5, min=20.0, max=100.0, step=0.5, unit="mm", group="Battery", description="Battery length (Y)")
     bat_w: float = param(34.1, min=15.0, max=80.0, step=0.5, unit="mm", group="Battery", description="Battery width (X)")
-    bat_t: float = param(6.0, min=2.0, max=15.0, step=0.2, unit="mm", group="Battery", description="Battery thickness (Z)")
+    bat_t: float = param(5.5, min=2.0, max=15.0, step=0.2, unit="mm", group="Battery", description="Battery thickness (Z)")
 
     # --- USB-battery-3V3-mini Parameters ---
     usb_w: float = param(11.1, min=6.0, max=30.0, step=0.1, unit="mm", group="USB Charger", description="USB charger width (X)")
@@ -413,13 +414,16 @@ def build(p: Params) -> list[PartResult]:
     base_body = base_body - _cyl_z(usb_center_x, chg_led_y, z_back - 0.5, z_seam + 0.5, 0.9)
 
     # =========================================================================
-    # 4. SLIDE-IN CASE SLEEVE
+    # 4. SLIDE-IN CASE SLEEVE (45° chamfered front lip for flat-on-back printing)
     # =========================================================================
     case_body: Shape | None = None
+    c_out_y2 = 0.0
+    c_out_z1 = z_back - p.case_clear / 2.0 - 1.6
     if p.show_case:
         c_wall = 1.6
-        c_front_lip_t = 1.2
-        c_front_lip_overlap = 4.5
+        c_front_lip_overlap = 2.0
+        lip_top_land = 0.4
+        top_outer_chamf = 0.4
         c_cl = p.case_clear
 
         c_in_x1 = out_x1 - c_cl
@@ -428,12 +432,16 @@ def build(p: Params) -> list[PartResult]:
         c_in_z1 = z_back - c_cl / 2.0
         c_in_z2 = z_front + c_cl / 2.0
 
+        lip_chamf = c_cl + c_front_lip_overlap
+        z_chamf_start = c_in_z2 - top_outer_chamf
+        z_chamf_top = z_chamf_start + lip_chamf
+
         c_out_x1 = c_in_x1 - c_wall
         c_out_x2 = c_in_x2 + c_wall
         c_out_y1 = c_in_y1 - c_wall
         c_out_y2 = c_out_y1 + p.case_h
         c_out_z1 = c_in_z1 - c_wall
-        c_out_z2 = c_in_z2 + c_front_lip_t
+        c_out_z2 = z_chamf_top + lip_top_land
         c_out_r = p.corner_r + c_wall
 
         case_outer = _box_corners(c_out_x1, c_out_y1, c_out_z1, c_out_x2, c_out_y2, c_out_z2)
@@ -441,12 +449,34 @@ def build(p: Params) -> list[PartResult]:
         bot_edges = [e for e in z_edges if abs(e.center().Y - c_out_y1) < 0.1]
         if bot_edges:
             case_outer = fillet(bot_edges, radius=c_out_r)
+        # Chamfer only the outer front perimeter before cutting the cavity
+        case_outer = _safe_top_chamfer(case_outer, top_outer_chamf)
 
-        case_cuts = [
-            _rounded_box(c_in_x1, c_in_y1, c_in_x2, c_out_y2 + 5.0, c_in_z1, c_in_z2, p.corner_r + c_cl),
-            _box_corners(out_x1 + c_front_lip_overlap, out_y1 + c_front_lip_overlap, c_in_z2 - 0.5, out_x2 - c_front_lip_overlap, c_out_y2 + 5.0, c_out_z2 + 1.0),
-        ]
-        case_body = _safe_top_chamfer(case_outer - case_cuts, 0.4)
+        y_cut_top = c_out_y2 + 12.0
+        cx = (c_in_x1 + c_in_x2) / 2.0
+        cy = (c_in_y1 + y_cut_top) / 2.0
+        w1 = c_in_x2 - c_in_x1
+        h1 = y_cut_top - c_in_y1
+        r1 = min(p.corner_r + c_cl, min(w1, h1) * 0.45)
+        w2 = w1 - 2.0 * lip_chamf
+        h2 = h1 - 2.0 * lip_chamf
+        r2 = max(0.2, min(r1 - lip_chamf, min(w2, h2) * 0.45))
+
+        with BuildPart() as cav_bp:
+            with BuildSketch(Plane.XY.offset(c_in_z1)):
+                RectangleRounded(w1, h1, radius=r1)
+            extrude(amount=z_chamf_start - c_in_z1)
+            with BuildSketch(Plane.XY.offset(z_chamf_start)):
+                RectangleRounded(w1, h1, radius=r1)
+            with BuildSketch(Plane.XY.offset(z_chamf_top)):
+                RectangleRounded(w2, h2, radius=r2)
+            loft(ruled=True)
+            with BuildSketch(Plane.XY.offset(z_chamf_top)):
+                RectangleRounded(w2, h2, radius=r2)
+            extrude(amount=(c_out_z2 + 1.0) - z_chamf_top)
+
+        cavity_cut = cav_bp.part.translate((cx, cy, 0.0))
+        case_body = case_outer - cavity_cut
 
     # =========================================================================
     # 5. PRINT LAYOUT OR REFERENCE HARDWARE
@@ -455,8 +485,7 @@ def build(p: Params) -> list[PartResult]:
         top_body = top_body.rotate(Axis.X, 180).translate((-55.0, 0.0, z_front))
         base_body = base_body.translate((55.0, 0.0, -z_back))
         if case_body is not None:
-            c_out_y1_l = out_y1 - p.case_clear - 1.6
-            case_body = case_body.rotate(Axis.X, 90).translate((0.0, -68.0, -c_out_y1_l))
+            case_body = case_body.translate((0.0, top_body.bounding_box().min.Y - 10.0 - c_out_y2, -c_out_z1))
 
     results = [
         PartResult(name="Top Plate", shape=top_body, color="#73a6cc"),

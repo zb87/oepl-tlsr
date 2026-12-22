@@ -1,0 +1,59 @@
+{
+  "active": {
+    "back_t": 1,
+    "bat_h": 24.6,
+    "bat_pcb_gap": 1.5,
+    "bat_t": 6.1,
+    "bat_w": 73.9,
+    "case_clear": 0.25,
+    "case_h": 25,
+    "corner_r": 3,
+    "disp_h": 37.8,
+    "disp_w": 80.5,
+    "front_t": 1,
+    "mod_clear": 0.25,
+    "mod_depth": 4.4,
+    "print_layout": false,
+    "show_case": true,
+    "show_hardware": true,
+    "snap_clear": 0.15,
+    "vis_h": 30.6,
+    "vis_w": 60,
+    "wall": 2
+  },
+  "presets": {},
+  "partDisplay": {
+    "Top Plate": {
+      "visible": true,
+      "ghost": false
+    },
+    "Base Plate": {
+      "visible": true,
+      "ghost": false
+    },
+    "Case": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Display Module": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Visible Screen": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: LED": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Main Board": {
+      "visible": false,
+      "ghost": false
+    },
+    "REF: Battery (3x CR2450)": {
+      "visible": false,
+      "ghost": false
+    }
+  }
+}

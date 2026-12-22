@@ -2,7 +2,7 @@
 
 Parametric build123d (OpenCASCADE) model.
 Printer constraint: Bambu Lab A1 Mini (180x180mm bed) -> Enclosure 177.5x122.9x10.9mm prints flat;
-Case sleeve (181.2x62.0x13.95mm) prints upright at 45 deg (~138x138mm bed footprint), 100% support-free.
+Case sleeve (181.2x62.0x15.2mm) splits by default into 2 interlocking halves (~97.0x62.0x15.2mm each) that print flat on their backs at 0 deg on a 180x180mm A1 Mini bed, 100% support-free.
 
 Coordinate System (Assembled Mode, viewing FRONT of e-paper display):
   X: Right (+X) / Left (-X), centered on e-paper glass (170.5 mm)
@@ -20,14 +20,18 @@ from build123d import (
     BuildPart,
     BuildSketch,
     Cylinder,
+    Kind,
+    Mode,
     Plane,
     Polygon,
     Rectangle,
+    RectangleRounded,
     Shape,
     chamfer,
     extrude,
     fillet,
     loft,
+    offset,
 )
 try:
     from cad_studio.sdk import PartResult, param
@@ -72,9 +76,11 @@ class Params:
     snap_clear: float = param(0.15, min=0.05, max=0.5, step=0.05, unit="mm", group="Enclosure", description="Snap-fit clearance")
     case_clear: float = param(0.25, min=0.1, max=0.8, step=0.05, unit="mm", group="Enclosure", description="Slide sleeve clearance")
     case_h: float = param(62.0, min=35.0, max=100.0, step=1.0, unit="mm", group="Enclosure", description="Slide sleeve height")
+    joint_clear: float = param(0.20, min=0.05, max=0.40, step=0.05, unit="mm", group="Enclosure", description="Split sleeve dovetail clearance")
 
     # --- Assembly ---
     show_case: bool = param(True, group="Assembly", description="Show slide-in case sleeve")
+    split_case: bool = param(True, group="Assembly", description="Split slide-in sleeve into 2 interlocking halves for 180x180mm beds")
     show_hardware: bool = param(False, group="Assembly", description="Show reference display, PCB, battery & USB charger")
     print_layout: bool = param(False, group="Assembly", description="Lay parts flat on Z=0 for support-free printing")
 
@@ -422,13 +428,18 @@ def build(p: Params) -> list[PartResult]:
     base_body = base_body - _cyl_z(usb_center_x, chg_led_y, z_back - 0.5, z_seam + 0.5, 0.9)
 
     # =========================================================================
-    # 4. SLIDE-IN CASE SLEEVE
+    # 4. SLIDE-IN CASE SLEEVE (45° chamfered front lip for flat-on-back printing)
     # =========================================================================
     case_body: Shape | None = None
+    case_left: Shape | None = None
+    case_right: Shape | None = None
+    c_out_y2 = 0.0
+    c_out_z1 = z_back - p.case_clear / 2.0 - 1.6
     if p.show_case:
         c_wall = 1.6
-        c_front_lip_t = 1.2
-        c_front_lip_overlap = 4.5
+        c_front_lip_overlap = 2.2
+        lip_top_land = 0.4
+        top_outer_chamf = 0.4
         c_cl = p.case_clear
 
         c_in_x1 = out_x1 - c_cl
@@ -437,12 +448,16 @@ def build(p: Params) -> list[PartResult]:
         c_in_z1 = z_back - c_cl / 2.0
         c_in_z2 = z_front + c_cl / 2.0
 
+        lip_chamf = c_cl + c_front_lip_overlap
+        z_chamf_start = c_in_z2 - top_outer_chamf
+        z_chamf_top = z_chamf_start + lip_chamf
+
         c_out_x1 = c_in_x1 - c_wall
         c_out_x2 = c_in_x2 + c_wall
         c_out_y1 = c_in_y1 - c_wall
         c_out_y2 = c_out_y1 + p.case_h
         c_out_z1 = c_in_z1 - c_wall
-        c_out_z2 = c_in_z2 + c_front_lip_t
+        c_out_z2 = z_chamf_top + lip_top_land
         c_out_r = p.corner_r + c_wall
 
         case_outer = _box_corners(c_out_x1, c_out_y1, c_out_z1, c_out_x2, c_out_y2, c_out_z2)
@@ -450,12 +465,108 @@ def build(p: Params) -> list[PartResult]:
         bot_edges = [e for e in z_edges if abs(e.center().Y - c_out_y1) < 0.1]
         if bot_edges:
             case_outer = fillet(bot_edges, radius=c_out_r)
+        # Chamfer only the outer front perimeter before cutting the cavity
+        case_outer = _safe_top_chamfer(case_outer, top_outer_chamf)
 
-        case_cuts = [
-            _rounded_box(c_in_x1, c_in_y1, c_in_x2, c_out_y2 + 5.0, c_in_z1, c_in_z2, p.corner_r + c_cl),
-            _box_corners(out_x1 + c_front_lip_overlap, out_y1 + c_front_lip_overlap, c_in_z2 - 0.5, out_x2 - c_front_lip_overlap, c_out_y2 + 5.0, c_out_z2 + 1.0),
-        ]
-        case_body = _safe_top_chamfer(case_outer - case_cuts, 0.4)
+        y_cut_top = c_out_y2 + 12.0
+        cx = (c_in_x1 + c_in_x2) / 2.0
+        cy = (c_in_y1 + y_cut_top) / 2.0
+        w1 = c_in_x2 - c_in_x1
+        h1 = y_cut_top - c_in_y1
+        r1 = min(p.corner_r + c_cl, min(w1, h1) * 0.45)
+        w2 = w1 - 2.0 * lip_chamf
+        h2 = h1 - 2.0 * lip_chamf
+        r2 = max(0.2, min(r1 - lip_chamf, min(w2, h2) * 0.45))
+
+        with BuildPart() as cav_bp:
+            with BuildSketch(Plane.XY.offset(c_in_z1)):
+                RectangleRounded(w1, h1, radius=r1)
+            extrude(amount=z_chamf_start - c_in_z1)
+            with BuildSketch(Plane.XY.offset(z_chamf_start)):
+                RectangleRounded(w1, h1, radius=r1)
+            with BuildSketch(Plane.XY.offset(z_chamf_top)):
+                RectangleRounded(w2, h2, radius=r2)
+            loft(ruled=True)
+            with BuildSketch(Plane.XY.offset(z_chamf_top)):
+                RectangleRounded(w2, h2, radius=r2)
+            extrude(amount=(c_out_z2 + 1.0) - z_chamf_top)
+
+        cavity_cut = cav_bp.part.translate((cx, cy, 0.0))
+        case_body = case_outer - cavity_cut
+
+        if p.split_case:
+            # Flush alternating dovetail joints in the existing 1.6 mm back wall (X = 0)
+            y_back_start = c_in_y1 + lip_chamf
+            back_span = c_out_y2 - y_back_start
+            dt_depth = 6.5
+            dt_half_neck = 4.0
+            dt_half_head = 6.0
+            dt_fillet = 0.8
+
+            if back_span >= 34.0:
+                lobes = [
+                    (y_back_start + back_span * 0.28, 1.0),   # Lower: Left -> Right
+                    (y_back_start + back_span * 0.72, -1.0),  # Upper: Right -> Left
+                ]
+            else:
+                lobes = [(y_back_start + back_span * 0.50, 1.0)]
+
+            mask_x1 = c_out_x1 - 10.0
+            mask_x2 = c_out_x2 + 10.0
+            mask_y1 = c_out_y1 - 10.0
+            mask_y2 = c_out_y2 + 10.0
+            half_clear = p.joint_clear / 2.0
+
+            with BuildSketch(Plane.XY) as left_sk:
+                Polygon(
+                    (mask_x1, mask_y1), (0.0, mask_y1), (0.0, mask_y2), (mask_x1, mask_y2),
+                    align=None,
+                )
+                for y0, sign in lobes:
+                    if sign > 0:
+                        Polygon(
+                            (-0.2, y0 - dt_half_neck),
+                            (dt_depth, y0 - dt_half_head),
+                            (dt_depth, y0 + dt_half_head),
+                            (-0.2, y0 + dt_half_neck),
+                            align=None,
+                            mode=Mode.ADD,
+                        )
+                    else:
+                        Polygon(
+                            (0.2, y0 - dt_half_neck),
+                            (-dt_depth, y0 - dt_half_head),
+                            (-dt_depth, y0 + dt_half_head),
+                            (0.2, y0 + dt_half_neck),
+                            align=None,
+                            mode=Mode.SUBTRACT,
+                        )
+            left_face_raw = left_sk.sketch.faces()[0]
+            seam_verts = [
+                v for v in left_face_raw.vertices()
+                if abs(v.X) <= dt_depth + 0.5 and c_out_y1 <= v.Y <= c_out_y2
+            ]
+            if seam_verts:
+                left_face_raw = fillet(seam_verts, radius=dt_fillet)
+
+            with BuildSketch(Plane.XY) as big_sk:
+                Polygon(
+                    (mask_x1, mask_y1), (mask_x2, mask_y1), (mask_x2, mask_y2), (mask_x1, mask_y2),
+                    align=None,
+                )
+            big_face = big_sk.sketch.faces()[0]
+            right_face_raw = big_face - left_face_raw
+
+            left_face = offset(left_face_raw, amount=-half_clear, kind=Kind.ARC)
+            right_face = offset(right_face_raw, amount=-half_clear, kind=Kind.ARC)
+
+            z_mask_bot = c_out_z1 - 2.0
+            z_mask_h = (c_out_z2 + 2.0) - z_mask_bot
+            mask_left = extrude(left_face, amount=z_mask_h).translate((0.0, 0.0, z_mask_bot))
+            mask_right = extrude(right_face, amount=z_mask_h).translate((0.0, 0.0, z_mask_bot))
+
+            case_left = case_body & mask_left
+            case_right = case_body & mask_right
 
     # =========================================================================
     # 5. PRINT LAYOUT OR REFERENCE HARDWARE
@@ -463,15 +574,21 @@ def build(p: Params) -> list[PartResult]:
     if p.print_layout:
         top_body = top_body.rotate(Axis.X, 180).translate((-100.0, 0.0, z_front))
         base_body = base_body.translate((100.0, 0.0, -z_back))
-        if case_body is not None:
-            c_out_y1_l = out_y1 - p.case_clear - 1.6
-            case_body = case_body.rotate(Axis.X, 90).translate((0.0, -95.0, -c_out_y1_l))
+        if case_left is not None and case_right is not None:
+            y_shift = top_body.bounding_box().min.Y - 10.0 - c_out_y2
+            case_left = case_left.translate((-8.0, y_shift, -c_out_z1))
+            case_right = case_right.translate((8.0, y_shift, -c_out_z1))
+        elif case_body is not None:
+            case_body = case_body.translate((0.0, top_body.bounding_box().min.Y - 10.0 - c_out_y2, -c_out_z1))
 
     results = [
         PartResult(name="Top Plate", shape=top_body, color="#73a6cc"),
         PartResult(name="Base Plate", shape=base_body, color="#bfc4cc"),
     ]
-    if case_body is not None:
+    if case_left is not None and case_right is not None:
+        results.append(PartResult(name="Case Left", shape=case_left, color="#5985ad"))
+        results.append(PartResult(name="Case Right", shape=case_right, color="#4a7599"))
+    elif case_body is not None:
         results.append(PartResult(name="Case", shape=case_body, color="#5985ad"))
 
     if p.show_hardware and not p.print_layout:
