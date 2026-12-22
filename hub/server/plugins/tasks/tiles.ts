@@ -16,6 +16,7 @@ import {
   resolveBackgroundHex,
   resolveEffectiveFont,
   resolveInkHex,
+  resolveLineHeightPx,
   type TileRenderRect,
 } from '../sdk.js';
 import type { NormalizedTaskItem, TasksData } from './types.js';
@@ -26,7 +27,7 @@ export type TasksSortBy = 'due' | 'priority' | 'source';
 
 export const TASKS_DEFAULT_FONTS = {
   headerFont: {
-    family: 'pixel-12',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -34,7 +35,7 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   sectionFont: {
-    family: 'pixel-10',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -42,7 +43,7 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   itemFont: {
-    family: 'pixel-12',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -50,10 +51,10 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   metaFont: {
-    family: 'pixel-10',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
-    bold: true,
+    bold: false,
     align: 'right',
     widthMode: 'auto',
   } satisfies FontConfig,
@@ -292,11 +293,14 @@ export function renderTaskListTile(
   const padY = H >= 90 ? 4 : 2;
   const innerW = Math.max(16, W - padX * 2);
 
-  const autoItemPx: 10 | 12 | 16 = W >= 280 && H >= 220 ? 12 : W < 155 || H < 110 ? 10 : 12;
+  const autoHeaderPx: 10 | 12 | 16 = W >= 200 && H >= 180 ? 16 : W >= 150 && H >= 120 ? 12 : 10;
+  const autoSectionPx: 10 | 12 | 16 = W >= 200 && H >= 200 ? 16 : W >= 160 && H >= 140 ? 12 : 10;
+  const autoItemPx: 10 | 12 | 16 = W >= 200 && H >= 200 ? 16 : W < 155 || H < 110 ? 10 : 12;
+  const autoMetaPx: 10 | 12 = W >= 180 && H >= 160 ? 12 : 10;
   const effItemFont = resolveEffectiveFont(itemFont, autoItemPx, visible[0]?.item.title || 'Sample');
-  const effHeaderFont = resolveEffectiveFont(headerFont, W >= 260 ? 12 : 10, headerTitle);
-  const effSectionFont = resolveEffectiveFont(sectionFont, 10, copy.overdue);
-  const effMetaFont = resolveEffectiveFont(metaFont, 10, copy.today);
+  const effHeaderFont = resolveEffectiveFont(headerFont, autoHeaderPx, headerTitle);
+  const effSectionFont = resolveEffectiveFont(sectionFont, autoSectionPx, copy.overdue);
+  const effMetaFont = resolveEffectiveFont(metaFont, autoMetaPx, copy.today);
 
   const parts: string[] = [];
   const hitBoxes: TextHitBox[] = [];
@@ -304,14 +308,23 @@ export function renderTaskListTile(
 
   // ── Header Bar ───────────────────────────────────────────────────────
   if (showHeader && H >= 44) {
-    const headerH = Math.max(14, effHeaderFont.fontSize + 4);
+    const countFontSz = Math.min(effMetaFont.fontSize, Math.max(10, effHeaderFont.fontSize));
+    const headerH = resolveLineHeightPx(
+      headerFont,
+      Math.max(14, effHeaderFont.fontSize + 4, countFontSz + 4)
+    );
     let badgeW = 0;
 
     if (showCount) {
       const countText = String(openCount);
-      const pillTextW = Math.ceil(measureUnifiedTextWidth(countText, { ...metaFont, size: 10 }, 10));
-      badgeW = Math.max(16, pillTextW + 8);
-      const pillH = Math.min(headerH - 1, 13);
+      const countFont: FontConfig = {
+        ...metaFont,
+        size: metaFont.size === 'auto' ? countFontSz : countFontSz,
+        align: 'center',
+      };
+      const pillTextW = Math.ceil(measureUnifiedTextWidth(countText, countFont, countFontSz));
+      const pillH = Math.min(headerH - 1, countFontSz + 4);
+      badgeW = Math.max(pillH + 2, pillTextW + 8);
       const pillX = padX + innerW - badgeW;
       const pillY = cursorY + Math.max(0, Math.round((headerH - pillH) / 2));
 
@@ -333,8 +346,8 @@ export function renderTaskListTile(
         boxW: badgeW,
         boxH: pillH,
         text: countText,
-        font: { ...metaFont, size: 10, align: 'center', color: pillInk === '#FFFFFF' ? 'white' : 'black' },
-        autoSizePx: 10,
+        font: { ...countFont, color: pillInk === '#FFFFFF' ? 'white' : 'black' },
+        autoSizePx: countFontSz,
         background: pillBgColor,
         colorMode: rect.colorMode,
       });
@@ -349,7 +362,7 @@ export function renderTaskListTile(
       boxH: headerH,
       text: headerTitle,
       font: headerFont,
-      autoSizePx: W >= 260 ? 12 : 10,
+      autoSizePx: autoHeaderPx,
       background: rect.background,
       colorMode: rect.colorMode,
     });
@@ -437,9 +450,15 @@ export function renderTaskListTile(
   }
 
   // ── Vertical Budget & Orphan Section Suppression ─────────────────────
-  const rowH = Math.max(14, effItemFont.fontSize + (H >= 180 ? 6 : 4));
-  const sectionH = Math.max(13, effSectionFont.fontSize + 4);
-  const overflowH = Math.max(12, effMetaFont.fontSize + 3);
+  const metaBadgeNeedH = effMetaFont.fontSize + 4;
+  const autoRowH = Math.max(
+    14,
+    effItemFont.fontSize + (H >= 180 ? 6 : 4),
+    showDueDate ? metaBadgeNeedH + 2 : 0
+  );
+  const rowH = resolveLineHeightPx(itemFont, autoRowH);
+  const sectionH = resolveLineHeightPx(sectionFont, Math.max(13, effSectionFont.fontSize + 4));
+  const overflowH = resolveLineHeightPx(metaFont, Math.max(12, effMetaFont.fontSize + 3));
 
   // Measure whether all `visible.length` tasks fit without an overflow footer.
   const totalStreamHeight = (list: RenderEntry[]): number =>
@@ -480,7 +499,7 @@ export function renderTaskListTile(
         boxH: sectionH,
         text: entry.label,
         font: secFontForRow,
-        autoSizePx: 10,
+        autoSizePx: autoSectionPx,
         background: rect.background,
         colorMode: rect.colorMode,
         fallbackColor: secColorFallback,
@@ -565,20 +584,29 @@ export function renderTaskListTile(
     let textEndX = padX + innerW;
     const dueInfo = canShowDue ? formatDueBadge(task, copy, locale, compactDue) : null;
     if (dueInfo) {
-      const maxBadgeW = Math.max(26, Math.round(innerW * 0.36));
-      const measuredDueW = Math.min(
-        maxBadgeW - 6,
-        Math.ceil(measureUnifiedTextWidth(dueInfo.text, { ...metaFont, size: 10 }, 10))
-      );
       const isPill = dueInfo.kind === 'overdue';
       const isOutlinePill = dueInfo.kind === 'today';
-      const badgePadX = isPill || isOutlinePill ? 4 : 1;
-      const badgeW = Math.min(maxBadgeW, measuredDueW + badgePadX * 2);
-      const badgeH = Math.min(rowH - 2, 12);
+      const effDueFont = resolveEffectiveFont(metaFont, autoMetaPx, dueInfo.text);
+      const suppressTinyCjkBold = effDueFont.fontSize <= 10 && hasCjkChars(dueInfo.text);
+      const dueFontBase: FontConfig = suppressTinyCjkBold
+        ? { ...metaFont, bold: false }
+        : metaFont;
+
+      const maxBadgeW = Math.max(32, Math.round(innerW * 0.44));
+      const badgePadX = isPill || isOutlinePill ? Math.max(4, Math.round(effDueFont.fontSize * 0.3)) : 1;
+      const measuredDueW = Math.ceil(measureUnifiedTextWidth(dueInfo.text, dueFontBase, autoMetaPx));
+      const preferredW =
+        metaFont.widthMode === 'fixed' && metaFont.fixedWidth
+          ? Math.max(16, Math.min(maxBadgeW, metaFont.fixedWidth))
+          : Math.min(maxBadgeW, measuredDueW + badgePadX * 2);
+      const badgeW = Math.max(16, preferredW);
+      const badgeH = Math.min(
+        rowH - 2,
+        effDueFont.fontSize + (isPill || isOutlinePill ? 4 : 2)
+      );
       const badgeX = padX + innerW - badgeW;
       const badgeY = Math.round(rowTop + (rowH - badgeH) / 2);
 
-      const badgeBold = !(hasCjkChars(dueInfo.text));
       if (isPill) {
         const fillHex = isBwr && rect.background !== 'red' ? '#FF0000' : inkHex;
         const badgeTextColor: 'white' | 'black' = fillHex === '#FFFFFF' ? 'black' : 'white';
@@ -587,13 +615,17 @@ export function renderTaskListTile(
           `<rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="2" fill="${fillHex}" shape-rendering="crispEdges"/>`
         );
         const dOut = renderUnifiedText({
-          boxX: badgeX,
+          boxX: badgeX + badgePadX,
           boxY: badgeY,
-          boxW: badgeW,
+          boxW: Math.max(8, badgeW - badgePadX * 2),
           boxH: badgeH,
           text: dueInfo.text,
-          font: { ...metaFont, size: 10, bold: badgeBold, align: 'center', color: badgeTextColor },
-          autoSizePx: 10,
+          font: {
+            ...dueFontBase,
+            align: 'center',
+            color: dueFontBase.color === 'auto' ? badgeTextColor : dueFontBase.color,
+          },
+          autoSizePx: autoMetaPx,
           background: badgeBg,
           colorMode: rect.colorMode,
         });
@@ -604,13 +636,13 @@ export function renderTaskListTile(
           `<rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="2" fill="none" stroke="${strokeHex}" stroke-width="1" shape-rendering="crispEdges"/>`
         );
         const dOut = renderUnifiedText({
-          boxX: badgeX,
+          boxX: badgeX + badgePadX,
           boxY: badgeY,
-          boxW: badgeW,
+          boxW: Math.max(8, badgeW - badgePadX * 2),
           boxH: badgeH,
           text: dueInfo.text,
-          font: { ...metaFont, size: 10, bold: badgeBold, align: 'center' },
-          autoSizePx: 10,
+          font: { ...dueFontBase, align: 'center' },
+          autoSizePx: autoMetaPx,
           background: rect.background,
           colorMode: rect.colorMode,
           fallbackColor: isBwr && rect.background !== 'red' ? 'red' : 'auto',
@@ -623,8 +655,8 @@ export function renderTaskListTile(
           boxW: badgeW,
           boxH: rowH,
           text: dueInfo.text,
-          font: { ...metaFont, bold: false, align: 'right' },
-          autoSizePx: 10,
+          font: dueFontBase,
+          autoSizePx: autoMetaPx,
           background: rect.background,
           colorMode: rect.colorMode,
         });
@@ -697,7 +729,7 @@ export function renderTaskListTile(
       boxH: overflowH,
       text: moreText,
       font: { ...metaFont, align: 'right' },
-      autoSizePx: 10,
+      autoSizePx: autoMetaPx,
       background: rect.background,
       colorMode: rect.colorMode,
     });

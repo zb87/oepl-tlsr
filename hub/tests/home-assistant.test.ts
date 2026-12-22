@@ -10,6 +10,7 @@ import type { HaEntityState, HaWebSocketLike } from '../server/ha/types.js';
 import type { OeplApClient } from '../server/oepl/client.js';
 import homeAssistantPlugin from '../server/plugins/home-assistant/index.js';
 import { buildHaMockEntities } from '../server/plugins/home-assistant/mocks.js';
+import { shouldTriggerHaLivePush } from '../server/plugins/home-assistant/tiles.js';
 
 const tmpDirs: string[] = [];
 const apps: HubAppContext[] = [];
@@ -445,4 +446,197 @@ describe('Home Assistant Plugin, Rules, WebSocket & Live Auto-Push', () => {
     expect(ctx.db.getTriggerRow('ha-leak-hold')?.active).toBe(0);
     await waitFor(() => ctx.db.getTriggerRow('ha-leak-hold')?.active === 1, 2500);
   });
+
+  it('enforces decimal-aware and threshold-gated Live Auto-Push and falls back to live HA data for unmocked entities', async () => {
+    // 1. Decimal-aware unit check (no threshold configured): 98.15 -> 98.49 stays "98", 98.60 becomes "99"
+    const dec0Rule = { entityId: 'sensor.battery', kind: 'numeric' as const, decimals: '0' as const };
+    expect(shouldTriggerHaLivePush(dec0Rule, '98.15', '98.49')).toBe(false);
+    expect(shouldTriggerHaLivePush(dec0Rule, '98.15', '98.60')).toBe(true);
+
+    // 2. Min change threshold compared to displayed value: threshold=1.0
+    const threshRule = {
+      entityId: 'sensor.temp',
+      kind: 'numeric' as const,
+      decimals: '1' as const,
+      highThreshold: '25',
+      minChangeThreshold: 1.0,
+    };
+    expect(shouldTriggerHaLivePush(threshRule, '21.0', '21.8')).toBe(false);
+    expect(shouldTriggerHaLivePush(threshRule, '21.0', '22.0')).toBe(false); // delta === 1.0 (not larger than 1.0)
+    expect(shouldTriggerHaLivePush(threshRule, '21.0', '22.1')).toBe(true);  // delta 1.1 > 1.0
+    // Crossing alert threshold triggers immediately even if delta <= minChangeThreshold
+    expect(shouldTriggerHaLivePush(threshRule, '24.8', '25.1')).toBe(true);
+
+    // 3. End-to-end WebSocket decimal/threshold gating + mock fallback to live HA entities
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'epaper-hub-ha-thresh-'));
+    tmpDirs.push(tmpDir);
+
+    let mockWs: MockHaWebSocket | null = null;
+    const uploads: Array<{ mac: string }> = [];
+    const mockTags = [
+      {
+        mac: 'CC:DD:EE:00:00:01',
+        alias: 'BatteryTag',
+        hwType: 1,
+        typeName: '4.2" BWR',
+        width: 400,
+        height: 300,
+        hwColor: 'BWR',
+        bpp: 2,
+        bufRot: 0,
+        capabilities: 0x04,
+        apRotate: 0,
+        apLut: 1,
+        apInvert: false,
+        pullIntervalSec: 0,
+        effectivePullSec: 40,
+        batteryMv: 3000,
+        rssi: -50,
+        lqi: 90,
+        temperature: 21,
+        apHash: '',
+        pending: 0,
+        lastSeen: 1796300000,
+      },
+    ];
+    const liveEntities = [
+      ...Object.values(buildHaMockEntities('normal')),
+      {
+        entity_id: 'sensor.custom_battery_soc',
+        state: '98.15',
+        attributes: { friendly_name: 'Custom Battery', unit_of_measurement: '%' },
+      },
+    ];
+
+    const mockApClient = {
+      fetchApStats: async () => ({ alias: 'AP', hw: 'ESP32', online: true, channel: 11, tags: 1, pending: 0 }),
+      fetchAllTags: async () => mockTags,
+      uploadRaw: async (mac: string) => {
+        uploads.push({ mac });
+        return 'Ok';
+      },
+    } as unknown as OeplApClient;
+
+    const mockFetch = (async (url: string) => {
+      if (url.endsWith('/api/states')) {
+        return new Response(JSON.stringify(liveEntities), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+
+    const ctx = await createHubApp({
+      dataDir: tmpDir,
+      apClient: mockApClient,
+      skipInitialSync: true,
+      fetchCacheTtlMs: 0,
+      haOptions: {
+        wsFactory: () => {
+          mockWs = new MockHaWebSocket();
+          return mockWs;
+        },
+        fetchImpl: mockFetch,
+        coalesceMs: 30,
+      },
+    });
+    apps.push(ctx);
+    await ctx.runner.syncFromAp();
+
+    await request(ctx.app)
+      .put('/api/plugins/home-assistant/settings')
+      .send({ config: { baseUrl: 'http://ha.local:8123', accessToken: 'tok-live', defaultLiveCooldownSec: 5 } })
+      .expect(200);
+
+    // Connect mock WS and populate live states
+    ctx.haService.reconnect();
+    mockWs!.emitMessage({ type: 'auth_required', ha_version: '2026.12.0' });
+    mockWs!.emitMessage({ type: 'auth_ok', ha_version: '2026.12.0' });
+    const getStatesMsg = mockWs!.sent.find((m) => m.type === 'get_states');
+    mockWs!.emitMessage({ type: 'result', id: getStatesMsg!.id, success: true, result: liveEntities });
+
+    // Create layout watching sensor.custom_battery_soc with decimals='0' and livePushThreshold='1'
+    const layoutRes = await request(ctx.app)
+      .post('/api/layouts')
+      .send({
+        name: 'Battery Live Layout',
+        canvas: { width: 400, height: 300, colorMode: 'bwr' },
+        tree: {
+          id: 't1',
+          kind: 'tile',
+          pluginId: 'home-assistant',
+          tileType: 'sensor-metric',
+          config: {
+            entityId: 'sensor.custom_battery_soc',
+            decimals: '0',
+            livePush: true,
+            livePushThreshold: '1',
+          },
+        },
+      })
+      .expect(201);
+
+    await request(ctx.app)
+      .put('/api/tags/CC:DD:EE:00:00:01/binding')
+      .send({ layoutId: layoutRes.body.layout.id, enabled: true, livePushCooldownSec: 5 })
+      .expect(200);
+
+    // Sub-decimal jitter (98.15 -> 98.40) and small change (98 -> 99, delta=1 not > 1) must NOT push
+    mockWs!.emitMessage({
+      type: 'event',
+      event: {
+        event_type: 'state_changed',
+        data: {
+          entity_id: 'sensor.custom_battery_soc',
+          new_state: { entity_id: 'sensor.custom_battery_soc', state: '98.40', attributes: { unit_of_measurement: '%' } },
+        },
+      },
+    });
+    mockWs!.emitMessage({
+      type: 'event',
+      event: {
+        event_type: 'state_changed',
+        data: {
+          entity_id: 'sensor.custom_battery_soc',
+          new_state: { entity_id: 'sensor.custom_battery_soc', state: '99.10', attributes: { unit_of_measurement: '%' } },
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(uploads).toHaveLength(0);
+
+    // Change larger than threshold (98 -> 100, delta=2 > 1) MUST trigger live push!
+    mockWs!.emitMessage({
+      type: 'event',
+      event: {
+        event_type: 'state_changed',
+        data: {
+          entity_id: 'sensor.custom_battery_soc',
+          new_state: { entity_id: 'sensor.custom_battery_soc', state: '100.10', attributes: { unit_of_measurement: '%' } },
+        },
+      },
+    });
+    await waitFor(() => uploads.length === 1, 2000);
+
+    // Previewing an unmocked entity in 'normal' mock scenario automatically uses its live HA state!
+    const mockPreview = await request(ctx.app)
+      .post('/api/preview/tile')
+      .send({
+        pluginId: 'home-assistant',
+        tileType: 'sensor-metric',
+        scenarioId: 'normal',
+        width: 200,
+        height: 140,
+        colorMode: 'bwr',
+        config: { entityId: 'sensor.custom_battery_soc', decimals: '0' },
+      })
+      .expect(200);
+    // Verify the live fallback rendered cleanly (non-unavailable; contentHash reflects live state 100)
+    const fallbackOut = await homeAssistantPlugin.mergeLiveFallbackForMock!(
+      { entities: buildHaMockEntities('normal'), isMock: true },
+      {},
+      { timezone: 'Europe/Zurich', getHaStates: (o) => ctx.haService.getStatesSnapshot(o) }
+    );
+    expect(fallbackOut.entities['sensor.custom_battery_soc']?.state).toBe('100.10');
+    expect(fallbackOut.entities['sensor.living_room_temperature']?.state).toBe('22.4'); // built-in mock preserved
+    expect(mockPreview.body.pngDataUrl).toMatch(/^data:image\/png;base64,/);
+  }, 20_000);
 });

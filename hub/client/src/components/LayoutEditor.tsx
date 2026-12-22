@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   ChevronRight,
   Columns2,
+  CopyPlus,
   RefreshCw,
   RotateCw,
   Rows2,
@@ -140,6 +141,11 @@ export function LayoutEditor({
   const pushDialogRef = useRef<HTMLDialogElement>(null);
   const [pushMac, setPushMac] = useState<string>(() => tags[0]?.mac ?? '');
   const [pushing, setPushing] = useState<boolean>(false);
+
+  // Save As New Layout Dialog
+  const saveAsDialogRef = useRef<HTMLDialogElement>(null);
+  const [saveAsName, setSaveAsName] = useState<string>('');
+  const [savingAsNew, setSavingAsNew] = useState<boolean>(false);
 
   const reqSeqRef = useRef(0);
 
@@ -431,6 +437,42 @@ export function LayoutEditor({
     }
   };
 
+  const openSaveAsNewDialog = () => {
+    const trimmed = name.trim();
+    const suggested =
+      initialLayout && trimmed && trimmed !== initialLayout.name.trim()
+        ? trimmed
+        : `${trimmed || initialLayout?.name || 'Untitled Layout'} (Copy)`;
+    setSaveAsName(suggested);
+    saveAsDialogRef.current?.showModal();
+  };
+
+  const handleSaveAsNew = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const newName = saveAsName.trim();
+    if (!newName) {
+      notify('New layout name is required', true);
+      return;
+    }
+    setSavingAsNew(true);
+    try {
+      const res = await api.createLayout({
+        name: newName,
+        canvas,
+        style,
+        tree,
+        ...(initialLayout?.displayOverride ? { displayOverride: initialLayout.displayOverride } : {}),
+      });
+      saveAsDialogRef.current?.close('saved');
+      notify(`Saved as new layout "${res.layout.name}"`);
+      onSaved(res.layout);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingAsNew(false);
+    }
+  };
+
   const handlePushPreview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pushMac) return;
@@ -508,7 +550,18 @@ export function LayoutEditor({
               <Send size={14} /> Test Push
             </button>
           )}
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving}>
+          {!isNew && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={openSaveAsNewDialog}
+              disabled={saving || savingAsNew}
+              title="Save current editor state as a brand-new layout without modifying the original"
+            >
+              <CopyPlus size={14} /> Save As New
+            </button>
+          )}
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || savingAsNew}>
             <Save size={14} /> {saving ? 'Saving…' : 'Save Layout'}
           </button>
         </div>
@@ -1179,6 +1232,41 @@ export function LayoutEditor({
             </button>
             <button type="submit" className="btn btn-primary" disabled={pushing || !pushMac}>
               {pushing ? 'Pushing…' : 'Push Now'}
+            </button>
+          </div>
+        </form>
+      </dialog>
+      {/* Save As New Layout Dialog */}
+      <dialog ref={saveAsDialogRef} aria-labelledby={`${uid}-saveas-title`}>
+        <div className="dialog-head">
+          <h1 id={`${uid}-saveas-title`}>Save as New Layout</h1>
+          <button type="button" className="btn btn-sm" onClick={() => saveAsDialogRef.current?.close('cancel')}>
+            Close
+          </button>
+        </div>
+        <form onSubmit={(e) => void handleSaveAsNew(e)}>
+          <div className="dialog-body form-grid">
+            <div className="field">
+              <label htmlFor={`${uid}-saveas-name`}>New Layout Name</label>
+              <input
+                id={`${uid}-saveas-name`}
+                type="text"
+                required
+                value={saveAsName}
+                onChange={(e) => setSaveAsName(e.target.value)}
+                placeholder="Enter name for the new layout…"
+              />
+              <span className="hint">
+                Creates an independent v1 layout from your current canvas &amp; tiles without changing &ldquo;{initialLayout?.name}&rdquo;.
+              </span>
+            </div>
+          </div>
+          <div className="dialog-foot">
+            <button type="button" className="btn" onClick={() => saveAsDialogRef.current?.close('cancel')}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingAsNew || !saveAsName.trim()}>
+              {savingAsNew ? 'Creating…' : 'Save as New Layout'}
             </button>
           </div>
         </form>

@@ -80,6 +80,7 @@ export async function createHubApp(options?: {
   });
   runner.setOnScheduleChange(() => scheduler.reloadAll());
   runner.setOnTriggersStateChange(() => haService.rebuildLiveWatchIndex());
+  runner.setOnTagPushed((mac) => haService.recordDisplayedStatesForTag(mac));
 
   let syncTimer: NodeJS.Timeout | null = null;
   let triggerTimer: NodeJS.Timeout | null = null;

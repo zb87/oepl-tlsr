@@ -735,4 +735,32 @@ describe('Swiss Weather fine-grained tiles & multi-color rendering', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('pre-reserves precipitation row space in upcoming-horizontal so dry and rainy columns stay aligned', async () => {
+    const horizTile = swissWeatherPlugin.tiles.find((t) => t.id === 'upcoming-horizontal')!;
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS[0];
+    const fetched = await scenario.getData({ postalCode: '800100' }, { timezone: 'Europe/Zurich' });
+    // Force alternating dry (0mm) and rainy (5.2mm) days
+    const mixed = {
+      ...fetched.data,
+      forecast: fetched.data.forecast.map((d, i) => ({
+        ...d,
+        precipitation: i % 2 === 0 ? 0 : 5.2,
+      })),
+    };
+
+    const rendered = horizTile.render(
+      mixed,
+      { width: 400, height: 110, colorMode: 'bwr', background: 'white' },
+      { days: 4, includeToday: true, showPrecipitation: true },
+      { now: new Date('2026-12-22T10:00:00Z'), timezone: 'Europe/Zurich' }
+    );
+    const dayYs = (rendered.hitBoxes ?? []).filter((h) => h.fieldKey === 'dayFont').map((h) => h.y);
+    const iconYs = (rendered.hitBoxes ?? []).filter((h) => h.fieldKey === 'iconSize').map((h) => h.y);
+    const tempYs = (rendered.hitBoxes ?? []).filter((h) => h.fieldKey === 'tempFont').map((h) => h.y);
+    expect(dayYs.length).toBe(4);
+    expect(new Set(dayYs).size).toBe(1);
+    expect(new Set(iconYs).size).toBe(1);
+    expect(new Set(tempYs).size).toBe(1);
+  });
 });

@@ -165,6 +165,7 @@ export class TagScheduler {
         );
       }
     }
+    console.log(`[scheduler] Reloaded ${this.jobs.size} tag job(s)`);
   }
 
   private scheduleJob(
@@ -183,19 +184,34 @@ export class TagScheduler {
           const now = new Date();
           if (schedule.mode === 'interval') {
             if (!isInsideActiveWindow(now, tz, schedule.activeFrom, schedule.activeTo)) {
+              console.log(
+                `[scheduler] Skipped ${key} (${expr}): outside active window ${schedule.activeFrom}-${schedule.activeTo} (${tz})`
+              );
               return;
             }
             const mins = Math.max(1, Math.min(1440, Math.round(schedule.everyMinutes || 60)));
             const irregular = (mins < 60 && 60 % mins !== 0) || (mins >= 60 && mins % 60 !== 0);
             if (irregular) {
               const prev = this.lastIntervalRunMs.get(key) ?? 0;
-              if (now.getTime() - prev < (mins - 0.5) * 60_000) return;
+              if (now.getTime() - prev < (mins - 0.5) * 60_000) {
+                console.log(`[scheduler] Skipped ${key} (${expr}): interval throttle (${mins}m)`);
+                return;
+              }
               this.lastIntervalRunMs.set(key, now.getTime());
             }
           }
-          await handler();
+          console.log(`[scheduler] Firing ${key} (${expr}, tz=${tz})`);
+          try {
+            await handler();
+          } catch (err) {
+            console.error(`[scheduler] Failed ${key} (${expr}):`, err);
+          }
         });
         created.push(job);
+        const nextRun = job.nextRun();
+        console.log(
+          `[scheduler] Scheduled ${key}: "${expr}" (tz=${tz}, mode=${schedule.mode}, next=${nextRun ? nextRun.toISOString() : 'none'})`
+        );
       } catch (err) {
         console.error(`[scheduler] Invalid cron "${expr}" for ${key}:`, err);
       }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { formatFontSummary, normalizeFontConfig } from '../shared/fonts.js';
 import { renderSingleTilePreview } from '../server/engine/pipeline.js';
+import { renderUnifiedText, resolveLineHeightPx } from '../server/plugins/sdk.js';
 import { fetchHaTodoItems } from '../server/ha/client.js';
 import {
   decodeXmlEntities,
@@ -248,5 +250,71 @@ END:VCALENDAR]]></C:calendar-data></D:prop></D:propstat>
       expect(out.quant.logicalHeight).toBe(c.h);
       expect(out.textHitBoxes.length).toBeGreaterThanOrEqual(1);
     }
+
+    // Regression: custom Unifont 16px Bold metaFont renders full Chinese due dates without truncation or 10px clipping
+    const unifont16 = {
+      family: 'unifont',
+      size: 16,
+      color: 'auto',
+      bold: true,
+      align: 'right',
+      widthMode: 'auto',
+    };
+    const svgOut = await tile.render(
+      busy.data,
+      { width: 420, height: 320, colorMode: 'bwr', background: 'white' },
+      {
+        groupBy: 'due',
+        locale: 'zh-CN',
+        headerFont: { ...unifont16, align: 'left' },
+        sectionFont: { ...unifont16, align: 'left' },
+        itemFont: { ...unifont16, bold: false, align: 'left' },
+        metaFont: unifont16,
+      },
+      { now: new Date('2026-12-22T10:00:00Z'), timezone: 'Europe/Zurich' }
+    );
+    expect(svgOut.kind).toBe('svg');
+    if (svgOut.kind === 'svg') {
+      expect(svgOut.svg).toContain('>逾期2天<');
+      expect(svgOut.svg).toContain('>今天<');
+      expect(svgOut.svg).toContain('>明天<');
+      expect(svgOut.svg).toContain('>12月28日<');
+      expect(svgOut.svg).not.toContain('font-size="10"');
+    }
+
+    // Verify FontConfig lineHeight (default auto) & verticalAlign (top/center/bottom)
+    const defFont = normalizeFontConfig({});
+    expect(defFont.lineHeight).toBe('auto');
+    expect(defFont.verticalAlign).toBe('center');
+    expect(resolveLineHeightPx(defFont, 22)).toBe(22);
+
+    const customFont = normalizeFontConfig({ lineHeight: 28, verticalAlign: 'top', size: 16 });
+    expect(customFont.lineHeight).toBe(28);
+    expect(customFont.verticalAlign).toBe('top');
+    expect(resolveLineHeightPx(customFont, 22)).toBe(28);
+    expect(formatFontSummary(customFont)).toContain('LH 28px');
+    expect(formatFontSummary(customFont)).toContain('Top');
+
+    const extractY = (svg: string) => Number(/y="(\d+)"/.exec(svg)?.[1] ?? NaN);
+    const yTop = extractY(
+      renderUnifiedText({
+        boxX: 0, boxY: 0, boxW: 120, boxH: 40, text: 'Hi',
+        font: { size: 12, verticalAlign: 'top' }, autoSizePx: 12, background: 'white', colorMode: 'bwr',
+      }).svg
+    );
+    const yCenter = extractY(
+      renderUnifiedText({
+        boxX: 0, boxY: 0, boxW: 120, boxH: 40, text: 'Hi',
+        font: { size: 12, verticalAlign: 'center' }, autoSizePx: 12, background: 'white', colorMode: 'bwr',
+      }).svg
+    );
+    const yBottom = extractY(
+      renderUnifiedText({
+        boxX: 0, boxY: 0, boxW: 120, boxH: 40, text: 'Hi',
+        font: { size: 12, verticalAlign: 'bottom' }, autoSizePx: 12, background: 'white', colorMode: 'bwr',
+      }).svg
+    );
+    expect(yTop).toBeLessThan(yCenter);
+    expect(yCenter).toBeLessThan(yBottom);
   }, 20_000);
 });

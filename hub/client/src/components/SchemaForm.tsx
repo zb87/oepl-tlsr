@@ -166,6 +166,16 @@ export function SchemaForm({
   return (
     <div className="form-grid">
       {schema.map((field) => {
+        if (field.visibleWhen) {
+          const depField = schema.find((f) => f.key === field.visibleWhen!.key);
+          const depVal =
+            value[field.visibleWhen.key] !== undefined
+              ? value[field.visibleWhen.key]
+              : depField?.default;
+          if (!field.visibleWhen.values.includes(depVal as string | number | boolean)) {
+            return null;
+          }
+        }
         const inputId = `${uid}-${field.key}`;
         const helpId = field.help ? `${inputId}-help` : undefined;
         const rawVal = value[field.key] ?? field.default;

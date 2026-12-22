@@ -129,6 +129,7 @@ export class HubRunner {
   private tickRunning = false;
   private onScheduleChange?: () => void;
   private onTriggersStateChange?: () => void;
+  private onTagPushed?: (mac: string) => void;
   private haSnapshotProvider?: PluginContext['getHaStates'];
   private haTodoProvider?: PluginContext['getHaTodoItems'];
 
@@ -153,6 +154,10 @@ export class HubRunner {
 
   setOnTriggersStateChange(cb: () => void): void {
     this.onTriggersStateChange = cb;
+  }
+
+  setOnTagPushed(cb: (mac: string) => void): void {
+    this.onTagPushed = cb;
   }
 
   setHaSnapshotProvider(fn: PluginContext['getHaStates']): void {
@@ -326,6 +331,8 @@ export class HubRunner {
               timezone: opts.timezone,
               isTrigger: opts.isTrigger,
               dataDir: this.db.dataDir,
+              getHaStates: this.haSnapshotProvider,
+              getHaTodoItems: this.haTodoProvider,
             };
             fetched = await resolveMockScenarioData(
               plugin,
@@ -337,7 +344,18 @@ export class HubRunner {
             // When useMock is active and the requested scenario no longer exists (e.g. deleted custom mock),
             // fall back to the plugin's first built-in mock rather than unexpectedly calling live upstream APIs.
             if (!fetched && opts.useMock && plugin.mockScenarios?.[0]) {
-              fetched = await plugin.mockScenarios[0].getData(effectiveDataCfg, mockCtx);
+              const fallbackRes = await plugin.mockScenarios[0].getData(effectiveDataCfg, mockCtx);
+              fetched =
+                typeof plugin.mergeLiveFallbackForMock === 'function'
+                  ? {
+                      ...fallbackRes,
+                      data: await plugin.mergeLiveFallbackForMock(
+                        fallbackRes.data as never,
+                        effectiveDataCfg as never,
+                        mockCtx
+                      ),
+                    }
+                  : fallbackRes;
             }
           }
           if (!fetched && !opts.useMock) {
@@ -522,6 +540,7 @@ export class HubRunner {
     });
 
     const pushedAt = new Date().toISOString();
+    this.onTagPushed?.(tag.mac);
     this.db.insertDisplayImageHistory({
       mac: tag.mac,
       layoutId,

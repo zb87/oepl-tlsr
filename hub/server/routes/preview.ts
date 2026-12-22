@@ -50,7 +50,12 @@ export function createPreviewRouter(
           plugin,
           scenarioId,
           effectiveDataCfg,
-          { timezone: settings.timezone, dataDir: db.dataDir },
+          {
+            timezone: settings.timezone,
+            dataDir: db.dataDir,
+            getHaStates: opts?.getHaStates,
+            getHaTodoItems: opts?.getHaTodoItems,
+          },
           db
         );
         if (!resolvedMock) {

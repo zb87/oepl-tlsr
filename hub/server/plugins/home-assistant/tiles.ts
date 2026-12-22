@@ -15,6 +15,7 @@ import {
   resolveAccentHex,
   resolveBackgroundHex,
   resolveInkHex,
+  resolveLineHeightPx,
   truncateUnifiedText,
   type TileRenderRect,
 } from '../sdk.js';
@@ -42,7 +43,7 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listHeader: {
-    family: 'pixel-12',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -50,7 +51,7 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listLabel: {
-    family: 'pixel-12',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -58,7 +59,7 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listValue: {
-    family: 'pixel-12',
+    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -102,10 +103,132 @@ export function normalizeHaSensorListRows(raw: unknown, maxItems = 8): HaSensorL
         rec.highThreshold === undefined || rec.highThreshold === null ? '' : String(rec.highThreshold).trim(),
       lowThreshold:
         rec.lowThreshold === undefined || rec.lowThreshold === null ? '' : String(rec.lowThreshold).trim(),
+      livePushThreshold:
+        rec.livePushThreshold === undefined || rec.livePushThreshold === null
+          ? ''
+          : String(rec.livePushThreshold).trim(),
     });
     if (out.length >= maxItems) break;
   }
   return out;
+}
+
+export interface HaLiveWatchRule {
+  entityId: string;
+  kind: 'numeric' | 'binary';
+  decimals?: 'auto' | '0' | '1' | '2';
+  highThreshold?: string;
+  lowThreshold?: string;
+  activeStates?: string;
+  minChangeThreshold?: number | null;
+}
+
+export function parsePositiveThreshold(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function extractHaLiveWatchRulesFromTile(
+  tileType: string | null | undefined,
+  config: Record<string, unknown> | undefined
+): HaLiveWatchRule[] {
+  if (!config) return [];
+  if (tileType === 'sensor-metric') {
+    const entityId = typeof config.entityId === 'string' ? config.entityId.trim() : '';
+    if (!entityId) return [];
+    const decimals =
+      config.decimals === '0' || config.decimals === '1' || config.decimals === '2'
+        ? config.decimals
+        : 'auto';
+    return [
+      {
+        entityId,
+        kind: 'numeric',
+        decimals,
+        highThreshold:
+          config.highThreshold === undefined || config.highThreshold === null
+            ? ''
+            : String(config.highThreshold).trim(),
+        lowThreshold:
+          config.lowThreshold === undefined || config.lowThreshold === null
+            ? ''
+            : String(config.lowThreshold).trim(),
+        minChangeThreshold: parsePositiveThreshold(config.livePushThreshold),
+      },
+    ];
+  }
+  if (tileType === 'sensor-list') {
+    const tileThreshold = parsePositiveThreshold(config.livePushThreshold);
+    return normalizeHaSensorListRows(config.rows, 8).map((r) => ({
+      entityId: r.entityId,
+      kind: 'numeric' as const,
+      decimals: r.decimals ?? 'auto',
+      highThreshold: r.highThreshold ?? '',
+      lowThreshold: r.lowThreshold ?? '',
+      minChangeThreshold: parsePositiveThreshold(r.livePushThreshold) ?? tileThreshold,
+    }));
+  }
+  if (tileType === 'binary-status') {
+    const entityId = typeof config.entityId === 'string' ? config.entityId.trim() : '';
+    if (!entityId) return [];
+    return [
+      {
+        entityId,
+        kind: 'binary',
+        activeStates: typeof config.activeStates === 'string' ? config.activeStates : undefined,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Determines whether a Home Assistant entity state change should trigger a Live Auto-Push
+ * relative to the currently displayed state on a tag.
+ *
+ * - Always decimal-aware: if the formatted displayed value (after rounding to `decimals`)
+ *   and alert-threshold breach state are unchanged, returns `false`.
+ * - If `minChangeThreshold` (> 0) is configured and both displayed values are numeric,
+ *   returns `true` only when `|newDisplayed - oldDisplayed| > minChangeThreshold`
+ *   (or when crossing an alert threshold / transitioning to or from unavailable).
+ */
+export function shouldTriggerHaLivePush(
+  rule: HaLiveWatchRule,
+  displayedRawState: string | undefined,
+  nextRawState: string | undefined
+): boolean {
+  if (displayedRawState === undefined) return true;
+
+  if (rule.kind === 'binary') {
+    const prevActive = isBinaryEntityActive(displayedRawState, rule.activeStates);
+    const nextActive = isBinaryEntityActive(nextRawState, rule.activeStates);
+    if (prevActive !== nextActive) return true;
+    const prevUnavail = isUnavailableState(displayedRawState);
+    const nextUnavail = isUnavailableState(nextRawState);
+    if (prevUnavail !== nextUnavail) return true;
+    return String(displayedRawState).trim() !== String(nextRawState ?? '').trim();
+  }
+
+  const prevBreach = isThresholdBreached(displayedRawState, rule.highThreshold, rule.lowThreshold);
+  const nextBreach = isThresholdBreached(nextRawState, rule.highThreshold, rule.lowThreshold);
+  if (prevBreach !== nextBreach) return true;
+
+  const prevFormatted = formatEntityNumeric(displayedRawState, rule.decimals);
+  const nextFormatted = formatEntityNumeric(nextRawState, rule.decimals);
+  if (prevFormatted === nextFormatted) return false;
+
+  if (rule.minChangeThreshold !== null && rule.minChangeThreshold !== undefined && rule.minChangeThreshold > 0) {
+    const prevNum = Number(prevFormatted);
+    const nextNum = Number(nextFormatted);
+    if (Number.isFinite(prevNum) && Number.isFinite(nextNum)) {
+      return Math.abs(nextNum - prevNum) > rule.minChangeThreshold + 1e-9;
+    }
+  }
+
+  return true;
 }
 
 export function extractHaEntityIdsFromTile(
@@ -394,8 +517,8 @@ export function renderSensorListTile(
 
   let cursorY = padY;
   if (title) {
-    const hdrSize = H >= 160 && W >= 180 ? 16 : 12;
-    const hdrH = hdrSize + 6;
+    const hdrSize = H >= 115 && W >= 150 ? 16 : 12;
+    const hdrH = resolveLineHeightPx(headerFont, hdrSize + 6);
     const hRes = renderUnifiedText({
       boxX: padX,
       boxY: cursorY,
@@ -441,10 +564,18 @@ export function renderSensorListTile(
   }
 
   const availH = Math.max(12, H - cursorY - padY);
-  const rowH = Math.floor(availH / rows.length);
-  const autoRowSize = rowH >= 28 && W >= 190 ? 16 : rowH >= 15 ? 12 : 10;
+  const customRowLH =
+    typeof labelFont.lineHeight === 'number' || typeof valueFont.lineHeight === 'number'
+      ? Math.max(
+          typeof labelFont.lineHeight === 'number' ? labelFont.lineHeight : 0,
+          typeof valueFont.lineHeight === 'number' ? valueFont.lineHeight : 0
+        )
+      : null;
+  const rowH = customRowLH ? Math.max(10, customRowLH) : Math.floor(availH / rows.length);
+  const maxFitRows = customRowLH ? Math.max(1, Math.min(rows.length, Math.floor(availH / rowH))) : rows.length;
+  const autoRowSize = rowH >= 20 && W >= 150 ? 16 : rowH >= 15 ? 12 : 10;
 
-  for (let i = 0; i < rows.length; i++) {
+  for (let i = 0; i < maxFitRows; i++) {
     const r = rows[i];
     const rowY = cursorY + i * rowH;
     const entity = data.entities[r.entityId];

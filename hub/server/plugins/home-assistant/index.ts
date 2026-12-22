@@ -102,6 +102,33 @@ const homeAssistantPlugin: EpaperPlugin<Record<string, unknown>, HomeAssistantDa
     return { entities: sanitized, isMock: true };
   },
 
+  async mergeLiveFallbackForMock(mockData, config, ctx) {
+    if (!ctx.getHaStates) return mockData;
+    const baseUrl =
+      typeof config.baseUrl === 'string' && config.baseUrl.trim() ? config.baseUrl.trim() : undefined;
+    const accessToken =
+      typeof config.accessToken === 'string' && config.accessToken.trim()
+        ? config.accessToken.trim()
+        : undefined;
+    try {
+      const liveEntities = (await ctx.getHaStates({
+        baseUrl,
+        accessToken,
+        signal: ctx.signal,
+      })) as Record<string, HaEntityState>;
+      return {
+        ...mockData,
+        entities: {
+          ...liveEntities,
+          ...(mockData?.entities ?? {}),
+        },
+      };
+    } catch {
+      // HA unconfigured or unreachable — keep mock entities as-is
+      return mockData;
+    }
+  },
+
   async fetchData(config, ctx) {
     const baseUrl = typeof config.baseUrl === 'string' && config.baseUrl.trim() ? config.baseUrl.trim() : DEFAULT_HA_URL;
     const accessToken =
@@ -240,7 +267,15 @@ const homeAssistantPlugin: EpaperPlugin<Record<string, unknown>, HomeAssistantDa
           label: 'Live Auto-Push on Change',
           type: 'boolean',
           default: false,
-          help: 'Automatically refresh bound tags (respecting cooldown) when this entity changes.',
+          help: 'Automatically refresh bound tags (respecting cooldown) when the displayed value changes.',
+        },
+        {
+          key: 'livePushThreshold',
+          label: 'Live Push Min Change Threshold (Optional)',
+          type: 'string',
+          default: '',
+          placeholder: 'e.g. 0.5 (blank = any displayed change)',
+          help: 'Only trigger Live Auto-Push when |new displayed value − current displayed value| is larger than this threshold (alert crossings still push immediately).',
         },
         { key: 'labelFont', label: 'Label Font', type: 'font', default: HA_DEFAULT_FONTS.metricLabel },
         { key: 'valueFont', label: 'Value Font', type: 'font', default: HA_DEFAULT_FONTS.metricValue },
@@ -293,7 +328,15 @@ const homeAssistantPlugin: EpaperPlugin<Record<string, unknown>, HomeAssistantDa
           label: 'Live Auto-Push on Change',
           type: 'boolean',
           default: false,
-          help: 'Automatically refresh bound tags (respecting cooldown) when any listed entity changes.',
+          help: 'Automatically refresh bound tags (respecting cooldown) when any listed entity’s displayed value changes.',
+        },
+        {
+          key: 'livePushThreshold',
+          label: 'Default Live Push Min Change Threshold (Optional)',
+          type: 'string',
+          default: '',
+          placeholder: 'e.g. 1 (blank = any displayed change)',
+          help: 'Default minimum change threshold compared to displayed values for rows without a per-row threshold.',
         },
         { key: 'headerFont', label: 'Header Font', type: 'font', default: HA_DEFAULT_FONTS.listHeader },
         { key: 'labelFont', label: 'Row Label Font', type: 'font', default: HA_DEFAULT_FONTS.listLabel },
@@ -403,7 +446,15 @@ const homeAssistantPlugin: EpaperPlugin<Record<string, unknown>, HomeAssistantDa
           label: 'Live Auto-Push on Change',
           type: 'boolean',
           default: false,
-          help: 'Automatically refresh bound tags (respecting cooldown) when this entity changes.',
+          help: 'Automatically refresh bound tags (respecting cooldown) when the displayed value changes.',
+        },
+        {
+          key: 'livePushThreshold',
+          label: 'Live Push Min Change Threshold (Optional)',
+          type: 'string',
+          default: '',
+          placeholder: 'e.g. 0.5 (blank = any displayed change)',
+          help: 'Only trigger Live Auto-Push when |new displayed value − current displayed value| is larger than this threshold (alert crossings still push immediately).',
         },
         { key: 'labelFont', label: 'Label Font', type: 'font', default: HA_DEFAULT_FONTS.badgeLabel },
         { key: 'stateFont', label: 'State Font', type: 'font', default: HA_DEFAULT_FONTS.badgeState },

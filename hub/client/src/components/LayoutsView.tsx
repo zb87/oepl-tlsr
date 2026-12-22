@@ -36,6 +36,7 @@ export function LayoutsView({
 }: LayoutsViewProps) {
   const uid = useId();
   const [creatingNew, setCreatingNew] = useState(false);
+  const [savedLayoutFallback, setSavedLayoutFallback] = useState<LayoutDto | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Per-(layoutId:version) preview state so newly generated mock previews show immediately
@@ -53,8 +54,10 @@ export function LayoutsView({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
 
-  const editingLayout =
-    editingLayoutId ? layouts.find((l) => l.id === editingLayoutId) ?? null : null;
+  const editingLayout = editingLayoutId
+    ? layouts.find((l) => l.id === editingLayoutId) ??
+      (savedLayoutFallback?.id === editingLayoutId ? savedLayoutFallback : null)
+    : null;
 
   const getEffectiveLayout = useCallback(
     (layout: LayoutDto): LayoutDto => {
@@ -189,10 +192,12 @@ export function LayoutsView({
         tags={tags}
         onClose={() => {
           setCreatingNew(false);
+          setSavedLayoutFallback(null);
           onSelectEditLayout(null);
         }}
         onSaved={(saved) => {
           setCreatingNew(false);
+          setSavedLayoutFallback(saved);
           onSelectEditLayout(saved.id);
           onRefresh();
         }}

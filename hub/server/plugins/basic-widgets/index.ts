@@ -8,6 +8,7 @@ import {
   renderUnifiedText,
   resolveBackgroundHex,
   resolveEffectiveFont,
+  resolveLineHeightPx,
   type EpaperPlugin,
   type TileRenderRect,
 } from '../sdk.js';
@@ -84,6 +85,8 @@ function pickAutoFontSize(width: number, height: number, maxLines = 1, compactRo
     if (perLineH >= 20) return 12;
     return 10;
   }
+  if (perLineH >= 52 && width >= 300) return 36;
+  if (perLineH >= 46 && width >= 240) return 32;
   if (perLineH >= 42 && width >= 180) return 28;
   if (perLineH >= 34 && width >= 120) return 24;
   if (perLineH >= 22 && width >= 80) return 16;
@@ -135,7 +138,7 @@ function renderTextBlockSvg(opts: {
 
   let autoSize = pickAutoFontSize(W, H, cleanLines.length, compactRole);
   if (font.size === 'auto') {
-    const candidates = compactRole ? [16, 12, 10] : [32, 28, 24, 20, 16, 12, 10];
+    const candidates = compactRole ? [16, 12, 10] : [36, 32, 28, 24, 20, 16, 12, 10];
     const startIdx = candidates.findIndex((c) => c <= autoSize);
     const tryList = startIdx >= 0 ? candidates.slice(startIdx) : [10];
     for (const sz of tryList) {
@@ -156,15 +159,26 @@ function renderTextBlockSvg(opts: {
   }
 
   const lineGap = Math.max(2, Math.round(rawSize * 0.25));
-  const lineH = rawSize + lineGap;
-  const maxFitLines = Math.max(1, Math.floor((H + lineGap) / lineH));
+  const autoLineH = rawSize + lineGap;
+  const lineH = resolveLineHeightPx(font, autoLineH);
+  const maxFitLines = Math.max(1, Math.floor((H + Math.max(0, lineH - rawSize)) / Math.max(1, lineH)));
   const visibleLines = cleanLines.slice(0, maxFitLines);
-  const blockH = visibleLines.length * rawSize + Math.max(0, visibleLines.length - 1) * lineGap;
+  const blockH =
+    typeof font.lineHeight === 'number'
+      ? visibleLines.length * lineH
+      : visibleLines.length * rawSize + Math.max(0, visibleLines.length - 1) * lineGap;
+
+  const effectiveValign: AlignY =
+    font.verticalAlign === 'top'
+      ? 'top'
+      : font.verticalAlign === 'bottom'
+        ? 'bottom'
+        : valign;
 
   let startTopY: number;
-  if (valign === 'top') {
+  if (effectiveValign === 'top') {
     startTopY = 2;
-  } else if (valign === 'bottom') {
+  } else if (effectiveValign === 'bottom') {
     startTopY = Math.max(0, H - blockH - 2);
   } else {
     startTopY = Math.max(0, Math.round((H - blockH) / 2));
@@ -173,13 +187,14 @@ function renderTextBlockSvg(opts: {
   const textSvgs = visibleLines
     .map((line, idx) => {
       const lineTop = startTopY + idx * lineH;
-      const baseY = Math.round(lineTop + rawSize * 0.85);
+      const lineBoxH = typeof font.lineHeight === 'number' ? lineH : rawSize;
+      const baseY = typeof font.lineHeight === 'number' ? undefined : Math.round(lineTop + rawSize * 0.85);
       return renderUnifiedText({
         boxX,
         boxY: lineTop,
         boxW,
-        boxH: rawSize,
-        baselineY: baseY,
+        boxH: lineBoxH,
+        ...(baseY !== undefined ? { baselineY: baseY } : {}),
         text: line,
         font,
         autoSizePx: autoSize,

@@ -4,7 +4,11 @@ import { DEFAULT_HA_TOKEN, DEFAULT_HA_URL } from '../config.js';
 import type { HubDatabase } from '../db.js';
 import type { PluginFetchCache } from '../engine/fetchCache.js';
 import type { HubRunner } from '../engine/runner.js';
-import { extractHaEntityIdsFromTile } from '../plugins/home-assistant/tiles.js';
+import {
+  extractHaLiveWatchRulesFromTile,
+  shouldTriggerHaLivePush,
+  type HaLiveWatchRule,
+} from '../plugins/home-assistant/tiles.js';
 import type { HaTodoItem } from '../plugins/sdk.js';
 import {
   fetchHaStates,
@@ -29,7 +33,8 @@ interface TriggerRuleTracker {
 
 interface LiveWatchEntry {
   mac: string;
-  entityIds: Set<string>;
+  rulesByEntity: Map<string, HaLiveWatchRule[]>;
+  todoEntityIds: Set<string>;
   cooldownMs: number;
 }
 
@@ -50,6 +55,7 @@ export class HomeAssistantService {
   private readonly liveWatchByMac = new Map<string, LiveWatchEntry>();
   private readonly livePushTimers = new Map<string, NodeJS.Timeout>();
   private readonly livePushLastMs = new Map<string, number>();
+  private readonly displayedBaselineByMac = new Map<string, Map<string, string>>();
 
   private ws: HaWebSocketLike | null = null;
   private wsIdSeq = 1;
@@ -655,6 +661,7 @@ export class HomeAssistantService {
     const fallbackCooldownSec = cfg.defaultLiveCooldownSec || 60;
     const nowMs = this.nowFn();
     const layouts = new Map(this.db.listLayoutRows().map((l) => [l.id, l]));
+    const activeMacs = new Set<string>();
 
     for (const binding of this.db.listBindingRows()) {
       const layered = this.runner.resolveTagEffective(binding.mac, nowMs);
@@ -678,13 +685,17 @@ export class HomeAssistantService {
       const globalTasksHaEntity =
         typeof tasksGlobal.haEntityId === 'string' ? tasksGlobal.haEntityId.trim() : '';
 
-      const entityIds = new Set<string>();
+      const rulesByEntity = new Map<string, HaLiveWatchRule[]>();
+      const todoEntityIds = new Set<string>();
+
       for (const tile of collectTileNodes(tree)) {
         if (tile.pluginId === HA_PLUGIN_ID) {
-          const tileIds = extractHaEntityIdsFromTile(tile.tileType, tile.config);
-          if (tileIds.length === 0) continue;
-          if (eff.livePushEnabled || tile.config?.livePush === true) {
-            for (const id of tileIds) entityIds.add(id);
+          if (!eff.livePushEnabled && tile.config?.livePush !== true) continue;
+          const tileRules = extractHaLiveWatchRulesFromTile(tile.tileType, tile.config);
+          for (const rule of tileRules) {
+            const list = rulesByEntity.get(rule.entityId) ?? [];
+            list.push(rule);
+            rulesByEntity.set(rule.entityId, list);
           }
           continue;
         }
@@ -700,25 +711,98 @@ export class HomeAssistantService {
               : globalTasksHaEntity;
           if (!tileEntity || !tileEntity.startsWith('todo.')) continue;
           if (eff.livePushEnabled || tile.config?.livePush === true) {
-            entityIds.add(tileEntity);
+            todoEntityIds.add(tileEntity);
           }
         }
       }
 
-      if (entityIds.size > 0) {
+      if (rulesByEntity.size > 0 || todoEntityIds.size > 0) {
+        activeMacs.add(binding.mac);
         this.liveWatchByMac.set(binding.mac, {
           mac: binding.mac,
-          entityIds,
+          rulesByEntity,
+          todoEntityIds,
           cooldownMs: Math.max(5, eff.livePushCooldownSec || fallbackCooldownSec) * 1000,
         });
+
+        // Seed initial displayed baselines for newly watched entities from current cached HA states
+        // (while preserving any existing baselines for entities already being tracked on this tag).
+        let baseline = this.displayedBaselineByMac.get(binding.mac);
+        if (!baseline) {
+          baseline = new Map<string, string>();
+          this.displayedBaselineByMac.set(binding.mac, baseline);
+        }
+        const watchedIds = new Set<string>([...rulesByEntity.keys(), ...todoEntityIds]);
+        for (const existingId of [...baseline.keys()]) {
+          if (!watchedIds.has(existingId)) baseline.delete(existingId);
+        }
+        for (const eid of watchedIds) {
+          if (!baseline.has(eid)) {
+            const st = this.states.get(eid);
+            if (st !== undefined) {
+              baseline.set(eid, st.state);
+            }
+          }
+        }
       }
     }
+
+    for (const mac of [...this.displayedBaselineByMac.keys()]) {
+      if (!activeMacs.has(mac)) this.displayedBaselineByMac.delete(mac);
+    }
+  }
+
+  /**
+   * Records the current HA entity states as the newly displayed baseline for `mac`
+   * (called whenever a layout push succeeds via schedule, manual push, or live push).
+   */
+  recordDisplayedStatesForTag(mac: string): void {
+    const watch = this.liveWatchByMac.get(mac);
+    if (!watch) return;
+    let baseline = this.displayedBaselineByMac.get(mac);
+    if (!baseline) {
+      baseline = new Map<string, string>();
+      this.displayedBaselineByMac.set(mac, baseline);
+    }
+    for (const eid of watch.rulesByEntity.keys()) {
+      const st = this.states.get(eid);
+      if (st !== undefined) baseline.set(eid, st.state);
+    }
+    for (const eid of watch.todoEntityIds) {
+      const st = this.states.get(eid);
+      if (st !== undefined) baseline.set(eid, st.state);
+    }
+  }
+
+  private hasQualifyingLiveChange(watch: LiveWatchEntry, entityId: string): boolean {
+    const baseline = this.displayedBaselineByMac.get(watch.mac);
+    const prevState = baseline?.get(entityId);
+    const nextState = this.states.get(entityId)?.state;
+
+    if (watch.todoEntityIds.has(entityId)) {
+      if (prevState === undefined || prevState !== nextState) return true;
+    }
+
+    const rules = watch.rulesByEntity.get(entityId);
+    if (!rules || rules.length === 0) return false;
+    return rules.some((rule) => shouldTriggerHaLivePush(rule, prevState, nextState));
+  }
+
+  private hasAnyQualifyingLiveChange(watch: LiveWatchEntry): boolean {
+    for (const eid of watch.rulesByEntity.keys()) {
+      if (this.hasQualifyingLiveChange(watch, eid)) return true;
+    }
+    for (const eid of watch.todoEntityIds) {
+      if (this.hasQualifyingLiveChange(watch, eid)) return true;
+    }
+    return false;
   }
 
   private notifyLiveWatchers(entityId: string): void {
     const nowMs = this.nowFn();
     for (const watch of this.liveWatchByMac.values()) {
-      if (!watch.entityIds.has(entityId)) continue;
+      if (!watch.rulesByEntity.has(entityId) && !watch.todoEntityIds.has(entityId)) continue;
+      if (!this.hasQualifyingLiveChange(watch, entityId)) continue;
       if (this.livePushTimers.has(watch.mac)) continue;
 
       const lastMs = this.livePushLastMs.get(watch.mac) ?? 0;
@@ -728,10 +812,16 @@ export class HomeAssistantService {
       const timer = setTimeout(() => {
         this.livePushTimers.delete(watch.mac);
         if (this.stopped) return;
+        const latestWatch = this.liveWatchByMac.get(watch.mac);
+        if (!latestWatch || !this.hasAnyQualifyingLiveChange(latestWatch)) return;
         this.livePushLastMs.set(watch.mac, this.nowFn());
         this.fetchCache.invalidatePlugin(HA_PLUGIN_ID);
         this.fetchCache.invalidatePlugin(TASKS_PLUGIN_ID);
-        void this.runner.runTagEffective(watch.mac, 'ha_live', false);
+        void this.runner.runTagEffective(watch.mac, 'ha_live', false).then((res) => {
+          if (res.status === 'ok' || res.status === 'unchanged') {
+            this.recordDisplayedStatesForTag(watch.mac);
+          }
+        });
       }, waitMs);
       timer.unref?.();
       this.livePushTimers.set(watch.mac, timer);

@@ -93,7 +93,14 @@ describe('Countdown Days plugin', () => {
     expect(nextDay).not.toBe(morning);
   });
 
-  it('renders cleanly across strip, compact, square, and hero sizes in BWR/BW and all backgrounds', async () => {
+  it('always uses live data (no mock scenarios) and renders card, inline-unit, no-separator, and simple-text layouts cleanly', async () => {
+    expect(countdownPlugin.mockScenarios).toEqual([]);
+    expect(countdownPlugin.allowCustomMocks).toBe(false);
+
+    const live = await countdownPlugin.fetchData({}, { timezone: 'Europe/Zurich' });
+    const ctx = { now: new Date('2026-12-22T10:00:00Z'), timezone: 'Europe/Zurich' };
+
+    // 1. Card layouts across strip, compact, square, and hero sizes in BWR/BW and all backgrounds
     const sizes: Array<[number, number]> = [
       [400, 48],
       [296, 40],
@@ -101,26 +108,24 @@ describe('Countdown Days plugin', () => {
       [200, 220],
       [400, 300],
     ];
-    const scenarios = countdownPlugin.mockScenarios!;
-
     for (const [w, h] of sizes) {
       for (const colorMode of ['bwr', 'bw'] as const) {
-        const mock = await scenarios[1].getData({}, { timezone: 'Europe/Zurich' });
         const out = await renderSingleTilePreview({
           plugin: countdownPlugin,
           tile,
           globalConfig: {},
           tileConfig: {
+            layoutType: 'card',
             title: 'Alpine Vacation',
-            targetDate: '2027-01-01',
+            targetDate: '2026-12-24',
             locale: w === 296 ? 'zh-CN' : 'en',
           },
-          data: mock.data,
+          data: live.data,
           width: w,
           height: h,
           colorMode,
           background: h === 80 ? 'black' : w === 296 ? 'red' : 'white',
-          ctx: { now: new Date('2026-12-22T10:00:00Z'), timezone: 'Europe/Zurich' },
+          ctx,
         });
         expect(out.pngBuffer.length).toBeGreaterThan(100);
         expect(out.quant.logicalWidth).toBe(w);
@@ -128,5 +133,72 @@ describe('Countdown Days plugin', () => {
         expect(out.textHitBoxes.length).toBeGreaterThanOrEqual(2);
       }
     }
+
+    // 2. Card layout: hide separator line + inline unit + custom unit label text
+    const cardRendered = await tile.render(
+      live.data,
+      { width: 220, height: 200, colorMode: 'bwr', background: 'white' },
+      {
+        layoutType: 'card',
+        title: 'Holiday',
+        targetDate: '2027-01-03',
+        showSeparator: false,
+        unitPlacement: 'inline',
+        customUnitText: 'DAYS TO GO',
+      },
+      ctx
+    );
+    expect(cardRendered.kind).toBe('svg');
+    if (cardRendered.kind === 'svg') {
+      expect(cardRendered.svg).not.toContain('<line ');
+      expect(cardRendered.svg).toContain('DAYS TO GO');
+      expect(cardRendered.svg).toContain('>12<');
+    }
+
+    // 3. Simple Text 1-line layout with independent prefix/number/suffix fonts & colors
+    const simpleRendered = await tile.render(
+      live.data,
+      { width: 280, height: 48, colorMode: 'bwr', background: 'white' },
+      {
+        layoutType: 'simple-text',
+        targetDate: '2027-01-03',
+        prefixText: 'Only ',
+        suffixText: ' days left!',
+        prefixFont: { family: 'pixel-12', size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
+        numberFont: { family: 'dejavu-sans', size: 24, color: 'red', bold: true, align: 'center', widthMode: 'auto' },
+        suffixFont: { family: 'pixel-12', size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
+      },
+      ctx
+    );
+    expect(simpleRendered.kind).toBe('svg');
+    if (simpleRendered.kind === 'svg') {
+      expect(simpleRendered.svg).toContain('Only ');
+      expect(simpleRendered.svg).toContain('>12<');
+      expect(simpleRendered.svg).toContain(' days left!');
+      expect(simpleRendered.svg).toContain('fill="#FF0000"');
+      expect(simpleRendered.hitBoxes?.map((h) => h.fieldKey)).toEqual([
+        'prefixFont',
+        'numberFont',
+        'suffixFont',
+      ]);
+    }
+    const simpleRaster = await renderSingleTilePreview({
+      plugin: countdownPlugin,
+      tile,
+      globalConfig: {},
+      tileConfig: {
+        layoutType: 'simple-text',
+        targetDate: '2027-01-03',
+        prefixText: 'Only ',
+        suffixText: ' days left!',
+      },
+      data: live.data,
+      width: 280,
+      height: 48,
+      colorMode: 'bwr',
+      background: 'white',
+      ctx,
+    });
+    expect(simpleRaster.pngBuffer.length).toBeGreaterThan(100);
   }, 20_000);
 });

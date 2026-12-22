@@ -490,9 +490,20 @@ export function renderDeparturesListTile(
   }
 
   const minRowH = 14;
-  const slotCount = Math.max(1, Math.min(maxRows, Math.floor(availH / minRowH)));
+  const customRowLH =
+    typeof destinationFont.lineHeight === 'number' || typeof timeFont.lineHeight === 'number'
+      ? Math.max(
+          typeof destinationFont.lineHeight === 'number' ? destinationFont.lineHeight : 0,
+          typeof timeFont.lineHeight === 'number' ? timeFont.lineHeight : 0
+        )
+      : null;
+  const slotCount = customRowLH
+    ? Math.max(1, Math.min(maxRows, Math.floor(availH / Math.max(minRowH, customRowLH))))
+    : Math.max(1, Math.min(maxRows, Math.floor(availH / minRowH)));
   const visibleRows = rowsSource.slice(0, slotCount);
-  const rowH = Math.max(minRowH, Math.floor(availH / slotCount));
+  const rowH = customRowLH
+    ? Math.max(minRowH, customRowLH)
+    : Math.max(minRowH, Math.floor(availH / slotCount));
   const pxFont = pickListPixelFont(cfg.fontSize, W, rowH);
 
   for (let i = 0; i < visibleRows.length; i++) {

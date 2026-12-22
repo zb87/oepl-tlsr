@@ -4,8 +4,11 @@ import type { EpaperPlugin } from '../sdk.js';
 import {
   COUNTDOWN_DEFAULT_FONTS,
   normalizeCountdownLocale,
+  normalizeCountdownValign,
   normalizeImminentDays,
+  normalizeLayoutType,
   normalizePastMode,
+  normalizeUnitPlacement,
   renderCountdownCardTile,
   resolveCountdownRefIsoDate,
   type CountdownData,
@@ -14,64 +17,13 @@ import {
 const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
   id: 'countdown',
   name: 'Countdown Days',
-  version: '1.0.0',
-  description: 'Displays days remaining until (or elapsed since) a configured target date.',
+  version: '1.1.0',
+  description: 'Displays days remaining until (or elapsed since) a configured target date using live calendar time.',
   globalConfigSchema: [],
   dataConfigSchema: [],
-
-  mockScenarios: [
-    {
-      id: 'upcoming-12d',
-      label: '12 Days Left',
-      getData() {
-        return {
-          data: { nowIso: '2026-12-20T08:00:00.000Z', isMock: true, mockDeltaDays: 12 },
-          contentHash: 'countdown-mock-12d',
-          summary: 'Mock: 12 days left',
-        };
-      },
-    },
-    {
-      id: 'imminent-2d',
-      label: '2 Days Left (Imminent)',
-      getData() {
-        return {
-          data: { nowIso: '2026-12-30T08:00:00.000Z', isMock: true, mockDeltaDays: 2 },
-          contentHash: 'countdown-mock-2d',
-          summary: 'Mock: 2 days left (imminent)',
-        };
-      },
-    },
-    {
-      id: 'd-day',
-      label: 'Today (D-Day)',
-      getData() {
-        return {
-          data: { nowIso: '2027-01-01T08:00:00.000Z', isMock: true, mockDeltaDays: 0 },
-          contentHash: 'countdown-mock-0d',
-          summary: 'Mock: D-Day (Today)',
-        };
-      },
-    },
-    {
-      id: 'past-3d',
-      label: '3 Days Ago (Passed)',
-      getData() {
-        return {
-          data: { nowIso: '2027-01-04T08:00:00.000Z', isMock: true, mockDeltaDays: -3 },
-          contentHash: 'countdown-mock-past-3d',
-          summary: 'Mock: 3 days ago',
-        };
-      },
-    },
-  ],
-
-  prepareMockSnapshot(data, ctx) {
-    return {
-      nowIso: data?.nowIso || ctx.now.toISOString(),
-      isMock: true,
-    };
-  },
+  // Countdown always computes against live calendar date (never mocked)
+  allowCustomMocks: false,
+  mockScenarios: [],
 
   async fetchData() {
     return {
@@ -84,18 +36,21 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
   tiles: [
     {
       id: 'countdown-card',
-      name: 'Countdown Card',
-      description: 'Adaptive hero/compact/strip countdown showing days until a configured target date.',
+      name: 'Countdown',
+      description: 'Displays days until a target date as a Card or single-line Simple Text.',
       recommendedDither: 0,
       defaultMinWidth: 90,
-      defaultMinHeight: 36,
+      defaultMinHeight: 24,
       configSchema: [
         {
-          key: 'title',
-          label: 'Event Title',
-          type: 'string',
-          default: 'New Year',
-          placeholder: 'e.g. Vacation, Exam, Anniversary',
+          key: 'layoutType',
+          label: 'Layout Type',
+          type: 'select',
+          default: 'card',
+          options: [
+            { value: 'card', label: 'Card Layout (Hero / Compact / Strip)' },
+            { value: 'simple-text', label: 'Simple Text (1-Line Prefix + Number + Suffix)' },
+          ],
         },
         {
           key: 'targetDate',
@@ -105,6 +60,88 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
           required: true,
           help: 'Calendar date in YYYY-MM-DD format.',
         },
+        // ── Card Layout Options ──
+        {
+          key: 'title',
+          label: 'Event Title',
+          type: 'string',
+          default: 'New Year',
+          placeholder: 'e.g. Vacation, Exam, Anniversary',
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'showSeparator',
+          label: 'Show Title Separator Line',
+          type: 'boolean',
+          default: true,
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'showUnit',
+          label: 'Show Unit Label',
+          type: 'boolean',
+          default: true,
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'unitPlacement',
+          label: 'Unit Label Placement',
+          type: 'select',
+          default: 'below',
+          options: [
+            { value: 'below', label: 'Below Countdown Number' },
+            { value: 'inline', label: 'Same Line as Countdown Number' },
+          ],
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'customUnitText',
+          label: 'Custom Unit Label (Optional)',
+          type: 'string',
+          default: '',
+          placeholder: 'Leave blank for auto (e.g. DAYS LEFT / 天)',
+          help: 'Overrides the default unit label text.',
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'showTargetDate',
+          label: 'Show Target Date Subtitle',
+          type: 'boolean',
+          default: true,
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        // ── Simple Text Layout Options ──
+        {
+          key: 'prefixText',
+          label: 'Prefix Text',
+          type: 'string',
+          default: 'In ',
+          placeholder: 'e.g. Only ',
+          help: 'Trailing spaces are preserved before the countdown number.',
+          visibleWhen: { key: 'layoutType', values: ['simple-text'] },
+        },
+        {
+          key: 'suffixText',
+          label: 'Suffix Text',
+          type: 'string',
+          default: ' days',
+          placeholder: 'e.g.  days left',
+          help: 'Leading spaces are preserved after the countdown number.',
+          visibleWhen: { key: 'layoutType', values: ['simple-text'] },
+        },
+        {
+          key: 'valign',
+          label: 'Vertical Align',
+          type: 'select',
+          default: 'middle',
+          options: [
+            { value: 'top', label: 'Top' },
+            { value: 'middle', label: 'Middle' },
+            { value: 'bottom', label: 'Bottom' },
+          ],
+          visibleWhen: { key: 'layoutType', values: ['simple-text'] },
+        },
+        // ── Shared Countdown Behavior ──
         {
           key: 'pastMode',
           label: 'Past Date Behavior',
@@ -134,18 +171,6 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
           help: '0 highlights D-Day only; e.g. 3 highlights 0–3 days remaining.',
         },
         {
-          key: 'showUnit',
-          label: 'Show Unit Label',
-          type: 'boolean',
-          default: true,
-        },
-        {
-          key: 'showTargetDate',
-          label: 'Show Target Date Subtitle',
-          type: 'boolean',
-          default: true,
-        },
-        {
           key: 'locale',
           label: 'Language',
           type: 'select',
@@ -156,23 +181,40 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
             { value: 'de', label: 'Deutsch' },
           ],
         },
+        // ── Typography ──
         {
           key: 'titleFont',
           label: 'Event Title Font',
           type: 'font',
           default: COUNTDOWN_DEFAULT_FONTS.titleFont,
+          visibleWhen: { key: 'layoutType', values: ['card'] },
+        },
+        {
+          key: 'prefixFont',
+          label: 'Prefix Font & Color',
+          type: 'font',
+          default: COUNTDOWN_DEFAULT_FONTS.prefixFont,
+          visibleWhen: { key: 'layoutType', values: ['simple-text'] },
         },
         {
           key: 'numberFont',
-          label: 'Countdown Number Font',
+          label: 'Countdown Number Font & Color',
           type: 'font',
           default: COUNTDOWN_DEFAULT_FONTS.numberFont,
+        },
+        {
+          key: 'suffixFont',
+          label: 'Suffix Font & Color',
+          type: 'font',
+          default: COUNTDOWN_DEFAULT_FONTS.suffixFont,
+          visibleWhen: { key: 'layoutType', values: ['simple-text'] },
         },
         {
           key: 'metaFont',
           label: 'Subtitle & Unit Font',
           type: 'font',
           default: COUNTDOWN_DEFAULT_FONTS.metaFont,
+          visibleWhen: { key: 'layoutType', values: ['card'] },
         },
       ],
 
@@ -183,8 +225,15 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
           .update(
             JSON.stringify({
               refIsoDate,
+              layoutType: normalizeLayoutType(config.layoutType),
               title: String(config.title ?? ''),
               targetDate: String(config.targetDate ?? ''),
+              showSeparator: config.showSeparator !== false,
+              unitPlacement: normalizeUnitPlacement(config.unitPlacement),
+              customUnitText: String(config.customUnitText ?? ''),
+              prefixText: String(config.prefixText ?? ''),
+              suffixText: String(config.suffixText ?? ''),
+              valign: normalizeCountdownValign(config.valign),
               pastMode: normalizePastMode(config.pastMode),
               highlightImminent: config.highlightImminent !== false,
               imminentDays: normalizeImminentDays(config.imminentDays ?? 3),
@@ -192,7 +241,9 @@ const countdownPlugin: EpaperPlugin<Record<string, unknown>, CountdownData> = {
               showTargetDate: config.showTargetDate !== false,
               locale: normalizeCountdownLocale(config.locale),
               titleFont: normalizeFontConfig(config.titleFont, COUNTDOWN_DEFAULT_FONTS.titleFont),
+              prefixFont: normalizeFontConfig(config.prefixFont, COUNTDOWN_DEFAULT_FONTS.prefixFont),
               numberFont: normalizeFontConfig(config.numberFont, COUNTDOWN_DEFAULT_FONTS.numberFont),
+              suffixFont: normalizeFontConfig(config.suffixFont, COUNTDOWN_DEFAULT_FONTS.suffixFont),
               metaFont: normalizeFontConfig(config.metaFont, COUNTDOWN_DEFAULT_FONTS.metaFont),
             })
           )

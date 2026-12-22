@@ -1,5 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Type } from 'lucide-react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  Type,
+} from 'lucide-react';
 import {
   FONT_COLOR_OPTIONS,
   FONT_FAMILY_OPTIONS,
@@ -13,6 +21,7 @@ import type {
   FontConfig,
   FontFamilyId,
   TextAlignOption,
+  TextVerticalAlignOption,
   TextWidthMode,
 } from '../../../shared/types';
 
@@ -37,6 +46,9 @@ export function FontPickerDialog({
   const [sizeText, setSizeText] = useState<string>(() =>
     value?.size === 'auto' || value?.size === undefined ? '' : String(value.size)
   );
+  const [lineHeightText, setLineHeightText] = useState<string>(() =>
+    value?.lineHeight === 'auto' || value?.lineHeight === undefined ? '' : String(value.lineHeight)
+  );
   const [fixedWidthText, setFixedWidthText] = useState<string>(() =>
     String(value?.fixedWidth ?? 48)
   );
@@ -48,6 +60,7 @@ export function FontPickerDialog({
       const norm = normalizeFontConfig(value);
       setDraft(norm);
       setSizeText(norm.size === 'auto' ? '' : String(norm.size));
+      setLineHeightText(norm.lineHeight === 'auto' || norm.lineHeight === undefined ? '' : String(norm.lineHeight));
       setFixedWidthText(String(norm.fixedWidth ?? 48));
       if (!dlg.open) dlg.showModal();
     } else if (dlg.open) {
@@ -75,6 +88,15 @@ export function FontPickerDialog({
     return { valid: true, value: n };
   })();
 
+  const parsedLineHeight = (() => {
+    const trimmed = lineHeightText.trim();
+    if (!trimmed) return { valid: true, value: 'auto' as const };
+    if (!/^\d+$/.test(trimmed)) return { valid: false, value: null };
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 8 || n > 120) return { valid: false, value: null };
+    return { valid: true, value: n };
+  })();
+
   const parsedFixedWidth = (() => {
     const trimmed = fixedWidthText.trim();
     if (!/^\d+$/.test(trimmed)) return { valid: false, value: null };
@@ -84,11 +106,12 @@ export function FontPickerDialog({
   })();
 
   const sizeError = !parsedSize.valid ? 'Enter a font size between 8 and 72 px.' : null;
+  const lineHeightError = !parsedLineHeight.valid ? 'Enter a line height between 8 and 120 px.' : null;
   const fixedWidthError =
     draft.widthMode === 'fixed' && !parsedFixedWidth.valid
       ? 'Enter a width between 12 and 800 px.'
       : null;
-  const hasErrors = Boolean(sizeError || fixedWidthError);
+  const hasErrors = Boolean(sizeError || lineHeightError || fixedWidthError);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,6 +120,10 @@ export function FontPickerDialog({
       normalizeFontConfig({
         ...draft,
         size: parsedSize.valid && parsedSize.value !== null ? parsedSize.value : 'auto',
+        lineHeight:
+          parsedLineHeight.valid && parsedLineHeight.value !== null
+            ? parsedLineHeight.value
+            : 'auto',
         ...(draft.widthMode === 'fixed' && parsedFixedWidth.valid && parsedFixedWidth.value !== null
           ? { fixedWidth: parsedFixedWidth.value }
           : {}),
@@ -230,7 +257,7 @@ export function FontPickerDialog({
 
           <div className="field-row">
             <div className="field">
-              <label>Text Alignment</label>
+              <label>Horizontal Alignment</label>
               <div className="filter-bar">
                 {(
                   [
@@ -250,6 +277,74 @@ export function FontPickerDialog({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="field">
+              <label>Vertical Alignment</label>
+              <div className="filter-bar">
+                {(
+                  [
+                    ['top', 'Top', AlignVerticalJustifyStart],
+                    ['center', 'Center', AlignVerticalJustifyCenter],
+                    ['bottom', 'Bottom', AlignVerticalJustifyEnd],
+                  ] as const
+                ).map(([va, lbl, Icon]) => (
+                  <button
+                    key={va}
+                    type="button"
+                    className={`chip ${(draft.verticalAlign ?? 'center') === va ? 'active' : ''}`}
+                    onClick={() => setDraft({ ...draft, verticalAlign: va as TextVerticalAlignOption })}
+                  >
+                    <Icon size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor={`${uid}-lh`}>Line Height (px)</label>
+              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`chip ${draft.lineHeight === 'auto' && lineHeightText.trim() === '' ? 'active' : ''}`}
+                  onClick={() => {
+                    setLineHeightText('');
+                    setDraft({ ...draft, lineHeight: 'auto' });
+                  }}
+                >
+                  Auto
+                </button>
+                <input
+                  id={`${uid}-lh`}
+                  type="text"
+                  inputMode="numeric"
+                  className={lineHeightError ? 'input-invalid' : undefined}
+                  placeholder="Auto (8–120 px)"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={lineHeightText}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setLineHeightText(raw);
+                    const trimmed = raw.trim();
+                    if (!trimmed) {
+                      setDraft((prev) => ({ ...prev, lineHeight: 'auto' }));
+                    } else if (/^\d+$/.test(trimmed)) {
+                      const n = Number(trimmed);
+                      if (n >= 8 && n <= 120) {
+                        setDraft((prev) => ({ ...prev, lineHeight: n }));
+                      }
+                    }
+                  }}
+                />
+              </div>
+              {lineHeightError && (
+                <span className="field-warning" role="alert">
+                  {lineHeightError}
+                </span>
+              )}
             </div>
 
             <div className="field">

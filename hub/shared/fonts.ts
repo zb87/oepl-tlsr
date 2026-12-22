@@ -4,6 +4,7 @@ import type {
   FontFamilyId,
   IconSizeValue,
   TextAlignOption,
+  TextVerticalAlignOption,
   TextWidthMode,
 } from './types.js';
 
@@ -31,6 +32,8 @@ export const DEFAULT_FONT_CONFIG: FontConfig = {
   color: 'auto',
   bold: false,
   align: 'left',
+  verticalAlign: 'center',
+  lineHeight: 'auto',
   widthMode: 'auto',
 };
 
@@ -74,6 +77,31 @@ export function normalizeTextAlign(raw: unknown, fallback: TextAlignOption = 'le
   return fallback;
 }
 
+export function normalizeTextVerticalAlign(
+  raw: unknown,
+  fallback: TextVerticalAlignOption = 'center'
+): TextVerticalAlignOption {
+  if (raw === 'top' || raw === 'center' || raw === 'bottom') {
+    return raw;
+  }
+  if (raw === 'middle') return 'center';
+  return fallback;
+}
+
+export function normalizeFontLineHeight(
+  raw: unknown,
+  fallback: 'auto' | number = 'auto'
+): 'auto' | number {
+  if (raw === 'auto' || raw === '' || raw === null || raw === undefined) {
+    return raw === 'auto' ? 'auto' : fallback;
+  }
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) {
+    return Math.max(8, Math.min(120, Math.round(n)));
+  }
+  return fallback;
+}
+
 export function normalizeTextWidthMode(raw: unknown, fallback: TextWidthMode = 'auto'): TextWidthMode {
   if (raw === 'fixed' || raw === 'auto') {
     return raw;
@@ -96,6 +124,8 @@ export function normalizeFontConfig(
       color: normalizeFontColor(base.color),
       bold: Boolean(base.bold),
       align: normalizeTextAlign(base.align),
+      verticalAlign: normalizeTextVerticalAlign(base.verticalAlign),
+      lineHeight: normalizeFontLineHeight(base.lineHeight),
       widthMode: normalizeTextWidthMode(base.widthMode),
       ...(base.widthMode === 'fixed' && base.fixedWidth !== undefined
         ? { fixedWidth: Math.max(12, Math.min(800, Math.round(base.fixedWidth))) }
@@ -116,6 +146,8 @@ export function normalizeFontConfig(
     color: normalizeFontColor(obj.color, base.color),
     bold: obj.bold !== undefined ? Boolean(obj.bold) : Boolean(base.bold),
     align: normalizeTextAlign(obj.align, base.align),
+    verticalAlign: normalizeTextVerticalAlign(obj.verticalAlign, normalizeTextVerticalAlign(base.verticalAlign)),
+    lineHeight: normalizeFontLineHeight(obj.lineHeight, normalizeFontLineHeight(base.lineHeight)),
     widthMode,
     ...(fixedWidth !== undefined ? { fixedWidth } : {}),
   };
@@ -137,9 +169,13 @@ export function formatFontSummary(raw: unknown, defaults: Partial<FontConfig> = 
               : 'Noto CJK';
   const szLabel = f.size === 'auto' ? 'Auto' : `${f.size}px`;
   const parts: string[] = [famLabel, szLabel];
+  if (typeof f.lineHeight === 'number') parts.push(`LH ${f.lineHeight}px`);
   if (f.bold) parts.push('Bold');
   if (f.color !== 'auto') parts.push(f.color[0].toUpperCase() + f.color.slice(1));
   parts.push(f.align[0].toUpperCase() + f.align.slice(1));
+  if (f.verticalAlign && f.verticalAlign !== 'center') {
+    parts.push(f.verticalAlign[0].toUpperCase() + f.verticalAlign.slice(1));
+  }
   if (f.widthMode === 'fixed' && f.fixedWidth) parts.push(`${f.fixedWidth}px`);
   return parts.join(' · ');
 }

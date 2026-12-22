@@ -43,7 +43,7 @@ export const WEATHER_DEFAULT_FONTS = {
     size: 'auto',
     color: 'auto',
     bold: true,
-    align: 'left',
+    align: 'right',
     widthMode: 'auto',
   } satisfies FontConfig,
   currentRain: {
@@ -59,7 +59,7 @@ export const WEATHER_DEFAULT_FONTS = {
     size: 'auto',
     color: 'red',
     bold: true,
-    align: 'left',
+    align: 'right',
     widthMode: 'auto',
   } satisfies FontConfig,
   upcomingDay: {
@@ -106,7 +106,7 @@ export const WEATHER_DEFAULT_FONTS = {
     family: 'auto',
     size: 'auto',
     color: 'red',
-    bold: false,
+    bold: true,
     align: 'center',
     widthMode: 'auto',
   } satisfies FontConfig,
@@ -547,7 +547,7 @@ export function renderCurrentTodayTile(
 
     const inlineMetaW = hasRain && hasWarn ? rainBlockW + 8 + warnBlockW : Math.max(rainBlockW, warnBlockW);
 
-    const baseCurrCands = (legacyScale === 'lg' ? [34, 28, 22, 16] : legacyScale === 'sm' ? [20, 16, 14, 12] : [28, 24, 20, 16, 12])
+    const baseCurrCands = (legacyScale === 'lg' ? [34, 28, 22, 16] : legacyScale === 'sm' ? [20, 16, 14, 12] : [64, 56, 48, 40, 36, 32, 28, 24, 20, 16, 12])
       .filter((c) => c <= bodyH * 0.78 || c === 12);
     const currCands = baseCurrCands.length ? baseCurrCands : [16];
     const allRangeCands = [64, 56, 48, 40, 36, 32, 28, 24, 20, 16, 12];
@@ -1594,7 +1594,8 @@ export function renderUpcomingHorizontalTile(
   }
 
   const colW = W / days.length;
-  const autoFont: 10 | 12 | 16 = colW >= 90 && H >= 110 ? 16 : colW >= 54 && H >= 68 ? 12 : 10;
+  const autoFont: 10 | 12 | 16 = colW >= 72 && H >= 110 ? 16 : colW >= 54 && H >= 68 ? 12 : 10;
+  const autoRainFont: 10 | 12 | 16 = colW >= 72 && H >= 110 ? 16 : colW >= 54 && H >= 84 ? 12 : 10;
   const legacyPx =
     cfg.fontSize === '10' ? 10 : cfg.fontSize === '12' ? 12 : cfg.fontSize === '16' ? 16 : undefined;
   const dayFont = resolveFont(cfg, 'dayFont', WEATHER_DEFAULT_FONTS.horizDay, legacyPx);
@@ -1602,31 +1603,33 @@ export function renderUpcomingHorizontalTile(
   const rainFont = resolveFont(cfg, 'rainFont', WEATHER_DEFAULT_FONTS.horizRain);
 
   const reqIconSize = normalizeIconSize(cfg.iconSize, 'auto', 12, 64);
-  const autoIconSz: PixelIconSize = H >= 100 && colW >= 60 ? 32 : H >= 66 && colW >= 44 ? 24 : 16;
+  const autoIconSz: number = H >= 120 && colW >= 72 ? 48 : H >= 100 && colW >= 60 ? 32 : H >= 66 && colW >= 44 ? 24 : 16;
   const iconSz = reqIconSize === 'auto' ? autoIconSz : reqIconSize;
   const hitBoxes: TextHitBox[] = [];
+
+  // Compute shared vertical metrics once across all columns and pre-reserve the precipitation row
+  // whenever showPrecipitation is enabled and tile height allows it, so day labels, icons, and
+  // temperatures stay perfectly aligned across dry and rainy days.
+  const effDay = resolveEffectiveFont(dayFont, autoFont, 'Mon');
+  const effTemp = resolveEffectiveFont(tempFont, autoFont, '10°/20°');
+  const effRain = resolveEffectiveFont(rainFont, autoRainFont, '2mm');
+  const reserveRainRow = showPrecip && H >= iconSz + effDay.fontSize + effTemp.fontSize + effRain.fontSize + 14;
+  const blockH = effDay.fontSize + 4 + iconSz + 4 + effTemp.fontSize + (reserveRainRow ? effRain.fontSize + 4 : 0);
+  const startY = Math.max(2, Math.round((H - blockH) / 2));
+
+  const dayTop = startY;
+  const iconY = dayTop + effDay.fontSize + 4;
+  const tempTop = iconY + iconSz + 4;
+  const rainTop = tempTop + effTemp.fontSize + 3;
 
   const colsSvg = days
     .map((d, idx) => {
       const leftX = Math.round(idx * colW);
       const cellW = Math.max(16, Math.round(colW) - 4);
-      const cellX = leftX + 2;
       const cx = Math.round(idx * colW + colW / 2);
 
-      const effDay = resolveEffectiveFont(dayFont, autoFont, 'Mon');
-      const effTemp = resolveEffectiveFont(tempFont, autoFont, '10°/20°');
-      const effRain = resolveEffectiveFont(rainFont, 10, '2mm');
-
       const dPrecip = d.precipitation ? Math.round(d.precipitation * 10) / 10 : 0;
-      const showRainRow = showPrecip && dPrecip > 0 && H >= iconSz + effDay.fontSize + effTemp.fontSize + effRain.fontSize + 14;
-
-      const blockH = effDay.fontSize + 4 + iconSz + 4 + effTemp.fontSize + (showRainRow ? effRain.fontSize + 4 : 0);
-      const startY = Math.max(2, Math.round((H - blockH) / 2));
-
-      const dayTop = startY;
-      const iconY = dayTop + effDay.fontSize + 4;
-      const tempTop = iconY + iconSz + 4;
-      const rainTop = tempTop + effTemp.fontSize + 3;
+      const showRainRow = reserveRainRow && dPrecip > 0;
 
       const divider =
         showColDividers && idx > 0
@@ -1697,7 +1700,7 @@ export function renderUpcomingHorizontalTile(
           baselineY: rainTop + effRain.fontSize,
           text: `${dPrecip}mm`,
           font: rainFont,
-          autoSizePx: 10,
+          autoSizePx: autoRainFont,
           background: bg,
           colorMode,
           fallbackColor: 'red',
@@ -1770,7 +1773,7 @@ export function renderChart24hTile(
   const showTimeAxis = cfg.showTimeAxis !== false && H >= 48;
 
   const reqIconSize = normalizeIconSize(cfg.iconSize, 'auto', 12, 48);
-  const autoIconSz: PixelIconSize = H >= 220 && W >= 400 ? 32 : H >= 150 && W >= 340 ? 24 : 16;
+  const autoIconSz: PixelIconSize = H >= 220 && W >= 360 ? 32 : H >= 150 && W >= 340 ? 24 : 16;
   const iconSz = reqIconSize === 'auto' ? autoIconSz : reqIconSize;
   const iconCount = W >= 300 ? 8 : 4;
 

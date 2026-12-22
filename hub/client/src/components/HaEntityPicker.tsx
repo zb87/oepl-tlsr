@@ -77,7 +77,10 @@ export function HaEntityListEditor({
 
   const addRow = () => {
     if (rows.length >= maxItems) return;
-    onChange([...rows, { entityId: '', label: '', unit: '', decimals: 'auto', highThreshold: '', lowThreshold: '' }]);
+    onChange([
+      ...rows,
+      { entityId: '', label: '', unit: '', decimals: 'auto', highThreshold: '', lowThreshold: '', livePushThreshold: '' },
+    ]);
   };
 
   const moveRow = (idx: number, delta: number) => {
@@ -180,6 +183,13 @@ export function HaEntityListEditor({
                   placeholder="Low ≤"
                   title="Low alert threshold"
                   onChange={(e) => updateRow(idx, { lowThreshold: e.target.value })}
+                />
+                <input
+                  type="text"
+                  value={row.livePushThreshold ?? ''}
+                  placeholder="Δ >"
+                  title="Live push min change threshold (optional)"
+                  onChange={(e) => updateRow(idx, { livePushThreshold: e.target.value })}
                 />
               </div>
             </div>

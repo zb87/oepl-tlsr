@@ -26,6 +26,9 @@ Extensible, plugin-driven e-paper display hub and WYSIWYG Preview Studio for the
   - [`swiss-stationboard`](#built-in-plugin-swiss-stationboard)
   - [`predefined-image`](#built-in-plugin-predefined-image)
   - [`basic-widgets`](#built-in-plugin-basic-widgets)
+  - [`home-assistant`](#built-in-plugin-home-assistant)
+  - [`tasks`](#built-in-plugin-tasks)
+  - [`countdown`](#built-in-plugin-countdown)
 - [How to Write a Plugin](#how-to-write-a-plugin)
   - [Plugin Discovery](#plugin-discovery)
   - [`EpaperPlugin` Interface & SDK Exports](#epaperplugin-interface--sdk-exports)
@@ -130,9 +133,12 @@ hub/
 │   │   ├── sdk.ts              # Plugin interfaces, font stacks, integer-snapped pixelText()
 │   │   ├── registry.ts         # Auto-discovery from server/plugins/* and PLUGINS_DIR/*
 │   │   ├── basic-widgets/      # Built-in clock, date & custom text widgets
+│   │   ├── countdown/          # Built-in countdown days tile plugin
+│   │   ├── home-assistant/     # Built-in Home Assistant sensors, lists & binary status tiles
 │   │   ├── predefined-image/   # Built-in static uploaded image plugin
 │   │   ├── swiss-stationboard/ # Built-in Open Transport Data Switzerland OJP 2.0 plugin
-│   │   └── swiss-weather/      # Built-in MeteoSwiss plugin
+│   │   ├── swiss-weather/      # Built-in MeteoSwiss plugin
+│   │   └── tasks/              # Built-in CalDAV / HA To-do task-list plugin
 │   ├── routes/                 # Express REST endpoints (/api/plugins, layouts, aps, tags, ...)
 │   └── storage/
 │       ├── imageStore.ts       # Content-addressed .bin + .png archive & deduplication
@@ -165,7 +171,8 @@ Standard outline fonts anti-aliased and then 1-bit thresholded at small sizes (`
   - `12px`: `Fusion Pixel 12px Prop zh-Hans`
   - `16px`: `GNU Unifont 18.0.02` (complete BMP CJK + Latin bitmap outlines at exact 16px)
   - `pixelText()` in `server/plugins/sdk.ts` measures exact SFNT `cmap`/`hmtx` advance widths so `anchor="middle"` strings snap to integer `Math.floor(x - width / 2)` pixel columns—avoiding SVG `text-anchor="middle"` half-pixel (`X.5`) stem doubling on odd-width words like `"Today"` and `"Fri"`.
-- **Large Hero Numerals**: `DejaVu Sans Bold` (`20px–60px`) stays clean and bold above hero scale.
+- **Large Hero Numerals**: `DejaVu Sans Bold` (`20px–64px`) stays clean and bold above hero scale.
+- **Auto Font Family vs. Locked Pixel Sizes (`resolveEffectiveFont` in `server/plugins/sdk.ts`)**: Setting `family: 'auto'` with `size: 'auto'` lets tiles automatically select `pixel-10`, `pixel-12`, `unifont` (`16px`), or hero vector fonts based on each tile's rendered inner dimensions (after padding). Setting `family` explicitly to `'pixel-10'`, `'pixel-12'`, or `'unifont'` locks the rendered size to `10px`, `12px`, or `16px` when `size` is `'auto'`.
 - **Nearest Quantization (`dither = 0`)**: Sharp edges and pixel fonts stay razor-sharp without dithering noise.
 
 ---
@@ -180,7 +187,7 @@ Standard outline fonts anti-aliased and then 1-bit thresholded at small sizes (`
 cd hub
 npm install
 
-# Run unit & Supertest integration tests (5 test files, 10 tests)
+# Run unit & Supertest integration tests (16 test files, 71 tests)
 npm test
 
 # Start dev mode (Express API on :18640 + Vite HMR client on :5175 proxying /api)
@@ -321,6 +328,10 @@ Located under `server/plugins/swiss-weather/`:
   - **7.5" (`large`, `800×480` / `480×800`)**: Header + weather warning badge, `88px` hero icon, daily low/high range + enlarged `24px` daily rain `mm`, 5-day cards, and 24-hour temperature spline + precipitation chart with 3h icons.
   - **4.2" (`medium`, `400×300` / `300×400`)**: Compact header + warning badge, `48px` hero icon + daily low/high + right-aligned `20px`/`16px` rain `mm`, 24h spline/rain chart, and 4-day (or 3-day portrait) strip.
   - **2.66" (`compact`, `296×152`) & 2.13" (`compact`, `250×128`)**: Split hero left (`24/32px` pixel icon + low/high range + bottom rain `mm`) and 3-day outlook list right (or stacked layout in portrait).
+- **Fine-Grained Tile Auto-Sizing Defaults (`tiles.ts`)**:
+  - `current-today`: `minMaxFont` and `warningFont` default to `align: 'right'`. In wide layout, `iconSize` scales up to `112px` (`bodyH ≥ 96 && innerW ≥ 320`), `rainFont`/`warningFont` scale to `28px` (`bodyH ≥ 110 && innerW ≥ 320`), and both `currentTempFont` and `minMaxFont` support auto candidates up to `64px` (fit to available width/height).
+  - `upcoming-horizontal`: `autoFont` and `autoRainFont` scale to `16px` at `colW ≥ 72 && H ≥ 110` (`12px` at `colW ≥ 54 && H ≥ 68`/`84`, else `10px`), `rainFont` defaults to `bold: true`, and `autoIconSz` scales up to `48px` at `H >= 120 && colW >= 72` (`32px` / `24px` / `16px` below).
+  - `chart-24h`: `autoIconSz` selects `32px` at `H ≥ 220 && W ≥ 360` (`24px` at `H ≥ 150 && W ≥ 340`, else `16px`); axis labels select `12px` at `W ≥ 360 && H ≥ 170` (else `10px`).
 - **Hybrid Icon Engine (`pixel-icons.ts` + `icons.ts`)**:
   - Maps all 70 MeteoSwiss icon IDs (`1..35` day, `101..135` night) onto 27 weather archetypes.
   - Sizes `<= 38px` snap strictly to hand-crafted fixed **`16px`**, **`24px`**, and **`32px`** pixel-grid SVGs (`shape-rendering="crispEdges"`).
@@ -359,8 +370,29 @@ Located under `server/plugins/predefined-image/`:
 
 Located under `server/plugins/basic-widgets/`:
 
-- **Widgets**: Offline-ready clock, localized date (`en`, `de`, `zh-CN`), and custom text label tiles for composing mixed dashboards alongside weather and transit tiles.
+- **Widgets**: Offline-ready clock, localized date (`en`, `de`, `zh-CN`), refresh-time stamp, and custom text label tiles for composing mixed dashboards alongside weather and transit tiles.
+- **Auto Font Sizing**: Standard text widgets (`date`, `custom-text`) auto-scale across `36px` (`perLineH ≥ 52 && width ≥ 300`), `32px` (`perLineH ≥ 46 && width ≥ 240`), `28px`, `24px`, `16px`, `12px`, and `10px`, shrinking down until text fits the box width. Compact role widgets (`refresh-time`) auto-scale up to `16px` (`perLineH ≥ 40 && width ≥ 140`), `12px`, or `10px`.
 - **Zero External Dependencies**: Uses the hub's bundled pixel/hero fonts and timezone formatting directly.
+
+### Built-In Plugin: `home-assistant`
+
+Located under `server/plugins/home-assistant/`:
+
+- **Tiles**: `sensor-metric`, `sensor-list`, and `binary-status`, with WebSocket state sync and optional decimal/threshold-gated live auto-push.
+- **`sensor-list` Auto Font Sizing**: `headerFont`, `labelFont`, and `valueFont` default to `family: 'auto'` with `size: 'auto'` so they scale dynamically by inner tile size. Headers pick `16px` at `H ≥ 115 && W ≥ 150` (else `12px`), and row labels/values pick `16px` at `rowH ≥ 20 && W ≥ 150` (`12px` at `rowH ≥ 15`, else `10px`).
+
+### Built-In Plugin: `tasks`
+
+Located under `server/plugins/tasks/`:
+
+- **Tiles**: `task-list` supporting Home Assistant `todo.*` entities and CalDAV calendars, with optional due-date grouping, priority markers, and completed item display.
+- **`task-list` Auto Font Sizing**: All four font roles (`headerFont`, `sectionFont`, `itemFont`, `metaFont`) default to `family: 'auto'` with `size: 'auto'` (and `metaFont.bold: false`). At larger tile sizes they scale automatically: `autoHeaderPx` picks `16px` at `W ≥ 200 && H ≥ 180` (`12px` at `W ≥ 150 && H ≥ 120`, else `10px`); `autoSectionPx` picks `16px` at `W ≥ 200 && H ≥ 200` (`12px` at `W ≥ 160 && H ≥ 140`, else `10px`); `autoItemPx` picks `16px` at `W ≥ 200 && H ≥ 200` (`10px` when `W < 155 || H < 110`, else `12px`); and `autoMetaPx` (due-date badges & overflow footer) picks `12px` at `W ≥ 180 && H ≥ 160` (else `10px`).
+
+### Built-In Plugin: `countdown`
+
+Located under `server/plugins/countdown/`:
+
+- **Tiles**: Live countdown-days tiles with card, inline-unit, no-separator, and simple-text layouts.
 
 ---
 

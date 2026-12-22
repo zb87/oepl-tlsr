@@ -38,6 +38,7 @@ export interface TilePadding {
 export type FontFamilyId = 'auto' | 'pixel-10' | 'pixel-12' | 'unifont' | 'dejavu-sans' | 'noto-cjk';
 export type FontColorOption = 'auto' | 'black' | 'red' | 'white';
 export type TextAlignOption = 'left' | 'center' | 'right';
+export type TextVerticalAlignOption = 'top' | 'center' | 'bottom';
 export type TextWidthMode = 'auto' | 'fixed';
 export type IconSizeValue = 'auto' | number;
 
@@ -47,6 +48,8 @@ export interface FontConfig {
   color: FontColorOption;
   bold: boolean;
   align: TextAlignOption;
+  verticalAlign?: TextVerticalAlignOption;
+  lineHeight?: 'auto' | number;
   widthMode: TextWidthMode;
   fixedWidth?: number;
 }
@@ -199,6 +202,7 @@ export interface HaSensorListRow {
   decimals?: 'auto' | '0' | '1' | '2';
   highThreshold?: string;
   lowThreshold?: string;
+  livePushThreshold?: string;
 }
 
 export interface PluginLookupItem {
@@ -240,7 +244,12 @@ export interface ConfigFieldLookupSpec {
   allowAnyManualInput?: boolean;
 }
 
-export type ConfigField =
+export interface ConfigFieldVisibilityRule {
+  key: string;
+  values: Array<string | number | boolean>;
+}
+
+export type ConfigField = (
   | {
       key: string;
       label: string;
@@ -318,7 +327,10 @@ export type ConfigField =
       default: HaSensorListRow[];
       maxItems?: number;
       help?: string;
-    };
+    }
+) & {
+  visibleWhen?: ConfigFieldVisibilityRule;
+};
 
 export type ScheduleConfig =
   | {

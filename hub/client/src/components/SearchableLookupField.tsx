@@ -525,9 +525,6 @@ export function SearchableLookupField({
             setHasTyped(true);
             setOpen(true);
             setActiveIdx(0);
-            if (allowAnyManual) {
-              onChange(next);
-            }
           }}
           onBlur={handleBlur}
           onKeyDown={(e) => {
@@ -681,14 +678,15 @@ export function SearchableLookupField({
 
         {shouldFetchRemote && (
           <div className="lookup-section">
-            {(visibleRecents.length > 0 || dedupedResults.length > 0) && (
+            {(visibleRecents.length > 0 || dedupedResults.length > 0 || loading) && (
               <div className="lookup-section-head">
-                <span className="lookup-section-title">
+                <span className="lookup-section-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                   {hasTyped && trimmedQuery ? 'Search results' : `Available ${entityPlural}`}
+                  {loading && <Loader2 size={11} className="lookup-spin" aria-hidden="true" />}
                 </span>
               </div>
             )}
-            {loading && (
+            {loading && dedupedResults.length === 0 && (
               <div className="lookup-empty">
                 <Loader2 size={13} className="lookup-spin" aria-hidden="true" /> Searching {entityPlural}…
               </div>
@@ -699,8 +697,7 @@ export function SearchableLookupField({
                 {notice || `No matching ${entityPlural} found.`}
               </div>
             )}
-            {!loading &&
-              !error &&
+            {!error &&
               dedupedResults.map((item) => {
                 const myIdx = optionRenderCursor++;
                 return (
@@ -710,6 +707,7 @@ export function SearchableLookupField({
                     role="option"
                     aria-selected={myIdx === activeIdx}
                     className={`lookup-option ${myIdx === activeIdx ? 'active' : ''}`}
+                    style={loading ? { opacity: 0.65 } : undefined}
                     onMouseEnter={() => setActiveIdx(myIdx)}
                     onMouseDown={(e) => {
                       e.preventDefault();

@@ -82,14 +82,15 @@ export function PreviewStudio({
     () => customMocks.find((m) => m.id === scenarioId) ?? null,
     [customMocks, scenarioId]
   );
+  const showSaveLiveMockControl = Boolean(
+    activePlugin && activePlugin.allowCustomMocks !== false && scenarioId === 'live'
+  );
   const canSaveLiveMock = Boolean(
-    activePlugin &&
-      activePlugin.allowCustomMocks !== false &&
-      scenarioId === 'live' &&
+    showSaveLiveMockControl &&
       !loading &&
       result &&
       result.scenarioId === 'live' &&
-      result.pluginId === activePlugin.id &&
+      result.pluginId === activePlugin?.id &&
       result.liveCaptureId
   );
 
@@ -174,7 +175,11 @@ export function PreviewStudio({
       }
     } catch (err) {
       if (reqSeqRef.current === seq) {
-        setResult(null);
+        setResult((prev) =>
+          prev && prev.pluginId === activePlugin.id
+            ? { ...prev, liveCaptureId: undefined }
+            : null
+        );
         setSaveMockOpen(false);
         notify(err instanceof Error ? err.message : String(err), true);
       }
@@ -411,7 +416,11 @@ export function PreviewStudio({
                   setScenarioId(e.target.value);
                 }}
               >
-                <option value="live">Live Upstream API Data</option>
+                <option value="live">
+                  {builtinMocks.length === 0 && customMocks.length === 0 && activePlugin?.allowCustomMocks === false
+                    ? 'Live Data (Always Live)'
+                    : 'Live Upstream API Data'}
+                </option>
                 {customMocks.length > 0 ? (
                   <>
                     {builtinMocks.length > 0 && (
@@ -453,11 +462,12 @@ export function PreviewStudio({
               )}
             </div>
 
-            {canSaveLiveMock && !saveMockOpen && (
+            {showSaveLiveMockControl && !saveMockOpen && (
               <button
                 type="button"
                 className="btn btn-sm"
                 style={{ marginTop: '0.35rem', alignSelf: 'flex-start' }}
+                disabled={!canSaveLiveMock}
                 onClick={openSaveMockForm}
               >
                 <BookmarkPlus size={13} /> Save Live Data as Mock

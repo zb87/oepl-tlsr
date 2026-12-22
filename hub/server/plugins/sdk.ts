@@ -159,6 +159,12 @@ export interface EpaperPlugin<
   allowCustomMocks?: boolean;
   /** Optional sanitizer/freezer applied before persisting live data as a saved mock snapshot. */
   prepareMockSnapshot?(data: TData, ctx: { now: Date; timezone: string }): TData;
+  /** Optional hook to backfill missing entries in mock data from live data when available (e.g. HA entities). */
+  mergeLiveFallbackForMock?(
+    mockData: TData,
+    config: TDataConfig,
+    ctx: PluginContext
+  ): Promise<TData> | TData;
   fetchData(config: TDataConfig, ctx: PluginContext): Promise<PluginFetchResult<TData>>;
   searchFieldOptions?(
     fieldKey: string,
@@ -701,6 +707,17 @@ export function truncateUnifiedText(
   return out ? `${out}${ell}` : ell;
 }
 
+export function resolveLineHeightPx(
+  fontInput: Partial<FontConfig> | FontConfig | unknown,
+  autoLineHeightPx: number
+): number {
+  const norm = normalizeFontConfig(fontInput);
+  if (typeof norm.lineHeight === 'number' && Number.isFinite(norm.lineHeight)) {
+    return Math.max(8, Math.min(120, Math.round(norm.lineHeight)));
+  }
+  return Math.max(8, Math.round(autoLineHeightPx));
+}
+
 export function renderUnifiedText(opts: {
   boxX: number;
   boxY: number;
@@ -733,9 +750,16 @@ export function renderUnifiedText(opts: {
   const plainForWidth = useRaw ? opts.text : stripXmlAndDecode(renderedContent);
   const widthPx = measureUnifiedTextWidth(plainForWidth, font, opts.autoSizePx);
 
-  const baselineY = Math.round(
-    opts.baselineY !== undefined ? opts.baselineY : opts.boxY + opts.boxH / 2 + eff.fontSize * 0.35
-  );
+  let baselineY: number;
+  if (opts.baselineY !== undefined) {
+    baselineY = Math.round(opts.baselineY);
+  } else if (font.verticalAlign === 'top') {
+    baselineY = Math.round(opts.boxY + eff.fontSize * 0.85);
+  } else if (font.verticalAlign === 'bottom') {
+    baselineY = Math.round(opts.boxY + opts.boxH - eff.fontSize * 0.15);
+  } else {
+    baselineY = Math.round(opts.boxY + opts.boxH / 2 + eff.fontSize * 0.35);
+  }
 
   let x: number;
   let anchorAttr = '';

@@ -83,27 +83,36 @@ export async function resolveMockScenarioData(
   ctx: PluginContext,
   db: HubDatabase
 ): Promise<PluginFetchResult<unknown> | null> {
+  let resolved: PluginFetchResult<unknown> | null = null;
   const builtin = plugin.mockScenarios?.find((m) => m.id === scenarioId);
   if (builtin) {
-    return await builtin.getData(effectiveDataCfg, ctx);
-  }
-
-  if (CUSTOM_MOCK_ID_PATTERN.test(scenarioId)) {
+    resolved = await builtin.getData(effectiveDataCfg, ctx);
+  } else if (CUSTOM_MOCK_ID_PATTERN.test(scenarioId)) {
     const row = db.getPluginCustomMock(plugin.id, scenarioId);
-    if (!row) return null;
-    try {
-      const data = JSON.parse(row.data_json);
-      return {
-        data,
-        contentHash: row.content_hash,
-        summary: row.summary || `Saved mock: ${row.label}`,
-      };
-    } catch {
-      return null;
+    if (row) {
+      try {
+        const data = JSON.parse(row.data_json);
+        resolved = {
+          data,
+          contentHash: row.content_hash,
+          summary: row.summary || `Saved mock: ${row.label}`,
+        };
+      } catch {
+        resolved = null;
+      }
     }
   }
 
-  return null;
+  if (resolved && typeof plugin.mergeLiveFallbackForMock === 'function') {
+    const mergedData = await plugin.mergeLiveFallbackForMock(
+      resolved.data as never,
+      effectiveDataCfg as never,
+      ctx
+    );
+    resolved = { ...resolved, data: mergedData };
+  }
+
+  return resolved;
 }
 
 /**
