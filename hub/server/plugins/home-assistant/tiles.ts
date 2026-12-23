@@ -161,14 +161,13 @@ export function extractHaLiveWatchRulesFromTile(
     ];
   }
   if (tileType === 'sensor-list') {
-    const tileThreshold = parsePositiveThreshold(config.livePushThreshold);
     return normalizeHaSensorListRows(config.rows, 8).map((r) => ({
       entityId: r.entityId,
       kind: 'numeric' as const,
       decimals: r.decimals ?? 'auto',
       highThreshold: r.highThreshold ?? '',
       lowThreshold: r.lowThreshold ?? '',
-      minChangeThreshold: parsePositiveThreshold(r.livePushThreshold) ?? tileThreshold,
+      minChangeThreshold: parsePositiveThreshold(r.livePushThreshold),
     }));
   }
   if (tileType === 'binary-status') {

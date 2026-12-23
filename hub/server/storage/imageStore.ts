@@ -110,4 +110,57 @@ export class ImageStore {
     const abs = ext === 'png' ? pngAbs : binAbs;
     return fs.existsSync(abs) ? abs : null;
   }
+
+  deleteImageBlobFiles(blob: {
+    payload_hash: string;
+    bin_path?: string;
+    png_path?: string;
+  }): number {
+    const imagesRoot = path.resolve(this.imagesDir);
+    const imagesPrefix = imagesRoot + path.sep;
+    const targets: string[] = [];
+
+    if (blob.bin_path) {
+      targets.push(path.resolve(this.db.dataDir, blob.bin_path));
+    }
+    if (blob.png_path) {
+      targets.push(path.resolve(this.db.dataDir, blob.png_path));
+    }
+    if (targets.length === 0) {
+      try {
+        const { binAbs, pngAbs } = this.relPaths(blob.payload_hash);
+        targets.push(path.resolve(binAbs), path.resolve(pngAbs));
+      } catch {
+        return 0;
+      }
+    }
+
+    let removed = 0;
+    const shardDirs = new Set<string>();
+    for (const abs of targets) {
+      if (!abs.startsWith(imagesPrefix)) continue;
+      try {
+        fs.unlinkSync(abs);
+        removed++;
+        shardDirs.add(path.dirname(abs));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
+    }
+
+    for (const dir of shardDirs) {
+      if (!dir.startsWith(imagesPrefix)) continue;
+      try {
+        if (fs.readdirSync(dir).length === 0) {
+          fs.rmdirSync(dir);
+        }
+      } catch {
+        // ignore missing or non-empty shard directory
+      }
+    }
+
+    return removed;
+  }
 }

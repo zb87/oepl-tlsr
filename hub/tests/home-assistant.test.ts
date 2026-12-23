@@ -10,7 +10,10 @@ import type { HaEntityState, HaWebSocketLike } from '../server/ha/types.js';
 import type { OeplApClient } from '../server/oepl/client.js';
 import homeAssistantPlugin from '../server/plugins/home-assistant/index.js';
 import { buildHaMockEntities } from '../server/plugins/home-assistant/mocks.js';
-import { shouldTriggerHaLivePush } from '../server/plugins/home-assistant/tiles.js';
+import {
+  extractHaLiveWatchRulesFromTile,
+  shouldTriggerHaLivePush,
+} from '../server/plugins/home-assistant/tiles.js';
 
 const tmpDirs: string[] = [];
 const apps: HubAppContext[] = [];
@@ -639,4 +642,35 @@ describe('Home Assistant Plugin, Rules, WebSocket & Live Auto-Push', () => {
     expect(fallbackOut.entities['sensor.living_room_temperature']?.state).toBe('22.4'); // built-in mock preserved
     expect(mockPreview.body.pngDataUrl).toMatch(/^data:image\/png;base64,/);
   }, 20_000);
+
+  it('uses per-row significant change thresholds exclusively for sensor-list and omits tile-level livePushThreshold', () => {
+    const sensorListTile = homeAssistantPlugin.tiles.find((t) => t.id === 'sensor-list');
+    expect(sensorListTile).toBeDefined();
+    const keys = sensorListTile!.configSchema.map((f) => f.key);
+    expect(keys).toContain('livePush');
+    expect(keys).not.toContain('livePushThreshold');
+
+    const rules = extractHaLiveWatchRulesFromTile('sensor-list', {
+      livePush: true,
+      livePushThreshold: '5',
+      rows: [
+        { entityId: 'sensor.a', decimals: '1', livePushThreshold: '0.5' },
+        { entityId: 'sensor.b', decimals: '0' },
+      ],
+    });
+    expect(rules).toHaveLength(2);
+    expect(rules[0]?.entityId).toBe('sensor.a');
+    expect(rules[0]?.minChangeThreshold).toBe(0.5);
+    expect(rules[1]?.entityId).toBe('sensor.b');
+    expect(rules[1]?.minChangeThreshold).toBeNull();
+
+    // sensor.a enforces its own 0.5 threshold
+    expect(shouldTriggerHaLivePush(rules[0]!, '20.0', '20.4')).toBe(false);
+    expect(shouldTriggerHaLivePush(rules[0]!, '20.0', '20.5')).toBe(false);
+    expect(shouldTriggerHaLivePush(rules[0]!, '20.0', '20.6')).toBe(true);
+
+    // sensor.b ignores stale tile-level livePushThreshold ('5') and triggers on any displayed change
+    expect(shouldTriggerHaLivePush(rules[1]!, '20.0', '20.4')).toBe(false);
+    expect(shouldTriggerHaLivePush(rules[1]!, '20.0', '21.0')).toBe(true);
+  });
 });

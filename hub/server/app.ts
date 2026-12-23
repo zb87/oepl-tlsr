@@ -1,8 +1,15 @@
+import { Cron } from 'croner';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CLIENT_DIST_DIR, DATA_DIR } from './config.js';
+import { CLIENT_DIST_DIR, DATA_DIR, DEFAULT_TIMEZONE } from './config.js';
 import { HubDatabase, type AccessPointRow } from './db.js';
+import {
+  DEFAULT_CLEANUP_CRON,
+  runDailyCleanup as runDailyCleanupTask,
+  type DailyCleanupOptions,
+  type DailyCleanupReport,
+} from './engine/cleanup.js';
 import { PluginFetchCache } from './engine/fetchCache.js';
 import { LiveCaptureStore } from './engine/liveCaptureStore.js';
 import { HubRunner } from './engine/runner.js';
@@ -41,6 +48,7 @@ export interface HubAppContext {
   runner: HubRunner;
   scheduler: TagScheduler;
   haService: HomeAssistantService;
+  runDailyCleanup: (opts?: DailyCleanupOptions) => DailyCleanupReport;
   startBackgroundTasks: () => void;
   shutdown: () => void;
 }
@@ -84,6 +92,35 @@ export async function createHubApp(options?: {
 
   let syncTimer: NodeJS.Timeout | null = null;
   let triggerTimer: NodeJS.Timeout | null = null;
+  let cleanupJob: Cron | null = null;
+
+  const executeDailyCleanup = (opts?: DailyCleanupOptions): DailyCleanupReport =>
+    runDailyCleanupTask(
+      { db, imageStore, runner },
+      {
+        ...opts,
+        nowMs: opts?.nowMs ?? (options?.nowFn ? options.nowFn() : Date.now()),
+      }
+    );
+
+  const scheduleDailyCleanupJob = () => {
+    if (cleanupJob) {
+      cleanupJob.stop();
+      cleanupJob = null;
+    }
+    const tz = db.getSettings().timezone || DEFAULT_TIMEZONE;
+    cleanupJob = new Cron(DEFAULT_CLEANUP_CRON, { timezone: tz, protect: true }, () => {
+      try {
+        executeDailyCleanup();
+      } catch (err) {
+        console.error('[cleanup] Daily cleanup failed:', err);
+      }
+    });
+    const nextRun = cleanupJob.nextRun();
+    console.log(
+      `[cleanup] Scheduled daily cleanup: "${DEFAULT_CLEANUP_CRON}" (tz=${tz}, next=${nextRun ? nextRun.toISOString() : 'none'})`
+    );
+  };
 
   const scheduleSyncTimer = () => {
     if (syncTimer) {
@@ -153,6 +190,7 @@ export async function createHubApp(options?: {
     '/api',
     createHistoryAndSystemRouter(db, registry, runner, imageStore, () => {
       if (syncTimer) scheduleSyncTimer();
+      if (cleanupJob) scheduleDailyCleanupJob();
     })
   );
 
@@ -169,6 +207,7 @@ export async function createHubApp(options?: {
       void runner.syncFromAp();
     }
     scheduleSyncTimer();
+    scheduleDailyCleanupJob();
 
     if (options?.haOptions?.enableAutoConnect !== false) {
       haService.start();
@@ -189,6 +228,10 @@ export async function createHubApp(options?: {
       clearInterval(triggerTimer);
       triggerTimer = null;
     }
+    if (cleanupJob) {
+      cleanupJob.stop();
+      cleanupJob = null;
+    }
     haService.shutdown();
     scheduler.stopAll();
     db.close();
@@ -207,6 +250,7 @@ export async function createHubApp(options?: {
     runner,
     scheduler,
     haService,
+    runDailyCleanup: executeDailyCleanup,
     startBackgroundTasks,
     shutdown,
   };

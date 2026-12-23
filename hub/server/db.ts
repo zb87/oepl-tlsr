@@ -3224,4 +3224,128 @@ export class HubDatabase {
       details: JSON.parse(r.details_json || '[]') as RunDisplayDetailDto[],
     }));
   }
+
+  // ── Retention & Daily Cleanup ─────────────────────────────────────────
+
+  pruneRunHistoryOlderThan(cutoffIso: string): number {
+    const res = this.db.prepare('DELETE FROM run_history WHERE started_at < ?').run(cutoffIso);
+    return Number(res.changes);
+  }
+
+  pruneDisplayImageHistory(maxPerDisplay: number): number {
+    const limit = Math.max(0, Math.floor(maxPerDisplay));
+    const res = this.db
+      .prepare(
+        `DELETE FROM display_image_history
+         WHERE id IN (
+           SELECT id FROM (
+             SELECT id, ROW_NUMBER() OVER (PARTITION BY mac ORDER BY pushed_at DESC, id DESC) AS rn
+             FROM display_image_history
+           )
+           WHERE rn > ?
+         )`
+      )
+      .run(limit);
+    return Number(res.changes);
+  }
+
+  pruneLayoutDisplayedContent(maxPerLayout: number): number {
+    const limit = Math.max(0, Math.floor(maxPerLayout));
+    const res = this.db
+      .prepare(
+        `DELETE FROM layout_displayed_content
+         WHERE id IN (
+           SELECT id FROM (
+             SELECT id, ROW_NUMBER() OVER (PARTITION BY layout_id ORDER BY displayed_at DESC, id DESC) AS rn
+             FROM layout_displayed_content
+           )
+           WHERE rn > ?
+         )`
+      )
+      .run(limit);
+    return Number(res.changes);
+  }
+
+  pruneEmptyOldLayoutVersions(): Array<{ layout_id: string; version: number; tree_json: string }> {
+    this.db.exec('BEGIN;');
+    try {
+      const candidates = this.db
+        .prepare(
+          `SELECT lv.layout_id, lv.version, lv.tree_json
+           FROM layout_versions lv
+           JOIN layouts l ON l.id = lv.layout_id
+           WHERE lv.version != l.version
+             AND NOT EXISTS (
+               SELECT 1
+               FROM layout_displayed_content c
+               WHERE c.layout_id = lv.layout_id
+                 AND c.layout_version = lv.version
+             )`
+        )
+        .all() as Array<{ layout_id: string; version: number; tree_json: string }>;
+
+      const delStmt = this.db.prepare(
+        'DELETE FROM layout_versions WHERE layout_id = ? AND version = ?'
+      );
+      for (const row of candidates) {
+        delStmt.run(row.layout_id, row.version);
+      }
+      this.db.exec('COMMIT;');
+      return candidates;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  pruneUnreferencedImageBlobs(): Array<{
+    payload_hash: string;
+    bin_path: string;
+    png_path: string;
+  }> {
+    this.db.exec('BEGIN;');
+    try {
+      const orphans = this.db
+        .prepare(
+          `SELECT b.payload_hash, b.bin_path, b.png_path
+           FROM image_blobs b
+           WHERE NOT EXISTS (
+             SELECT 1 FROM display_image_history h WHERE h.payload_hash = b.payload_hash
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM layout_displayed_content c WHERE c.payload_hash = b.payload_hash
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM tag_trigger_state s
+             WHERE s.pre_trigger_blob_hash IS NOT NULL AND s.pre_trigger_blob_hash != '' AND s.pre_trigger_blob_hash = b.payload_hash
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM tag_trigger_state s
+             WHERE s.last_pushed_bitmap_hash IS NOT NULL AND s.last_pushed_bitmap_hash != '' AND s.last_pushed_bitmap_hash = b.payload_hash
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM display_bindings db
+             WHERE db.last_pushed_bitmap_hash IS NOT NULL AND db.last_pushed_bitmap_hash != '' AND db.last_pushed_bitmap_hash = b.payload_hash
+           )`
+        )
+        .all() as Array<{ payload_hash: string; bin_path: string; png_path: string }>;
+
+      const delStmt = this.db.prepare('DELETE FROM image_blobs WHERE payload_hash = ?');
+      for (const row of orphans) {
+        delStmt.run(row.payload_hash);
+      }
+      this.db.exec('COMMIT;');
+      return orphans;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  listImageBlobHashes(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT payload_hash FROM image_blobs')
+      .all() as Array<{ payload_hash: string }>;
+    return new Set(rows.map((r) => r.payload_hash.toLowerCase()));
+  }
 }

@@ -223,9 +223,9 @@ export class HubRunner {
     }
   }
 
-  cleanupUnreferencedUpload(imageId: string | null | undefined): void {
+  cleanupUnreferencedUpload(imageId: string | null | undefined): boolean {
     const clean = typeof imageId === 'string' ? imageId.trim().toLowerCase() : '';
-    if (!clean) return;
+    if (!clean) return false;
     const trees: string[] = [
       ...this.db.listLayoutRows().map((r) => r.tree_json),
       ...this.db.listAllLayoutVersionTrees(),
@@ -237,14 +237,14 @@ export class HubRunner {
           if (tile.pluginId !== PREDEFINED_IMAGE_PLUGIN_ID) continue;
           const ref = typeof tile.config?.imageId === 'string' ? tile.config.imageId.trim().toLowerCase() : '';
           if (ref === clean) {
-            return;
+            return false;
           }
         }
       } catch {
         // Ignore malformed tree_json
       }
     }
-    this.uploadStore.deleteImage(clean);
+    return this.uploadStore.deleteImage(clean);
   }
 
   collectImageIdsFromTree(tree: LayoutNode): string[] {
