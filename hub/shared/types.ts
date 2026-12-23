@@ -35,15 +35,14 @@ export interface TilePadding {
   left: number;
 }
 
-export type FontFamilyId = 'auto' | 'pixel-10' | 'pixel-12' | 'pixel-13' | 'pixel-14' | 'pixel-15' | 'unifont' | 'dejavu-sans' | 'noto-cjk';
 export type FontColorOption = 'auto' | 'black' | 'red' | 'white';
 export type TextAlignOption = 'left' | 'center' | 'right';
 export type TextVerticalAlignOption = 'top' | 'center' | 'bottom';
 export type TextWidthMode = 'auto' | 'fixed';
+export type TextOverflowMode = 'truncate' | 'squeeze' | 'shrink';
 export type IconSizeValue = 'auto' | number;
 
 export interface FontConfig {
-  family: FontFamilyId;
   size: 'auto' | number;
   color: FontColorOption;
   bold: boolean;
@@ -52,6 +51,7 @@ export interface FontConfig {
   lineHeight?: 'auto' | number;
   widthMode: TextWidthMode;
   fixedWidth?: number;
+  overflow?: TextOverflowMode;
 }
 
 export interface TextHitBox {

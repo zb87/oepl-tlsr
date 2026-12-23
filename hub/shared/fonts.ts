@@ -1,26 +1,20 @@
 import type {
   FontColorOption,
   FontConfig,
-  FontFamilyId,
   IconSizeValue,
   TextAlignOption,
+  TextOverflowMode,
   TextVerticalAlignOption,
   TextWidthMode,
 } from './types.js';
 
-export const FONT_FAMILY_OPTIONS: Array<{ value: FontFamilyId; label: string; hint?: string }> = [
-  { value: 'auto', label: 'Auto (Smart Default)' },
-  { value: 'pixel-10', label: 'Fusion Pixel 10px' },
-  { value: 'pixel-12', label: 'Fusion Pixel 12px' },
-  { value: 'pixel-13', label: 'WenQuanYi Bitmap Song 13px' },
-  { value: 'pixel-14', label: 'WenQuanYi Bitmap Song 14px' },
-  { value: 'pixel-15', label: 'WenQuanYi Bitmap Song 15px' },
-  { value: 'unifont', label: 'Unifont 16px Pixel' },
-  { value: 'dejavu-sans', label: 'DejaVu Sans (Vector)' },
-  { value: 'noto-cjk', label: 'Noto Sans CJK SC (Vector)' },
-];
+export const FONT_SIZE_PRESETS = [10, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32] as const;
 
-export const FONT_SIZE_PRESETS = [10, 12, 13, 14, 15, 16, 20, 24, 28, 32] as const;
+export const TEXT_OVERFLOW_OPTIONS: Array<{ value: TextOverflowMode; label: string }> = [
+  { value: 'truncate', label: 'Ellipsis (…)' },
+  { value: 'squeeze', label: 'Squeeze' },
+  { value: 'shrink', label: 'Shrink Size' },
+];
 
 export const FONT_COLOR_OPTIONS: Array<{ value: FontColorOption; label: string }> = [
   { value: 'auto', label: 'Auto' },
@@ -30,7 +24,6 @@ export const FONT_COLOR_OPTIONS: Array<{ value: FontColorOption; label: string }
 ];
 
 export const DEFAULT_FONT_CONFIG: FontConfig = {
-  family: 'auto',
   size: 'auto',
   color: 'auto',
   bold: false,
@@ -38,24 +31,8 @@ export const DEFAULT_FONT_CONFIG: FontConfig = {
   verticalAlign: 'center',
   lineHeight: 'auto',
   widthMode: 'auto',
+  overflow: 'truncate',
 };
-
-export function normalizeFontFamily(raw: unknown, fallback: FontFamilyId = 'auto'): FontFamilyId {
-  if (
-    raw === 'auto' ||
-    raw === 'pixel-10' ||
-    raw === 'pixel-12' ||
-    raw === 'pixel-13' ||
-    raw === 'pixel-14' ||
-    raw === 'pixel-15' ||
-    raw === 'unifont' ||
-    raw === 'dejavu-sans' ||
-    raw === 'noto-cjk'
-  ) {
-    return raw;
-  }
-  return fallback;
-}
 
 export function normalizeFontSize(raw: unknown, fallback: 'auto' | number = 'auto'): 'auto' | number {
   if (raw === 'auto') return 'auto';
@@ -115,6 +92,16 @@ export function normalizeTextWidthMode(raw: unknown, fallback: TextWidthMode = '
   return fallback;
 }
 
+export function normalizeTextOverflow(
+  raw: unknown,
+  fallback: TextOverflowMode = 'truncate'
+): TextOverflowMode {
+  if (raw === 'truncate' || raw === 'squeeze' || raw === 'shrink') {
+    return raw;
+  }
+  return fallback;
+}
+
 export function normalizeFontConfig(
   raw: unknown,
   defaults: Partial<FontConfig> = {}
@@ -125,7 +112,6 @@ export function normalizeFontConfig(
   };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
-      family: normalizeFontFamily(base.family),
       size: normalizeFontSize(base.size),
       color: normalizeFontColor(base.color),
       bold: Boolean(base.bold),
@@ -133,11 +119,13 @@ export function normalizeFontConfig(
       verticalAlign: normalizeTextVerticalAlign(base.verticalAlign),
       lineHeight: normalizeFontLineHeight(base.lineHeight),
       widthMode: normalizeTextWidthMode(base.widthMode),
+      overflow: normalizeTextOverflow(base.overflow),
       ...(base.widthMode === 'fixed' && base.fixedWidth !== undefined
         ? { fixedWidth: Math.max(12, Math.min(800, Math.round(base.fixedWidth))) }
         : {}),
     };
   }
+  // Ignore any legacy `family` property persisted in older saved layouts.
   const obj = raw as Record<string, unknown>;
   const widthMode = normalizeTextWidthMode(obj.widthMode, base.widthMode);
   const rawFixed = obj.fixedWidth !== undefined ? Number(obj.fixedWidth) : base.fixedWidth;
@@ -147,7 +135,6 @@ export function normalizeFontConfig(
       : undefined;
 
   return {
-    family: normalizeFontFamily(obj.family, base.family),
     size: normalizeFontSize(obj.size, base.size),
     color: normalizeFontColor(obj.color, base.color),
     bold: obj.bold !== undefined ? Boolean(obj.bold) : Boolean(base.bold),
@@ -155,32 +142,15 @@ export function normalizeFontConfig(
     verticalAlign: normalizeTextVerticalAlign(obj.verticalAlign, normalizeTextVerticalAlign(base.verticalAlign)),
     lineHeight: normalizeFontLineHeight(obj.lineHeight, normalizeFontLineHeight(base.lineHeight)),
     widthMode,
+    overflow: normalizeTextOverflow(obj.overflow, normalizeTextOverflow(base.overflow)),
     ...(fixedWidth !== undefined ? { fixedWidth } : {}),
   };
 }
 
 export function formatFontSummary(raw: unknown, defaults: Partial<FontConfig> = {}): string {
   const f = normalizeFontConfig(raw, defaults);
-  const famLabel =
-    f.family === 'auto'
-      ? 'Auto'
-      : f.family === 'pixel-10'
-        ? 'Pixel 10'
-        : f.family === 'pixel-12'
-          ? 'Pixel 12'
-          : f.family === 'pixel-13'
-            ? 'WQY 13'
-            : f.family === 'pixel-14'
-              ? 'WQY 14'
-              : f.family === 'pixel-15'
-                ? 'WQY 15'
-                : f.family === 'unifont'
-                  ? 'Unifont'
-                  : f.family === 'dejavu-sans'
-                    ? 'DejaVu'
-                    : 'Noto CJK';
   const szLabel = f.size === 'auto' ? 'Auto' : `${f.size}px`;
-  const parts: string[] = [famLabel, szLabel];
+  const parts: string[] = [szLabel];
   if (typeof f.lineHeight === 'number') parts.push(`LH ${f.lineHeight}px`);
   if (f.bold) parts.push('Bold');
   if (f.color !== 'auto') parts.push(f.color[0].toUpperCase() + f.color.slice(1));
@@ -188,28 +158,10 @@ export function formatFontSummary(raw: unknown, defaults: Partial<FontConfig> = 
   if (f.verticalAlign && f.verticalAlign !== 'center') {
     parts.push(f.verticalAlign[0].toUpperCase() + f.verticalAlign.slice(1));
   }
+  if (f.overflow === 'squeeze') parts.push('Squeeze');
+  else if (f.overflow === 'shrink') parts.push('Shrink');
   if (f.widthMode === 'fixed' && f.fixedWidth) parts.push(`${f.fixedWidth}px`);
   return parts.join(' · ');
-}
-
-export function bestFontFamilyForSize(size: number, currentFamily: FontFamilyId): FontFamilyId {
-  if (size === 10) return 'pixel-10';
-  if (size === 12) return 'pixel-12';
-  if (size === 13) return 'pixel-13';
-  if (size === 14) return 'pixel-14';
-  if (size === 15) return 'pixel-15';
-  if (size === 16) return 'unifont';
-  if (
-    currentFamily === 'pixel-10' ||
-    currentFamily === 'pixel-12' ||
-    currentFamily === 'pixel-13' ||
-    currentFamily === 'pixel-14' ||
-    currentFamily === 'pixel-15' ||
-    currentFamily === 'unifont'
-  ) {
-    return 'auto';
-  }
-  return currentFamily;
 }
 
 export function normalizeIconSize(

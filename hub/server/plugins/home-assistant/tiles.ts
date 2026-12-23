@@ -27,7 +27,6 @@ export interface HomeAssistantData {
 
 export const HA_DEFAULT_FONTS = {
   metricLabel: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -35,7 +34,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   metricValue: {
-    family: 'dejavu-sans',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -43,7 +41,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listHeader: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -51,7 +48,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listLabel: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -59,7 +55,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   listValue: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -67,7 +62,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   badgeLabel: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -75,7 +69,6 @@ export const HA_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   badgeState: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: true,

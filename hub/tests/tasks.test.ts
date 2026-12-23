@@ -253,7 +253,6 @@ END:VCALENDAR]]></C:calendar-data></D:prop></D:propstat>
 
     // Regression: custom Unifont 16px Bold metaFont renders full Chinese due dates without truncation or 10px clipping
     const unifont16 = {
-      family: 'unifont',
       size: 16,
       color: 'auto',
       bold: true,

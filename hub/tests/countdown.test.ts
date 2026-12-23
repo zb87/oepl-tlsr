@@ -164,9 +164,9 @@ describe('Countdown Days plugin', () => {
         targetDate: '2027-01-03',
         prefixText: 'Only ',
         suffixText: ' days left!',
-        prefixFont: { family: 'pixel-12', size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
-        numberFont: { family: 'dejavu-sans', size: 24, color: 'red', bold: true, align: 'center', widthMode: 'auto' },
-        suffixFont: { family: 'pixel-12', size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
+        prefixFont: { size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
+        numberFont: { size: 24, color: 'red', bold: true, align: 'center', widthMode: 'auto' },
+        suffixFont: { size: 12, color: 'black', bold: false, align: 'left', widthMode: 'auto' },
       },
       ctx
     );

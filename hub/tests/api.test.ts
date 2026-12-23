@@ -70,7 +70,7 @@ describe('epaper-hub REST API integration', () => {
     const health = await request(ctx.app).get('/api/health').expect(200);
     expect(health.body.ok).toBe(true);
     expect(health.body.plugins).toBe(7);
-    expect(health.body.layouts).toBe(6);
+    expect(health.body.layouts).toBe(7);
 
     const plugins = await request(ctx.app).get('/api/plugins').expect(200);
     const weatherMeta = plugins.body.plugins.find((p: { id: string }) => p.id === 'swiss-weather');
@@ -91,7 +91,7 @@ describe('epaper-hub REST API integration', () => {
     expect(updSettings.body.plugin.globalConfig.postalCode).toBe('800100');
 
     const layoutsRes = await request(ctx.app).get('/api/layouts').expect(200);
-    expect(layoutsRes.body.layouts).toHaveLength(6);
+    expect(layoutsRes.body.layouts).toHaveLength(7);
     expect(layoutsRes.body.layouts[0].id).toBe('default-weather-420');
     expect(layoutsRes.body.layouts[0].tileCount).toBe(6);
 

@@ -85,16 +85,12 @@ Extensible, plugin-driven e-paper display hub and WYSIWYG Preview Studio for the
 ```text
 hub/
 ├── assets/
-│   └── fonts/                  # Bundled TTF/OTF fonts (loaded with loadSystemFonts: false)
+│   └── fonts/                  # Bundled TTF/OTF/TTC fonts (rendered via FreeType WASM hinting)
 │       ├── DejaVuSans.ttf
 │       ├── DejaVuSans-Bold.ttf
+│       ├── NotoSansCJKsc-Regular.otf
 │       ├── NotoSansCJKsc-Bold.otf
-│       ├── WenQuanYi.Bitmap.Song.13px.ttf
-│       ├── WenQuanYi.Bitmap.Song.14px.ttf
-│       ├── WenQuanYi.Bitmap.Song.15px.ttf
-│       ├── fusion-pixel-10px-proportional-zh_hans.ttf
-│       ├── fusion-pixel-12px-proportional-zh_hans.ttf
-│       └── unifont-18.0.02.otf
+│       └── wqy-zenhei.ttc
 ├── client/                     # React 19 + Vite 6 single-page Web UI
 │   ├── index.html
 │   └── src/
@@ -168,17 +164,14 @@ hub/
 
 ### Typography & Icon Pipeline for 1-Bit E-Paper
 
-Standard outline fonts anti-aliased and then 1-bit thresholded at small sizes (`10px–16px`) lose stem weights and drop strokes on Chinese glyphs. `epaper-hub` solves this across the SDK and built-in templates:
+`epaper-hub` renders all SVG `<text>` nodes through **`@zkl2333/freetype-wasm` (FreeType 2.14.3)** using `FT_LOAD_RENDER | FT_LOAD_TARGET_MONO | FT_LOAD_MONOCHROME` to produce crisp 1-bit monochrome text with zero anti-aliased gray pixels, using one unified composite typography rule (users configure **size** and **bold** only; legacy `family` keys in saved layouts are ignored):
 
-- **Mono-Color Pixel Fonts (all UI labels, headers, dates, axes, forecast cards)**:
-  - `10px`: `Fusion Pixel 10px Prop zh-Hans`
-  - `12px`: `Fusion Pixel 12px Prop zh-Hans`
-  - `13px`, `14px`, `15px`: [`WenQuanYi Bitmap Song 13px / 14px / 15px`](https://github.com/AmusementClub/WenQuanYi-Bitmap-Song-TTF) (rendered at exact 1:1 bitmap scale via `svgFontSize` compensation — `15` / `15` / `18` — for their upstream `1500` / `1800` `unitsPerEm` headers, loaded on demand in `server/engine/rasterizer.ts`, with `DejaVu Sans` fallback for accented Latin characters absent from the bitmap set)
-  - `16px`: `GNU Unifont 18.0.02` (complete BMP CJK + Latin bitmap outlines at exact 16px)
-  - `pixelText()` in `server/plugins/sdk.ts` measures exact SFNT `cmap`/`hmtx` advance widths so `anchor="middle"` strings snap to integer `Math.floor(x - width / 2)` pixel columns—avoiding SVG `text-anchor="middle"` half-pixel (`X.5`) stem doubling on odd-width words like `"Today"` and `"Fri"`.
-- **Large Hero Numerals**: `DejaVu Sans Bold` (`20px–64px`) stays clean and bold above hero scale.
-- **Auto Font Family vs. Locked Pixel Sizes (`resolveEffectiveFont` in `server/plugins/sdk.ts`)**: Setting `family: 'auto'` with `size: 'auto'` lets tiles automatically select `pixel-10`, `pixel-12`, `pixel-13`, `pixel-14`, `pixel-15`, `unifont` (`16px`), or hero vector fonts based on each tile's rendered inner dimensions (after padding). Setting `family` explicitly to `'pixel-10'`, `'pixel-12'`, `'pixel-13'`, `'pixel-14'`, `'pixel-15'`, or `'unifont'` locks the rendered size to `10px`, `12px`, `13px`, `14px`, `15px`, or `16px` when `size` is `'auto'`.
-- **Nearest Quantization (`dither = 0`)**: Sharp edges and pixel fonts stay razor-sharp without dithering noise.
+- **Non-CJK (ASCII / Latin / digits / symbols)**: Always **`DejaVu Sans`** (`DejaVuSans.ttf` regular, `DejaVuSans-Bold.ttf` bold) with native TrueType bytecode hinting at all sizes.
+- **CJK `<= 16px`**: **`WenQuanYi Zen Hei Sharp`** (`wqy-zenhei.ttc` face 2, featuring native 1bpp `EBLC` embedded bitmaps at `12px–16px`).
+  - **Under `16px` (`<= 15px`)**: Never bolded, even when `bold: true` (non-CJK on the same line still uses `DejaVu Sans Bold`).
+  - **At `16px`**: Applies `+1px` horizontal synthetic bold to CJK glyphs when `bold: true`.
+- **CJK `> 16px` (`>= 17px`)**: **`Noto Sans CJK SC Regular`** (`NotoSansCJKsc-Regular.otf`) or **`Noto Sans CJK SC Bold`** (`NotoSansCJKsc-Bold.otf`) with native CFF stem hinting.
+- **Nearest Quantization (`dither = 0`)**: Sharp edges and bitmap/hinted glyphs stay razor-sharp without dithering noise.
 
 ---
 
@@ -442,7 +435,7 @@ Import everything from `../sdk.js` (`hub/server/plugins/sdk.ts`):
   - Returns `{ kind: 'svg', svg, recommendedDither?: 0 | 1 | 2 }` or `{ kind: 'rgba', width, height, pixels, recommendedDither?: 0 | 1 | 2 }`.
 
 SDK typography & SVG helpers exported from `server/plugins/sdk.ts`:
-- `PIXEL_FONT_10`, `PIXEL_FONT_12`, `PIXEL_FONT_13`, `PIXEL_FONT_14`, `PIXEL_FONT_15`, `PIXEL_FONT_16`, `HERO_FONT_STACK`, `pixelFontForSize(px)`, `pixelFontSvgSize(metricSource, displayFontSize)`
+- `SMALL_CJK_FONT_STACK`, `LARGE_CJK_FONT_STACK`, `HERO_FONT_STACK`, `unifiedFontStackForSize(px)`
 - `measurePixelTextWidth(textWithOptionalTags, px)`
 - `pixelText({ x, y, size, text, fill?, anchor?, extra? })` — automatically converts `anchor: 'middle'` into integer start coordinates so 1px glyphs never blur.
 - `escapeXml(str)`, `applyConfigDefaults(schema, rawConfig)`, `deriveScreenSpec(w, h, colorMode)`

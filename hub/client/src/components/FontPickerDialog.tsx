@@ -10,17 +10,16 @@ import {
 } from 'lucide-react';
 import {
   FONT_COLOR_OPTIONS,
-  FONT_FAMILY_OPTIONS,
   FONT_SIZE_PRESETS,
-  bestFontFamilyForSize,
+  TEXT_OVERFLOW_OPTIONS,
   formatFontSummary,
   normalizeFontConfig,
 } from '../../../shared/fonts';
 import type {
   FontColorOption,
   FontConfig,
-  FontFamilyId,
   TextAlignOption,
+  TextOverflowMode,
   TextVerticalAlignOption,
   TextWidthMode,
 } from '../../../shared/types';
@@ -147,21 +146,6 @@ export function FontPickerDialog({
       <form onSubmit={handleSubmit}>
         <div className="dialog-body form-grid">
           <div className="field">
-            <label htmlFor={`${uid}-family`}>Font Type</label>
-            <select
-              id={`${uid}-family`}
-              value={draft.family}
-              onChange={(e) => setDraft({ ...draft, family: e.target.value as FontFamilyId })}
-            >
-              {FONT_FAMILY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
             <label>Font Size (px)</label>
             <div className="filter-bar" style={{ marginBottom: 6 }}>
               <button
@@ -184,7 +168,6 @@ export function FontPickerDialog({
                     setDraft((prev) => ({
                       ...prev,
                       size: sz,
-                      family: bestFontFamilyForSize(sz, prev.family),
                     }));
                   }}
                 >
@@ -401,6 +384,25 @@ export function FontPickerDialog({
               <span className="hint">Locks column/box width in pixels for predictable horizontal alignment.</span>
             </div>
           )}
+
+          <div className="field">
+            <label>Overflow</label>
+            <div className="filter-bar">
+              {TEXT_OVERFLOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`chip ${(draft.overflow ?? 'truncate') === opt.value ? 'active' : ''}`}
+                  onClick={() => setDraft({ ...draft, overflow: opt.value as TextOverflowMode })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="hint">
+              Ellipsis truncates with …; Squeeze tightens letter spacing first then shrinks if needed; Shrink Size steps down font size to fit.
+            </span>
+          </div>
         </div>
 
         <div className="dialog-foot">

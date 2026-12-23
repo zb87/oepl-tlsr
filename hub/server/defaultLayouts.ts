@@ -58,7 +58,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "valign": "middle",
             "color": "auto",
             "dateFont": {
-              "family": "unifont",
               "size": 16,
               "color": "auto",
               "bold": true,
@@ -91,7 +90,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "valign": "middle",
             "color": "auto",
             "timeFont": {
-              "family": "pixel-12",
               "size": 12,
               "color": "auto",
               "bold": false,
@@ -149,16 +147,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "showPrecipitation": true,
                 "showWarning": true,
                 "warningFont": {
-                  "family": "unifont",
                   "size": 16,
-                  "color": "red",
+                  "color": "white",
                   "bold": true,
                   "align": "center",
                   "widthMode": "auto"
                 },
                 "iconSize": 64,
                 "minMaxFont": {
-                  "family": "dejavu-sans",
                   "size": 28,
                   "color": "auto",
                   "bold": true,
@@ -167,15 +163,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 },
                 "locationLabel": "",
                 "rainFont": {
-                  "family": "auto",
                   "size": 22,
                   "color": "red",
                   "bold": true,
                   "align": "right",
-                  "widthMode": "auto"
+                  "verticalAlign": "center",
+                  "lineHeight": "auto",
+                  "widthMode": "auto",
+                  "overflow": "squeeze"
                 },
                 "locationFont": {
-                  "family": "unifont",
                   "size": 16,
                   "color": "auto",
                   "bold": true,
@@ -207,7 +204,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "iconSize": "auto",
                 "iconAlign": "left",
                 "locationFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "auto",
                   "bold": true,
@@ -215,7 +211,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "currentTempFont": {
-                  "family": "dejavu-sans",
                   "size": "auto",
                   "color": "auto",
                   "bold": true,
@@ -223,15 +218,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "minMaxFont": {
-                  "family": "dejavu-sans",
-                  "size": 40,
+                  "size": 48,
                   "color": "auto",
                   "bold": true,
                   "align": "center",
-                  "widthMode": "auto"
+                  "verticalAlign": "center",
+                  "lineHeight": "auto",
+                  "widthMode": "auto",
+                  "overflow": "squeeze"
                 },
                 "rainFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "red",
                   "bold": true,
@@ -239,7 +235,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "warningFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "red",
                   "bold": true,
@@ -274,7 +269,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "locale": "zh-CN",
               "iconSize": 24,
               "dayFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
@@ -282,7 +276,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -290,12 +283,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "tempFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
                 "align": "right",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "showPrecipitation": false,
               "showIcon": true,
@@ -325,7 +320,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "showTimeAxis": true,
             "iconSize": 16,
             "tempAxisFont": {
-              "family": "pixel-10",
               "size": 10,
               "color": "red",
               "bold": false,
@@ -333,7 +327,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "rainAxisFont": {
-              "family": "pixel-10",
               "size": 10,
               "color": "auto",
               "bold": false,
@@ -341,7 +334,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "timeAxisFont": {
-              "family": "pixel-10",
               "size": 10,
               "color": "auto",
               "bold": false,
@@ -410,7 +402,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "valign": "middle",
             "color": "auto",
             "dateFont": {
-              "family": "unifont",
               "size": 16,
               "color": "auto",
               "bold": true,
@@ -443,7 +434,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "valign": "middle",
             "color": "auto",
             "timeFont": {
-              "family": "pixel-12",
               "size": 12,
               "color": "auto",
               "bold": false,
@@ -501,16 +491,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "showPrecipitation": true,
                 "showWarning": true,
                 "warningFont": {
-                  "family": "unifont",
                   "size": 16,
-                  "color": "red",
+                  "color": "white",
                   "bold": true,
                   "align": "center",
                   "widthMode": "auto"
                 },
                 "iconSize": 64,
                 "minMaxFont": {
-                  "family": "dejavu-sans",
                   "size": 28,
                   "color": "auto",
                   "bold": true,
@@ -519,15 +507,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 },
                 "locationLabel": "",
                 "rainFont": {
-                  "family": "auto",
                   "size": 22,
                   "color": "red",
                   "bold": true,
                   "align": "right",
-                  "widthMode": "auto"
+                  "verticalAlign": "center",
+                  "lineHeight": "auto",
+                  "widthMode": "auto",
+                  "overflow": "squeeze"
                 },
                 "locationFont": {
-                  "family": "unifont",
                   "size": 16,
                   "color": "auto",
                   "bold": true,
@@ -559,7 +548,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "iconSize": "auto",
                 "iconAlign": "left",
                 "locationFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "auto",
                   "bold": true,
@@ -567,7 +555,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "currentTempFont": {
-                  "family": "dejavu-sans",
                   "size": "auto",
                   "color": "auto",
                   "bold": true,
@@ -575,15 +562,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "minMaxFont": {
-                  "family": "dejavu-sans",
-                  "size": 40,
+                  "size": 48,
                   "color": "auto",
                   "bold": true,
                   "align": "center",
-                  "widthMode": "auto"
+                  "verticalAlign": "center",
+                  "lineHeight": "auto",
+                  "widthMode": "auto",
+                  "overflow": "squeeze"
                 },
                 "rainFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "red",
                   "bold": true,
@@ -591,7 +579,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                   "widthMode": "auto"
                 },
                 "warningFont": {
-                  "family": "pixel-12",
                   "size": "auto",
                   "color": "red",
                   "bold": true,
@@ -626,7 +613,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "locale": "zh-CN",
               "iconSize": 24,
               "dayFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
@@ -634,7 +620,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -642,12 +627,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "tempFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
                 "align": "right",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "showPrecipitation": false,
               "showIcon": true,
@@ -676,7 +663,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "filterMode": "all",
             "maxRows": 6,
             "headerFont": {
-              "family": "pixel-12",
               "size": "auto",
               "color": "auto",
               "bold": true,
@@ -684,25 +670,28 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "lineFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
+              "overflow": "squeeze",
               "fixedWidth": 40
             },
             "timeFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
+              "overflow": "squeeze",
               "fixedWidth": 52
             },
             "delayFont": {
-              "family": "unifont",
               "size": 16,
               "color": "red",
               "bold": true,
@@ -710,20 +699,24 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "destinationFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "left",
-              "widthMode": "auto"
+              "verticalAlign": "center",
+              "lineHeight": "auto",
+              "widthMode": "auto",
+              "overflow": "truncate"
             },
             "platformFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": false,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
+              "overflow": "truncate",
               "fixedWidth": 20
             },
             "showHeader": false,
@@ -787,7 +780,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "long",
             "locale": "zh-CN",
             "dateFont": {
-              "family": "auto",
               "size": "auto",
               "color": "auto",
               "bold": true,
@@ -816,7 +808,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "HH:mm",
             "locale": "zh-CN",
             "timeFont": {
-              "family": "pixel-12",
               "size": 12,
               "color": "auto",
               "bold": false,
@@ -866,16 +857,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "showPrecipitation": true,
               "showWarning": true,
               "warningFont": {
-                "family": "pixel-12",
                 "size": 12,
-                "color": "red",
+                "color": "white",
                 "bold": true,
                 "align": "center",
                 "widthMode": "auto"
               },
               "iconSize": 64,
               "minMaxFont": {
-                "family": "pixel-12",
                 "size": 12,
                 "color": "auto",
                 "bold": true,
@@ -884,15 +873,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               },
               "locationLabel": "",
               "rainFont": {
-                "family": "pixel-12",
                 "size": 12,
                 "color": "red",
                 "bold": true,
                 "align": "right",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "locationFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
@@ -926,7 +916,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "iconSize": "auto",
               "iconAlign": "left",
               "locationFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -934,7 +923,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "currentTempFont": {
-                "family": "dejavu-sans",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -942,15 +930,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "minMaxFont": {
-                "family": "dejavu-sans",
-                "size": "auto",
+                "size": 28,
                 "color": "auto",
                 "bold": true,
                 "align": "center",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "rainFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -958,7 +947,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "warningFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -993,7 +981,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "locale": "zh-CN",
             "iconSize": "auto",
             "dayFont": {
-              "family": "unifont",
               "size": 16,
               "color": "auto",
               "bold": true,
@@ -1001,7 +988,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "rainFont": {
-              "family": "pixel-12",
               "size": "auto",
               "color": "red",
               "bold": true,
@@ -1009,7 +995,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "tempFont": {
-              "family": "unifont",
               "size": 16,
               "color": "auto",
               "bold": true,
@@ -1076,7 +1061,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "long",
             "locale": "zh-CN",
             "dateFont": {
-              "family": "auto",
               "size": "auto",
               "color": "auto",
               "bold": true,
@@ -1105,7 +1089,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "HH:mm",
             "locale": "zh-CN",
             "timeFont": {
-              "family": "pixel-12",
               "size": 12,
               "color": "auto",
               "bold": false,
@@ -1155,16 +1138,14 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "showPrecipitation": true,
               "showWarning": true,
               "warningFont": {
-                "family": "pixel-12",
                 "size": 12,
-                "color": "red",
+                "color": "white",
                 "bold": true,
                 "align": "center",
                 "widthMode": "auto"
               },
               "iconSize": 64,
               "minMaxFont": {
-                "family": "pixel-12",
                 "size": 12,
                 "color": "auto",
                 "bold": true,
@@ -1173,15 +1154,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               },
               "locationLabel": "",
               "rainFont": {
-                "family": "pixel-12",
                 "size": 12,
                 "color": "red",
                 "bold": true,
                 "align": "right",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "locationFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": true,
@@ -1215,7 +1197,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "iconSize": "auto",
               "iconAlign": "left",
               "locationFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -1223,7 +1204,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "currentTempFont": {
-                "family": "dejavu-sans",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -1231,15 +1211,16 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "minMaxFont": {
-                "family": "dejavu-sans",
-                "size": "auto",
+                "size": 28,
                 "color": "auto",
                 "bold": true,
                 "align": "center",
-                "widthMode": "auto"
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
               },
               "rainFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -1247,7 +1228,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "warningFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": true,
@@ -1282,7 +1262,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "filterMode": "all",
             "maxRows": 5,
             "headerFont": {
-              "family": "pixel-12",
               "size": "auto",
               "color": "auto",
               "bold": true,
@@ -1290,41 +1269,44 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "lineFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 13,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
               "fixedWidth": 40
             },
             "timeFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 13,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
-              "fixedWidth": 48
+              "fixedWidth": 44
             },
             "delayFont": {
-              "family": "pixel-10",
-              "size": "auto",
+              "size": 12,
               "color": "red",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "auto"
             },
             "destinationFont": {
-              "family": "pixel-12",
-              "size": 12,
+              "size": 11,
               "color": "auto",
               "bold": false,
               "align": "left",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "auto"
             },
             "platformFont": {
-              "family": "pixel-12",
               "size": "auto",
               "color": "auto",
               "bold": true,
@@ -1378,7 +1360,7 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
         "id": "split-3264ffe9",
         "kind": "split",
         "direction": "row",
-        "ratio": 0.43,
+        "ratio": 0.4625,
         "gap": 0,
         "dividerStyle": "none",
         "dividerThickness": 1,
@@ -1392,7 +1374,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "long",
             "locale": "zh-CN",
             "dateFont": {
-              "family": "dejavu-sans",
               "size": 28,
               "color": "auto",
               "bold": true,
@@ -1428,7 +1409,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "config": {
               "text": "Zürich HB",
               "textFont": {
-                "family": "dejavu-sans",
                 "size": 28,
                 "color": "auto",
                 "bold": false,
@@ -1457,7 +1437,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "format": "HH:mm",
               "locale": "zh-CN",
               "timeFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": false,
@@ -1510,7 +1489,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "iconSize": 112,
               "iconAlign": "left",
               "locationFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -1518,7 +1496,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "currentTempFont": {
-                "family": "dejavu-sans",
                 "size": 64,
                 "color": "auto",
                 "bold": true,
@@ -1526,7 +1503,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "minMaxFont": {
-                "family": "dejavu-sans",
                 "size": 64,
                 "color": "auto",
                 "bold": true,
@@ -1534,7 +1510,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainFont": {
-                "family": "auto",
                 "size": 28,
                 "color": "red",
                 "bold": true,
@@ -1542,7 +1517,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "warningFont": {
-                "family": "auto",
                 "size": 28,
                 "color": "red",
                 "bold": true,
@@ -1577,7 +1551,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "showTimeAxis": true,
               "iconSize": 32,
               "tempAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": false,
@@ -1585,7 +1558,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": false,
@@ -1593,7 +1565,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "timeAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": false,
@@ -1624,7 +1595,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "locale": "zh-CN",
             "iconSize": 56,
             "dayFont": {
-              "family": "auto",
               "size": 32,
               "color": "auto",
               "bold": true,
@@ -1632,7 +1602,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "rainFont": {
-              "family": "auto",
               "size": 22,
               "color": "red",
               "bold": true,
@@ -1640,7 +1609,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "tempFont": {
-              "family": "auto",
               "size": 32,
               "color": "auto",
               "bold": true,
@@ -1694,7 +1662,7 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
         "id": "split-3264ffe9",
         "kind": "split",
         "direction": "row",
-        "ratio": 0.43,
+        "ratio": 0.4625,
         "gap": 0,
         "dividerStyle": "none",
         "dividerThickness": 1,
@@ -1708,7 +1676,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "format": "long",
             "locale": "zh-CN",
             "dateFont": {
-              "family": "dejavu-sans",
               "size": 28,
               "color": "auto",
               "bold": true,
@@ -1744,7 +1711,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "config": {
               "text": "Zürich HB",
               "textFont": {
-                "family": "dejavu-sans",
                 "size": 28,
                 "color": "auto",
                 "bold": false,
@@ -1773,7 +1739,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "format": "HH:mm",
               "locale": "zh-CN",
               "timeFont": {
-                "family": "unifont",
                 "size": 16,
                 "color": "auto",
                 "bold": false,
@@ -1826,7 +1791,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "iconSize": 112,
               "iconAlign": "left",
               "locationFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": true,
@@ -1834,7 +1798,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "currentTempFont": {
-                "family": "dejavu-sans",
                 "size": 64,
                 "color": "auto",
                 "bold": true,
@@ -1842,7 +1805,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "minMaxFont": {
-                "family": "dejavu-sans",
                 "size": 64,
                 "color": "auto",
                 "bold": true,
@@ -1850,7 +1812,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainFont": {
-                "family": "auto",
                 "size": 28,
                 "color": "red",
                 "bold": true,
@@ -1858,7 +1819,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "warningFont": {
-                "family": "auto",
                 "size": 28,
                 "color": "red",
                 "bold": true,
@@ -1893,7 +1853,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "showTimeAxis": true,
               "iconSize": 32,
               "tempAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "red",
                 "bold": false,
@@ -1901,7 +1860,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "rainAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": false,
@@ -1909,7 +1867,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
                 "widthMode": "auto"
               },
               "timeAxisFont": {
-                "family": "pixel-12",
                 "size": "auto",
                 "color": "auto",
                 "bold": false,
@@ -1940,7 +1897,6 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
             "filterMode": "all",
             "maxRows": 12,
             "headerFont": {
-              "family": "unifont",
               "size": 16,
               "color": "auto",
               "bold": true,
@@ -1948,41 +1904,44 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "widthMode": "auto"
             },
             "lineFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
               "fixedWidth": 44
             },
             "timeFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "fixed",
               "fixedWidth": 52
             },
             "delayFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "red",
               "bold": true,
               "align": "center",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "auto"
             },
             "destinationFont": {
-              "family": "unifont",
-              "size": 16,
+              "size": 14,
               "color": "auto",
               "bold": true,
               "align": "left",
+              "verticalAlign": "center",
+              "lineHeight": "auto",
               "widthMode": "auto"
             },
             "platformFont": {
-              "family": "pixel-12",
               "size": 12,
               "color": "auto",
               "bold": true,
@@ -2002,6 +1961,537 @@ export const DEFAULT_LAYOUT_PRESETS: DefaultLayoutPreset[] = [
               "left": 8
             },
             "background": "white"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "default-dashboard-750",
+    "name": "7.5\"显示屏",
+    "canvas": {
+      "presetId": "750",
+      "width": 800,
+      "height": 480,
+      "colorMode": "bwr"
+    },
+    "style": {
+      "dividerStyle": "solid"
+    },
+    "displayOverride": {
+      "colorMode": "inherit",
+      "lut": 1
+    },
+    "tree": {
+      "id": "split-3511aaaf",
+      "kind": "split",
+      "direction": "column",
+      "ratio": 0.12,
+      "gap": 4,
+      "dividerStyle": "none",
+      "dividerThickness": 1,
+      "dividerColor": "black",
+      "first": {
+        "id": "split-3264ffe9",
+        "kind": "split",
+        "direction": "row",
+        "ratio": 0.6,
+        "gap": 0,
+        "dividerStyle": "none",
+        "dividerThickness": 1,
+        "dividerColor": "black",
+        "first": {
+          "id": "tile-b736e197",
+          "kind": "tile",
+          "pluginId": "basic-widgets",
+          "tileType": "date",
+          "config": {
+            "format": "long",
+            "locale": "zh-CN",
+            "dateFont": {
+              "size": 36,
+              "color": "auto",
+              "bold": true,
+              "align": "left",
+              "widthMode": "auto"
+            },
+            "valign": "middle"
+          },
+          "style": {
+            "padding": {
+              "top": 0,
+              "right": 0,
+              "bottom": 0,
+              "left": 12
+            },
+            "background": "black"
+          }
+        },
+        "second": {
+          "id": "tile-6abf216d",
+          "kind": "tile",
+          "pluginId": "basic-widgets",
+          "tileType": "refresh-time",
+          "config": {
+            "prefix": "更新于",
+            "format": "HH:mm",
+            "locale": "zh-CN",
+            "timeFont": {
+              "size": 16,
+              "color": "auto",
+              "bold": false,
+              "align": "right",
+              "widthMode": "auto"
+            },
+            "valign": "middle"
+          },
+          "style": {
+            "padding": {
+              "top": 0,
+              "right": 12,
+              "bottom": 0,
+              "left": 0
+            },
+            "background": "black"
+          }
+        }
+      },
+      "second": {
+        "id": "split-8b0bb4f6",
+        "kind": "split",
+        "direction": "column",
+        "ratio": 0.33,
+        "gap": 0,
+        "dividerStyle": "inherit",
+        "dividerThickness": 1,
+        "dividerColor": "black",
+        "first": {
+          "id": "split-bc56c757",
+          "kind": "split",
+          "direction": "row",
+          "ratio": 0.5,
+          "gap": 4,
+          "dividerStyle": "inherit",
+          "dividerThickness": 1,
+          "dividerColor": "black",
+          "first": {
+            "id": "tile-b2b3d206",
+            "kind": "tile",
+            "pluginId": "swiss-weather",
+            "tileType": "current-today",
+            "config": {
+              "postalCode": "",
+              "locationLabel": "",
+              "locale": "zh-CN",
+              "layoutMode": "auto",
+              "showIcon": true,
+              "iconSize": 112,
+              "iconAlign": "left",
+              "locationFont": {
+                "size": "auto",
+                "color": "auto",
+                "bold": true,
+                "align": "left",
+                "widthMode": "auto"
+              },
+              "currentTempFont": {
+                "size": 64,
+                "color": "auto",
+                "bold": true,
+                "align": "left",
+                "widthMode": "auto"
+              },
+              "minMaxFont": {
+                "size": 56,
+                "color": "auto",
+                "bold": true,
+                "align": "right",
+                "verticalAlign": "center",
+                "lineHeight": "auto",
+                "widthMode": "auto",
+                "overflow": "squeeze"
+              },
+              "rainFont": {
+                "size": 28,
+                "color": "red",
+                "bold": true,
+                "align": "right",
+                "widthMode": "auto"
+              },
+              "warningFont": {
+                "size": 28,
+                "color": "red",
+                "bold": true,
+                "align": "right",
+                "widthMode": "auto"
+              },
+              "showCurrentTemp": false,
+              "showMinMax": true,
+              "showPrecipitation": true,
+              "showWarning": true
+            },
+            "style": {
+              "padding": {
+                "top": 0,
+                "right": 12,
+                "bottom": 0,
+                "left": 12
+              },
+              "background": "white"
+            }
+          },
+          "second": {
+            "id": "tile-3398488e",
+            "kind": "tile",
+            "pluginId": "swiss-weather",
+            "tileType": "upcoming-horizontal",
+            "config": {
+              "postalCode": "",
+              "days": 5,
+              "includeToday": false,
+              "locale": "zh-CN",
+              "iconSize": 48,
+              "dayFont": {
+                "size": 20,
+                "color": "auto",
+                "bold": true,
+                "align": "center",
+                "verticalAlign": "top",
+                "lineHeight": 26,
+                "widthMode": "auto",
+                "overflow": "truncate"
+              },
+              "tempFont": {
+                "size": 17,
+                "color": "auto",
+                "bold": true,
+                "align": "center",
+                "verticalAlign": "bottom",
+                "lineHeight": 26,
+                "widthMode": "auto",
+                "overflow": "squeeze"
+              },
+              "rainFont": {
+                "size": 13,
+                "color": "red",
+                "bold": true,
+                "align": "center",
+                "verticalAlign": "center",
+                "lineHeight": 18,
+                "widthMode": "auto",
+                "overflow": "truncate"
+              },
+              "showPrecipitation": true,
+              "showColumnDividers": true
+            },
+            "style": {
+              "padding": {
+                "top": 0,
+                "right": 0,
+                "bottom": 0,
+                "left": 0
+              },
+              "background": "white"
+            }
+          }
+        },
+        "second": {
+          "id": "split-7b096025",
+          "kind": "split",
+          "direction": "row",
+          "ratio": 0.5,
+          "gap": 4,
+          "dividerStyle": "inherit",
+          "dividerThickness": 1,
+          "dividerColor": "black",
+          "first": {
+            "id": "tile-beadaa01",
+            "kind": "tile",
+            "pluginId": "swiss-weather",
+            "tileType": "chart-24h",
+            "config": {
+              "postalCode": "",
+              "showIconsRow": true,
+              "showPrecipBars": true,
+              "showRightPrecipAxis": true,
+              "showTimeAxis": true,
+              "iconSize": 32,
+              "tempAxisFont": {
+                "size": "auto",
+                "color": "red",
+                "bold": false,
+                "align": "right",
+                "widthMode": "auto"
+              },
+              "rainAxisFont": {
+                "size": "auto",
+                "color": "auto",
+                "bold": false,
+                "align": "left",
+                "widthMode": "auto"
+              },
+              "timeAxisFont": {
+                "size": "auto",
+                "color": "auto",
+                "bold": false,
+                "align": "center",
+                "widthMode": "auto"
+              }
+            },
+            "style": {
+              "padding": {
+                "top": 8,
+                "right": 4,
+                "bottom": 12,
+                "left": 4
+              },
+              "background": "white"
+            }
+          },
+          "second": {
+            "id": "split-6265bdac",
+            "kind": "split",
+            "direction": "row",
+            "ratio": 0.6015,
+            "gap": 4,
+            "dividerStyle": "inherit",
+            "dividerThickness": 1,
+            "dividerColor": "black",
+            "first": {
+              "id": "tile-3cca081a",
+              "kind": "tile",
+              "pluginId": "tasks",
+              "tileType": "task-list",
+              "config": {
+                "provider": "ha-todo",
+                "haEntityId": "todo.home",
+                "caldavUrl": "",
+                "title": "待办事项",
+                "groupBy": "due",
+                "sortBy": "due",
+                "maxItems": 12,
+                "showCompleted": true,
+                "showDueDate": true,
+                "showPriority": true,
+                "showHeader": true,
+                "showCount": true,
+                "livePush": true,
+                "locale": "zh-CN",
+                "headerFont": {
+                  "size": 16,
+                  "color": "auto",
+                  "bold": true,
+                  "align": "left",
+                  "widthMode": "auto"
+                },
+                "sectionFont": {
+                  "size": 16,
+                  "color": "auto",
+                  "bold": true,
+                  "align": "left",
+                  "verticalAlign": "center",
+                  "lineHeight": 26,
+                  "widthMode": "auto"
+                },
+                "itemFont": {
+                  "size": 16,
+                  "color": "auto",
+                  "bold": false,
+                  "align": "left",
+                  "verticalAlign": "center",
+                  "lineHeight": "auto",
+                  "widthMode": "auto",
+                  "overflow": "truncate"
+                },
+                "metaFont": {
+                  "size": 12,
+                  "color": "auto",
+                  "bold": false,
+                  "align": "right",
+                  "widthMode": "auto"
+                }
+              },
+              "style": {
+                "padding": {
+                  "top": 8,
+                  "right": 4,
+                  "bottom": 0,
+                  "left": 4
+                },
+                "background": "white"
+              }
+            },
+            "second": {
+              "id": "split-b468e50e",
+              "kind": "split",
+              "direction": "column",
+              "ratio": 0.49,
+              "gap": 4,
+              "dividerStyle": "none",
+              "dividerThickness": 1,
+              "dividerColor": "black",
+              "first": {
+                "id": "tile-6618b376",
+                "kind": "tile",
+                "pluginId": "home-assistant",
+                "tileType": "sensor-list",
+                "config": {
+                  "title": "室内",
+                  "rows": [
+                    {
+                      "entityId": "sensor.living_room_temperature",
+                      "label": "温度",
+                      "decimals": "1",
+                      "highThreshold": "26",
+                      "lowThreshold": "23",
+                      "livePushThreshold": "0.5"
+                    },
+                    {
+                      "entityId": "sensor.living_room_humidity",
+                      "label": "湿度",
+                      "decimals": "0",
+                      "lowThreshold": "30",
+                      "highThreshold": "60",
+                      "livePushThreshold": "5"
+                    },
+                    {
+                      "entityId": "sensor.office_co2",
+                      "label": "二氧化碳",
+                      "decimals": "0",
+                      "highThreshold": "1000",
+                      "livePushThreshold": "100"
+                    },
+                    {
+                      "entityId": "sensor.solar_power",
+                      "label": "新风机",
+                      "unit": "",
+                      "decimals": "auto",
+                      "highThreshold": "26",
+                      "lowThreshold": "23",
+                      "livePushThreshold": "1"
+                    }
+                  ],
+                  "showDividers": true,
+                  "livePush": true,
+                  "livePushThreshold": "",
+                  "headerFont": {
+                    "size": 16,
+                    "color": "auto",
+                    "bold": true,
+                    "align": "left",
+                    "widthMode": "auto"
+                  },
+                  "labelFont": {
+                    "size": 14,
+                    "color": "auto",
+                    "bold": false,
+                    "align": "left",
+                    "verticalAlign": "center",
+                    "lineHeight": "auto",
+                    "widthMode": "auto"
+                  },
+                  "valueFont": {
+                    "size": 16,
+                    "color": "auto",
+                    "bold": true,
+                    "align": "left",
+                    "verticalAlign": "center",
+                    "lineHeight": "auto",
+                    "widthMode": "auto",
+                    "overflow": "squeeze"
+                  }
+                },
+                "style": {
+                  "padding": {
+                    "top": 8,
+                    "right": 0,
+                    "bottom": 0,
+                    "left": 0
+                  },
+                  "background": "white"
+                }
+              },
+              "second": {
+                "id": "tile-6bb0b794",
+                "kind": "tile",
+                "pluginId": "home-assistant",
+                "tileType": "sensor-list",
+                "config": {
+                  "title": "室外",
+                  "rows": [
+                    {
+                      "entityId": "sensor.living_room_temperature",
+                      "label": "阳台温度",
+                      "decimals": "1",
+                      "livePushThreshold": "1",
+                      "lowThreshold": "5",
+                      "highThreshold": "28"
+                    },
+                    {
+                      "entityId": "sensor.living_room_humidity",
+                      "label": "阳台湿度",
+                      "decimals": "0"
+                    },
+                    {
+                      "entityId": "sensor.battery_soc",
+                      "label": "气象站",
+                      "unit": "",
+                      "decimals": "1",
+                      "highThreshold": "28",
+                      "lowThreshold": "5",
+                      "livePushThreshold": "1"
+                    },
+                    {
+                      "entityId": "sensor.solar_power",
+                      "label": "新风机",
+                      "unit": "",
+                      "decimals": "auto",
+                      "highThreshold": "28",
+                      "lowThreshold": "5",
+                      "livePushThreshold": "1"
+                    }
+                  ],
+                  "showDividers": true,
+                  "livePush": false,
+                  "livePushThreshold": "",
+                  "headerFont": {
+                    "size": 16,
+                    "color": "auto",
+                    "bold": true,
+                    "align": "left",
+                    "widthMode": "auto"
+                  },
+                  "labelFont": {
+                    "size": 14,
+                    "color": "auto",
+                    "bold": false,
+                    "align": "left",
+                    "verticalAlign": "center",
+                    "lineHeight": "auto",
+                    "widthMode": "auto"
+                  },
+                  "valueFont": {
+                    "size": 16,
+                    "color": "auto",
+                    "bold": true,
+                    "align": "left",
+                    "verticalAlign": "center",
+                    "lineHeight": "auto",
+                    "widthMode": "auto",
+                    "overflow": "squeeze"
+                  }
+                },
+                "style": {
+                  "padding": {
+                    "top": 4,
+                    "right": 0,
+                    "bottom": 0,
+                    "left": 0
+                  },
+                  "background": "white"
+                }
+              }
+            }
           }
         }
       }

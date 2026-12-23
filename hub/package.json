@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
+    "@zkl2333/freetype-wasm": "^2.14.3",
     "croner": "^9.0.0",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",

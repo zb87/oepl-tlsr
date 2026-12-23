@@ -27,7 +27,6 @@ export type TasksSortBy = 'due' | 'priority' | 'source';
 
 export const TASKS_DEFAULT_FONTS = {
   headerFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -35,7 +34,6 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   sectionFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -43,7 +41,6 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   itemFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -51,7 +48,6 @@ export const TASKS_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   metaFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: false,

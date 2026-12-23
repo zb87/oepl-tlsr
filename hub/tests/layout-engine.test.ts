@@ -618,7 +618,7 @@ describe('Layout Engine, Split Tree, 15s RPC Cache, Global Settings & Partial Fa
     dbs.push(db);
 
     expect(db.getAccessPoint('ap-keep')?.name).toBe('Keep AP');
-    expect(db.listLayoutRows()).toHaveLength(6);
+    expect(db.listLayoutRows()).toHaveLength(7);
     expect(db.listLayoutRows()[0].id).toBe('default-weather-420');
     const oldTable = db.db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='plugin_instances'")
@@ -733,8 +733,8 @@ describe('Layout Engine, Split Tree, 15s RPC Cache, Global Settings & Partial Fa
     expect(pushCount).toBe(2);
   });
 
-  it('finds node paths for breadcrumb navigation and renders all 6 seeded default layouts with mocks', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'epaper-hub-6defaults-'));
+  it('finds node paths for breadcrumb navigation and renders all 7 seeded default layouts with mocks', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'epaper-hub-7defaults-'));
     tmpDirs.push(tmpDir);
     const mockAp = {
       fetchApStats: async () => ({ alias: 'AP', hw: 'ESP32-S3', online: true, channel: 27, tags: 0, pending: 0 }),
@@ -746,7 +746,7 @@ describe('Layout Engine, Split Tree, 15s RPC Cache, Global Settings & Partial Fa
     apps.push(ctx);
 
     const layouts = ctx.db.listLayoutRows().map((r) => ctx.db.toLayoutDto(r));
-    expect(layouts).toHaveLength(6);
+    expect(layouts).toHaveLength(7);
     expect(layouts.map((l) => l.id)).toEqual([
       'default-weather-420',
       'default-weather-train-420',
@@ -754,6 +754,7 @@ describe('Layout Engine, Split Tree, 15s RPC Cache, Global Settings & Partial Fa
       'default-weather-train-266',
       'default-weather-750',
       'default-weather-train-750',
+      'default-dashboard-750',
     ]);
 
     const first = layouts[0];

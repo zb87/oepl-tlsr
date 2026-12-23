@@ -34,7 +34,6 @@ export interface CountdownData {
 
 export const COUNTDOWN_DEFAULT_FONTS = {
   titleFont: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -42,7 +41,6 @@ export const COUNTDOWN_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   numberFont: {
-    family: 'dejavu-sans',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -50,7 +48,6 @@ export const COUNTDOWN_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   metaFont: {
-    family: 'pixel-10',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -58,7 +55,6 @@ export const COUNTDOWN_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   prefixFont: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -66,7 +62,6 @@ export const COUNTDOWN_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   suffixFont: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -410,14 +405,7 @@ function renderInlineTextSegment(opts: {
   const content = escapeXml(opts.text);
   const preserveAttr = /^\s|\s$/.test(opts.text) ? ' xml:space="preserve"' : '';
 
-  if (eff.kind === 'pixel' && eff.bold) {
-    const svg =
-      `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}"${preserveAttr}>${content}</text>` +
-      `<text x="${x + 1}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}"${preserveAttr}>${content}</text>`;
-    return { svg, width, fontSize: eff.fontSize };
-  }
-
-  const weightAttr = eff.kind !== 'pixel' && eff.bold ? ' font-weight="700"' : '';
+  const weightAttr = eff.bold ? ' font-weight="700"' : '';
   const svg = `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}"${weightAttr} fill="${ink}"${preserveAttr}>${content}</text>`;
   return { svg, width, fontSize: eff.fontSize };
 }

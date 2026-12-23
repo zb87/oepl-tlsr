@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { FONTS_DIR } from '../config.js';
+import { preprocessSvgTextWithFreeType, type CffHintMode } from './freetypeText.js';
 
 let cachedFontFiles: string[] | null = null;
 
@@ -26,19 +27,42 @@ export interface RasterizedImage {
 }
 
 const ON_DEMAND_FONTS: Array<{ fileSuffix: string; svgToken: string }> = [
+  { fileSuffix: 'NotoSansCJKsc-Regular.otf', svgToken: 'Noto Sans CJK' },
   { fileSuffix: 'NotoSansCJKsc-Bold.otf', svgToken: 'Noto Sans CJK' },
-  { fileSuffix: 'WenQuanYi.Bitmap.Song.13px.ttf', svgToken: 'WenQuanYi Bitmap Song 13px' },
-  { fileSuffix: 'WenQuanYi.Bitmap.Song.14px.ttf', svgToken: 'WenQuanYi Bitmap Song 14px' },
-  { fileSuffix: 'WenQuanYi.Bitmap.Song.15px.ttf', svgToken: 'WenQuanYi Bitmap Song 15px' },
+  { fileSuffix: 'wqy-zenhei.ttc', svgToken: 'WenQuanYi Zen Hei Sharp' },
 ];
 
-export function rasterizeSvgToRgba(svg: string, expectedWidth: number, expectedHeight: number): RasterizedImage {
-  const allFontFiles = getBundledFontFiles();
-  const fontFiles = allFontFiles.filter((f) => {
-    const rule = ON_DEMAND_FONTS.find((r) => f.endsWith(r.fileSuffix));
-    return !rule || svg.includes(rule.svgToken);
-  });
-  const resvg = new Resvg(svg, {
+export interface RasterizeOptions {
+  hinting?: boolean;
+  cffHintMode?: CffHintMode;
+}
+
+export function rasterizeSvgToRgba(
+  svg: string,
+  expectedWidth: number,
+  expectedHeight: number,
+  options?: RasterizeOptions
+): RasterizedImage {
+  const useHinting = options?.hinting !== false;
+  let processedSvg = svg;
+  let needResvgFonts = true;
+
+  if (useHinting && /<text\b/i.test(svg)) {
+    const pre = preprocessSvgTextWithFreeType(svg, expectedWidth, expectedHeight, {
+      cffHintMode: options?.cffHintMode,
+    });
+    processedSvg = pre.svg;
+    needResvgFonts = pre.hadRemainingText;
+  }
+
+  const fontFiles = needResvgFonts
+    ? getBundledFontFiles().filter((f) => {
+        const rule = ON_DEMAND_FONTS.find((r) => f.endsWith(r.fileSuffix));
+        return !rule || processedSvg.includes(rule.svgToken);
+      })
+    : [];
+
+  const resvg = new Resvg(processedSvg, {
     fitTo: {
       mode: 'width',
       value: expectedWidth,

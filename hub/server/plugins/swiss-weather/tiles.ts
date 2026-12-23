@@ -10,6 +10,7 @@ import {
   resolveBackgroundHex,
   resolveEffectiveFont,
   resolveInkHex,
+  resolveLineHeightPx,
   type TileRenderRect,
 } from '../sdk.js';
 import type { SwissWeatherData } from './api.js';
@@ -23,7 +24,6 @@ import type { PixelIconSize } from './pixel-icons.js';
 
 export const WEATHER_DEFAULT_FONTS = {
   currentLocation: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -31,7 +31,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   currentTemp: {
-    family: 'dejavu-sans',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -39,7 +38,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   currentMinMax: {
-    family: 'dejavu-sans',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -47,7 +45,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   currentRain: {
-    family: 'auto',
     size: 'auto',
     color: 'red',
     bold: true,
@@ -55,7 +52,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   currentWarning: {
-    family: 'auto',
     size: 'auto',
     color: 'red',
     bold: true,
@@ -63,7 +59,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   upcomingDay: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -71,7 +66,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   upcomingRain: {
-    family: 'auto',
     size: 'auto',
     color: 'red',
     bold: false,
@@ -79,7 +73,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   upcomingTemp: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -87,7 +80,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   horizDay: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -95,7 +87,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   horizTemp: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -103,7 +94,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   horizRain: {
-    family: 'auto',
     size: 'auto',
     color: 'red',
     bold: true,
@@ -111,7 +101,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   chartTempAxis: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'red',
     bold: false,
@@ -119,7 +108,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   chartRainAxis: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -127,7 +115,6 @@ export const WEATHER_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   chartTimeAxis: {
-    family: 'pixel-12',
     size: 'auto',
     color: 'auto',
     bold: false,
@@ -1437,10 +1424,10 @@ export function renderUpcomingVerticalTile(
         }
 
         const effTemp = resolveEffectiveFont(tempFont, autoRowFont, row.tempPlain);
-        const tempH = effTemp.fontSize;
+        const tempH = resolveLineHeightPx(tempFont, effTemp.fontSize);
         const effRain = resolveEffectiveFont(rainFont, autoRainFont, row.rainStr);
         const dropSz = rainDropletSize(effRain.fontSize);
-        const rainH = Math.max(dropSz, effRain.fontSize);
+        const rainH = resolveLineHeightPx(rainFont, Math.max(dropSz, effRain.fontSize));
         const gapY =
           rowH > tempH + rainH + 2
             ? Math.min(6, Math.max(2, Math.round((rowH - tempH - rainH) * 0.16)))
@@ -1613,14 +1600,18 @@ export function renderUpcomingHorizontalTile(
   const effDay = resolveEffectiveFont(dayFont, autoFont, 'Mon');
   const effTemp = resolveEffectiveFont(tempFont, autoFont, '10°/20°');
   const effRain = resolveEffectiveFont(rainFont, autoRainFont, '2mm');
-  const reserveRainRow = showPrecip && H >= iconSz + effDay.fontSize + effTemp.fontSize + effRain.fontSize + 14;
-  const blockH = effDay.fontSize + 4 + iconSz + 4 + effTemp.fontSize + (reserveRainRow ? effRain.fontSize + 4 : 0);
-  const startY = Math.max(2, Math.round((H - blockH) / 2));
+  const dayLineH = resolveLineHeightPx(dayFont, effDay.fontSize + 4);
+  const tempLineH = resolveLineHeightPx(tempFont, effTemp.fontSize + 4);
+  const rainLineH = resolveLineHeightPx(rainFont, effRain.fontSize + 4);
+  const iconGapBottom = 2;
+  const reserveRainRow = showPrecip && H >= iconSz + effDay.fontSize + effTemp.fontSize + effRain.fontSize + 12;
+  const blockH = dayLineH + iconSz + iconGapBottom + tempLineH + (reserveRainRow ? rainLineH : 0);
+  const startY = Math.max(0, Math.round((H - blockH) / 2));
 
   const dayTop = startY;
-  const iconY = dayTop + effDay.fontSize + 4;
-  const tempTop = iconY + iconSz + 4;
-  const rainTop = tempTop + effTemp.fontSize + 3;
+  const iconY = dayTop + dayLineH;
+  const tempTop = iconY + iconSz + iconGapBottom;
+  const rainTop = tempTop + tempLineH;
 
   const colsSvg = days
     .map((d, idx) => {
@@ -1644,8 +1635,7 @@ export function renderUpcomingHorizontalTile(
         boxX: dayBoxX,
         boxY: dayTop,
         boxW: dayBoxW,
-        boxH: effDay.fontSize + 2,
-        baselineY: dayTop + effDay.fontSize,
+        boxH: dayLineH,
         text: dayLabel,
         font: dayFont,
         autoSizePx: autoFont,
@@ -1658,7 +1648,7 @@ export function renderUpcomingHorizontalTile(
         x: dayBoxX,
         y: dayTop,
         width: dayBoxW,
-        height: effDay.fontSize + 4,
+        height: dayLineH,
       });
 
       const minStr = `${Math.round(d.temperatureMin)}°`;
@@ -1670,8 +1660,7 @@ export function renderUpcomingHorizontalTile(
         boxX: tempBoxX,
         boxY: tempTop,
         boxW: tempBoxW,
-        boxH: effTemp.fontSize + 2,
-        baselineY: tempTop + effTemp.fontSize,
+        boxH: tempLineH,
         text: `${minStr}/${maxStr}`,
         rawSvgInner: makeRangeInnerSvg(minStr, maxStr, tempInk, accent, tempFont.color),
         font: tempFont,
@@ -1685,7 +1674,7 @@ export function renderUpcomingHorizontalTile(
         x: tempBoxX,
         y: tempTop,
         width: tempBoxW,
-        height: effTemp.fontSize + 4,
+        height: tempLineH,
       });
 
       let rainSvg = '';
@@ -1696,8 +1685,7 @@ export function renderUpcomingHorizontalTile(
           boxX: rainBoxX,
           boxY: rainTop,
           boxW: rainBoxW,
-          boxH: effRain.fontSize + 2,
-          baselineY: rainTop + effRain.fontSize,
+          boxH: rainLineH,
           text: `${dPrecip}mm`,
           font: rainFont,
           autoSizePx: autoRainFont,
@@ -1711,7 +1699,7 @@ export function renderUpcomingHorizontalTile(
           x: rainBoxX,
           y: rainTop,
           width: rainBoxW,
-          height: effRain.fontSize + 4,
+          height: rainLineH,
         });
       }
 
@@ -1765,6 +1753,7 @@ export function renderChart24hTile(
   const timeAxisFont = resolveFont(cfg, 'timeAxisFont', WEATHER_DEFAULT_FONTS.chartTimeAxis, legacyPx);
 
   const effTempAxis = resolveEffectiveFont(tempAxisFont, autoAxis, '20°');
+  const effRainAxis = resolveEffectiveFont(rainAxisFont, autoAxis, '4mm');
   const effTimeAxis = resolveEffectiveFont(timeAxisFont, autoAxis, '12:00');
 
   const showIconsRow = cfg.showIconsRow !== false && H >= 72 && W >= 140;
@@ -1783,24 +1772,62 @@ export function renderChart24hTile(
       : effTempAxis.fontSize >= 12
         ? 32
         : 26;
-  const rightAxisW = showRightPrecipAxis
-    ? rainAxisFont.widthMode === 'fixed' && rainAxisFont.fixedWidth
-      ? Math.min(64, Math.max(16, rainAxisFont.fixedWidth))
-      : effTempAxis.fontSize >= 12
-        ? 26
-        : 22
-    : 6;
   const topPad = showIconsRow ? iconSz + 6 : 6;
   const bottomPad = showTimeAxis ? effTimeAxis.fontSize + 8 : 6;
 
-  const gx = leftAxisW;
   const gy = topPad;
-  const gw = Math.max(24, W - leftAxisW - rightAxisW);
   const gh = Math.max(16, H - topPad - bottomPad);
   const rowCount = gh >= 100 ? 4 : gh >= 56 ? 3 : 2;
   const patternId = `precipHatch-${bg}-${colorMode}`;
 
   const graph = data.graph;
+
+  let hourOffset = 0;
+  let maxPrec = rowCount;
+  if (showPrecipBars) {
+    if (graph.start && graph.startLowResolution) {
+      hourOffset = Math.max((graph.startLowResolution - graph.start) / 3600000, 0);
+    }
+    const allPrec: number[] = [];
+    for (let h = 0; h < 24; h++) {
+      if (h < hourOffset) {
+        for (let m = 0; m < 6; m++) {
+          const idx = h * 6 + m;
+          const rawVal = graph.precipitation10m?.[idx] ?? 0;
+          const val = rawVal > 100 || rawVal < 0 ? 0 : rawVal;
+          if (val > 0) allPrec.push(val);
+        }
+      } else {
+        const idx = Math.floor(h - hourOffset);
+        const rawVal = graph.precipitation1h?.[idx] ?? 0;
+        const val = rawVal > 100 || rawVal < 0 ? 0 : rawVal;
+        if (val > 0) allPrec.push(val);
+      }
+    }
+    maxPrec = Math.ceil(Math.max(0, ...allPrec) / rowCount) * rowCount;
+    if (maxPrec === 0) maxPrec = rowCount;
+  }
+
+  const precipLabels = Array.from({ length: rowCount + 1 }, (_, i) => {
+    const pVal = Math.round((maxPrec - (maxPrec / rowCount) * i) * 10) / 10;
+    return `${pVal}mm`;
+  });
+
+  const maxRainLabelW = showRightPrecipAxis
+    ? Math.max(
+        ...precipLabels.map((lbl) =>
+          Math.ceil(measureUnifiedTextWidth(lbl, rainAxisFont, autoAxis))
+        )
+      )
+    : 0;
+  const rightAxisW = showRightPrecipAxis
+    ? rainAxisFont.widthMode === 'fixed' && rainAxisFont.fixedWidth
+      ? Math.min(80, Math.max(16, rainAxisFont.fixedWidth))
+      : Math.min(Math.floor(W * 0.3), Math.max(26, maxRainLabelW + 7))
+    : 6;
+
+  const gx = leftAxisW;
+  const gw = Math.max(24, W - leftAxisW - rightAxisW);
 
   // 1. 3h Icons Row
   const allIcons = (graph.weatherIcon3h ?? []).slice(0, 8);
@@ -1866,14 +1893,8 @@ export function renderChart24hTile(
 
   // 3. Precipitation bars
   let barsSvg = '';
-  let maxPrec = rowCount;
   if (showPrecipBars) {
-    let hourOffset = 0;
-    if (graph.start && graph.startLowResolution) {
-      hourOffset = Math.max((graph.startLowResolution - graph.start) / 3600000, 0);
-    }
     const bars: { x: number; val: number; width: number }[] = [];
-    const allPrec: number[] = [];
 
     for (let h = 0; h < 24; h++) {
       if (h < hourOffset) {
@@ -1885,7 +1906,6 @@ export function renderChart24hTile(
           const val = rawVal > 100 || rawVal < 0 ? 0 : rawVal;
           if (val > 0) {
             bars.push({ x: gx + (h * 6 + m) * colW, val, width: barW });
-            allPrec.push(val);
           }
         }
       } else {
@@ -1896,13 +1916,9 @@ export function renderChart24hTile(
         const val = rawVal > 100 || rawVal < 0 ? 0 : rawVal;
         if (val > 0) {
           bars.push({ x: gx + h * colW, val, width: barW });
-          allPrec.push(val);
         }
       }
     }
-
-    maxPrec = Math.ceil(Math.max(0, ...allPrec) / rowCount) * rowCount;
-    if (maxPrec === 0) maxPrec = rowCount;
 
     const precipFill = colorMode === 'bwr' && bg !== 'black' ? '#000000' : `url(#${patternId})`;
     const precipStroke = colorMode === 'bw' || bg === 'black' ? ` stroke="${ink}" stroke-width="0.7"` : '';
@@ -1929,7 +1945,6 @@ export function renderChart24hTile(
   for (let i = 0; i <= rowCount; i++) {
     const y = Math.round(gy + i * rowH);
     const tVal = Math.round(maxTempAxis - (tempDiff / rowCount) * i);
-    const pVal = Math.round((maxPrec - (maxPrec / rowCount) * i) * 10) / 10;
     const isBottom = i === rowCount;
     gridSvg += `<line x1="${gx}" y1="${y}" x2="${gx + gw}" y2="${y}" stroke="${ink}" stroke-width="1"${isBottom ? '' : ' stroke-dasharray="2,3"'} shape-rendering="crispEdges"/>`;
     const labelY = y + Math.round(effTempAxis.fontSize * 0.35);
@@ -1947,13 +1962,14 @@ export function renderChart24hTile(
       fallbackColor: 'red',
     }).svg;
     if (showRightPrecipAxis) {
+      const rainLabelY = y + Math.round(effRainAxis.fontSize * 0.35);
       gridSvg += renderUnifiedText({
         boxX: gx + gw + 4,
-        boxY: y - Math.round(effTempAxis.fontSize / 2),
+        boxY: y - Math.round(effRainAxis.fontSize / 2),
         boxW: Math.max(10, rightAxisW - 5),
-        boxH: effTempAxis.fontSize,
-        baselineY: labelY,
-        text: `${pVal}`,
+        boxH: effRainAxis.fontSize,
+        baselineY: rainLabelY,
+        text: precipLabels[i],
         font: rainAxisFont,
         autoSizePx: autoAxis,
         background: bg,

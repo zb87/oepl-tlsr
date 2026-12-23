@@ -129,7 +129,7 @@ describe('Multi-OEPL AP support', () => {
 
     // Note: on fresh schema tag_cache has active_ap_id column, legacy raw table didn't;
     // ensure AP rows are created cleanly without crashing.
-    expect(db.listLayoutRows()).toHaveLength(6);
+    expect(db.listLayoutRows()).toHaveLength(7);
   });
 
   it('supports AP CRUD, duplicate URL rejection, partial outage sync, and deletion cascade', async () => {

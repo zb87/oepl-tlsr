@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FONT_FAMILY_OPTIONS,
   FONT_SIZE_PRESETS,
-  bestFontFamilyForSize,
   formatFontSummary,
-  normalizeFontFamily,
+  normalizeFontConfig,
 } from '../shared/fonts.js';
 import { rasterizeSvgToRgba } from '../server/engine/rasterizer.js';
 import {
-  measurePixelTextWidth,
+  LARGE_CJK_FONT_STACK,
+  SMALL_CJK_FONT_STACK,
   measureUnifiedTextWidth,
-  pixelFontSvgSize,
   renderUnifiedText,
   resolveEffectiveFont,
 } from '../server/plugins/sdk.js';
@@ -28,113 +26,236 @@ function countInkAndGrey(rgba: Uint8Array): { darkCount: number; greyCount: numb
   return { darkCount, greyCount };
 }
 
-describe('WenQuanYi Bitmap Song 13px-15px font support', () => {
-  it('registers pixel-13, pixel-14, and pixel-15 options, presets, normalization, summaries, and best-match mapping', () => {
-    const values = FONT_FAMILY_OPTIONS.map((o) => o.value);
-    expect(values).toContain('pixel-13');
-    expect(values).toContain('pixel-14');
-    expect(values).toContain('pixel-15');
-    expect(values.indexOf('pixel-12')).toBeLessThan(values.indexOf('pixel-13'));
-    expect(values.indexOf('pixel-13')).toBeLessThan(values.indexOf('pixel-14'));
-    expect(values.indexOf('pixel-14')).toBeLessThan(values.indexOf('pixel-15'));
-    expect(values.indexOf('pixel-15')).toBeLessThan(values.indexOf('unifont'));
+function countDiffPixels(a: Uint8Array, b: Uint8Array): number {
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) {
+      diff++;
+    }
+  }
+  return diff;
+}
 
-    expect(FONT_SIZE_PRESETS).toEqual([10, 12, 13, 14, 15, 16, 20, 24, 28, 32]);
+describe('Unified composite typography & FreeType hinting', () => {
+  it('removes font-family selection, keeps size/bold config, and ignores legacy saved family keys', () => {
+    expect(FONT_SIZE_PRESETS).toEqual([10, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32]);
 
-    expect(normalizeFontFamily('pixel-13')).toBe('pixel-13');
-    expect(normalizeFontFamily('pixel-14')).toBe('pixel-14');
-    expect(normalizeFontFamily('pixel-15')).toBe('pixel-15');
+    const norm = normalizeFontConfig({ family: 'pixel-12', size: 18, bold: true, color: 'red', align: 'center' });
+    expect('family' in norm).toBe(false);
+    expect(norm.size).toBe(18);
+    expect(norm.bold).toBe(true);
+    expect(norm.color).toBe('red');
+    expect(norm.align).toBe('center');
 
-    expect(formatFontSummary({ family: 'pixel-13', size: 'auto' })).toContain('WQY 13');
-    expect(formatFontSummary({ family: 'pixel-14', size: 'auto' })).toContain('WQY 14');
-    expect(formatFontSummary({ family: 'pixel-15', size: 'auto' })).toContain('WQY 15');
-
-    expect(bestFontFamilyForSize(13, 'auto')).toBe('pixel-13');
-    expect(bestFontFamilyForSize(14, 'auto')).toBe('pixel-14');
-    expect(bestFontFamilyForSize(15, 'auto')).toBe('pixel-15');
-    expect(bestFontFamilyForSize(24, 'pixel-13')).toBe('auto');
-    expect(bestFontFamilyForSize(24, 'pixel-14')).toBe('auto');
-    expect(bestFontFamilyForSize(24, 'pixel-15')).toBe('auto');
+    expect(formatFontSummary({ family: 'unifont', size: 16, bold: true })).toBe('16px · Bold · Left');
+    expect(formatFontSummary({ size: 'auto' })).toBe('Auto · Left');
   });
 
-  it('resolves logical fontSize separately from native svgFontSize for explicit and auto families', () => {
-    const cases = [
-      { family: 'pixel-13' as const, px: 13 as const, nativeSvg: 15 },
-      { family: 'pixel-14' as const, px: 14 as const, nativeSvg: 15 },
-      { family: 'pixel-15' as const, px: 15 as const, nativeSvg: 18 },
-    ];
-
-    for (const c of cases) {
-      const explicitAuto = resolveEffectiveFont({ family: c.family, size: 'auto' }, 20, '今天');
-      expect(explicitAuto.kind).toBe('pixel');
-      expect(explicitAuto.metricSource).toBe(c.px);
-      expect(explicitAuto.fontSize).toBe(c.px);
-      expect(explicitAuto.svgFontSize).toBe(c.nativeSvg);
-      expect(explicitAuto.fontFamily).toContain(`WenQuanYi Bitmap Song ${c.px}px`);
-
-      const explicitScaled = resolveEffectiveFont({ family: c.family, size: c.px * 2 }, 12, '今天');
-      expect(explicitScaled.fontSize).toBe(c.px * 2);
-      expect(explicitScaled.svgFontSize).toBe(c.nativeSvg * 2);
-      expect(pixelFontSvgSize(c.px, 28)).toBe(Number(((28 * c.nativeSvg) / c.px).toFixed(2)));
-
-      const autoMatched = resolveEffectiveFont({ family: 'auto', size: c.px }, 12, 'Hello 今天');
-      expect(autoMatched.kind).toBe('pixel');
-      expect(autoMatched.metricSource).toBe(c.px);
-      expect(autoMatched.fontSize).toBe(c.px);
-      expect(autoMatched.svgFontSize).toBe(c.nativeSvg);
-      expect(autoMatched.fontFamily).toContain(`WenQuanYi Bitmap Song ${c.px}px`);
+  it('routes <=16px to DejaVu Sans + WenQuanYi Zen Hei Sharp and >16px to DejaVu Sans + Noto Sans CJK SC', () => {
+    for (const px of [10, 12, 13, 14, 15, 16]) {
+      const eff = resolveEffectiveFont({ size: px }, 12);
+      expect(eff.fontSize).toBe(px);
+      expect(eff.svgFontSize).toBe(px);
+      expect(eff.fontFamily).toBe(SMALL_CJK_FONT_STACK);
+    }
+    for (const px of [17, 18, 20, 24, 32]) {
+      const eff = resolveEffectiveFont({ size: px }, 12);
+      expect(eff.fontSize).toBe(px);
+      expect(eff.svgFontSize).toBe(px);
+      expect(eff.fontFamily).toBe(LARGE_CJK_FONT_STACK);
     }
   });
 
-  it('measures exact integer pixel widths for CJK and ASCII and falls back cleanly for missing Latin accents', () => {
-    expect(measurePixelTextWidth('今天', 13)).toBe(26);
-    expect(measurePixelTextWidth('今天', 14)).toBe(28);
-    expect(measurePixelTextWidth('今天', 15)).toBe(30);
+  it('applies exact bold rules: non-CJK always bold, CJK unbolded <16px, +1px synthetic bold ===16px, Noto Bold >16px', () => {
+    const renderPair = (text: string, size: number) => {
+      const regOut = renderUnifiedText({
+        boxX: 8,
+        boxY: 8,
+        boxW: 480,
+        boxH: 40,
+        text,
+        font: { size, bold: false, align: 'left' },
+        autoSizePx: size,
+        background: 'white',
+        colorMode: 'bwr',
+      });
+      const boldOut = renderUnifiedText({
+        boxX: 8,
+        boxY: 8,
+        boxW: 480,
+        boxH: 40,
+        text,
+        font: { size, bold: true, align: 'left' },
+        autoSizePx: size,
+        background: 'white',
+        colorMode: 'bwr',
+      });
+      const regSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="56" viewBox="0 0 500 56"><rect width="500" height="56" fill="#FFFFFF"/>${regOut.svg}</svg>`;
+      const boldSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="56" viewBox="0 0 500 56"><rect width="500" height="56" fill="#FFFFFF"/>${boldOut.svg}</svg>`;
+      const reg = rasterizeSvgToRgba(regSvg, 500, 56);
+      const bold = rasterizeSvgToRgba(boldSvg, 500, 56);
+      return { reg, bold, regStats: countInkAndGrey(reg.rgba), boldStats: countInkAndGrey(bold.rgba) };
+    };
 
-    expect(measurePixelTextWidth('H', 13)).toBe(8);
-    expect(measurePixelTextWidth('H', 14)).toBe(8);
-    expect(measurePixelTextWidth('H', 15)).toBe(9);
+    // Non-CJK: genuine DejaVu Sans Bold adds ink at every size
+    for (const sz of [12, 14, 16, 18, 20]) {
+      const { regStats, boldStats } = renderPair('1234567890ABCDEFG', sz);
+      expect(regStats.greyCount).toBe(0);
+      expect(boldStats.greyCount).toBe(0);
+      expect(boldStats.darkCount).toBeGreaterThan(regStats.darkCount);
+    }
 
-    expect(measureUnifiedTextWidth('今天', { family: 'pixel-13', size: 'auto' }, 12)).toBe(26);
-    expect(measureUnifiedTextWidth('今天', { family: 'pixel-14', size: 'auto' }, 12)).toBe(28);
-    expect(measureUnifiedTextWidth('今天', { family: 'pixel-15', size: 'auto' }, 12)).toBe(30);
-    expect(measureUnifiedTextWidth('今天', { family: 'pixel-14', size: 'auto', bold: true }, 12)).toBe(29);
+    // CJK < 16px: never bolded (0 differing pixels between bold: false and bold: true)
+    for (const sz of [12, 14, 15]) {
+      const { reg, bold, regStats, boldStats } = renderPair('年月日温度湿度预警', sz);
+      expect(regStats.greyCount).toBe(0);
+      expect(boldStats.greyCount).toBe(0);
+      expect(countDiffPixels(reg.rgba, bold.rgba)).toBe(0);
+    }
 
-    // 'ü' is missing from WenQuanYi 13-15px; width should fall back to DejaVu Sans instead of 0
-    for (const px of [13, 14, 15] as const) {
-      const withUmlaut = measurePixelTextWidth('Zürich', px);
-      const withoutUmlaut = measurePixelTextWidth('Zrich', px);
-      expect(withUmlaut).toBeGreaterThan(withoutUmlaut + 4);
+    // CJK === 16px: +1px horizontal synthetic bold adds ink with 0 gray pixels
+    {
+      const { reg, bold, regStats, boldStats } = renderPair('年月日温度湿度预警', 16);
+      expect(regStats.greyCount).toBe(0);
+      expect(boldStats.greyCount).toBe(0);
+      expect(boldStats.darkCount).toBeGreaterThan(regStats.darkCount);
+      expect(countDiffPixels(reg.rgba, bold.rgba)).toBeGreaterThan(0);
+
+      const regW = measureUnifiedTextWidth('年月日', { size: 16, bold: false }, 16);
+      const boldW = measureUnifiedTextWidth('年月日', { size: 16, bold: true }, 16);
+      expect(boldW).toBe(regW + 1);
+    }
+
+    // CJK > 16px: genuine Noto Sans CJK SC Bold adds ink with 0 gray pixels
+    for (const sz of [18, 20, 24]) {
+      const { regStats, boldStats } = renderPair('年月日温度湿度预警', sz);
+      expect(regStats.greyCount).toBe(0);
+      expect(boldStats.greyCount).toBe(0);
+      expect(boldStats.darkCount).toBeGreaterThan(regStats.darkCount);
     }
   });
 
-  it('rasterizes renderUnifiedText output at 13px, 14px, and 15px with zero anti-aliased gray pixels', () => {
-    const sample = 'Hello 14° 今天 周五 预警 ×1';
-    for (const px of [13, 14, 15] as const) {
-      const configs = [
-        { family: `pixel-${px}` as const, size: 'auto' as const, bold: false, align: 'left' as const },
-        { family: `pixel-${px}` as const, size: 'auto' as const, bold: true, align: 'center' as const },
-        { family: 'auto' as const, size: px, bold: false, align: 'right' as const },
-      ];
-      for (const font of configs) {
+  it('rasterizes mixed ASCII/CJK text and accented Latin cleanly with zero gray pixels across 10-24px', () => {
+    const sample = 'Zürich 14° 今天 周五 预警 ×1';
+    for (const px of [10, 12, 13, 14, 15, 16, 18, 20, 24]) {
+      for (const bold of [false, true]) {
         const rendered = renderUnifiedText({
           boxX: 8,
           boxY: 8,
-          boxW: 284,
-          boxH: 32,
+          boxW: 384,
+          boxH: 36,
           text: sample,
-          font,
-          autoSizePx: 12,
+          font: { size: px, bold, align: 'center' },
+          autoSizePx: px,
           background: 'white',
           colorMode: 'bwr',
         });
-        expect(rendered.fontSize).toBe(px);
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="48" viewBox="0 0 300 48"><rect width="300" height="48" fill="#FFFFFF"/>${rendered.svg}</svg>`;
-        const { rgba } = rasterizeSvgToRgba(svg, 300, 48);
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="52" viewBox="0 0 400 52"><rect width="400" height="52" fill="#FFFFFF"/>${rendered.svg}</svg>`;
+        const { rgba } = rasterizeSvgToRgba(svg, 400, 52);
         const { darkCount, greyCount } = countInkAndGrey(rgba);
         expect(darkCount).toBeGreaterThan(0);
         expect(greyCount).toBe(0);
       }
     }
+  });
+
+  it('produces different grid-fitted output compared to unhinted Resvg (which emits anti-aliased gray pixels)', () => {
+    const cases = [
+      { family: SMALL_CJK_FONT_STACK, text: '1234567890ABCDEFG', size: 18 },
+      { family: LARGE_CJK_FONT_STACK, text: '温度湿度逾期预警', size: 20 },
+    ];
+
+    for (const c of cases) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="44" viewBox="0 0 320 44"><rect width="320" height="44" fill="#FFFFFF"/><text x="8" y="30" font-family="${c.family}" font-size="${c.size}" fill="#000000">${c.text}</text></svg>`;
+      const hinted = rasterizeSvgToRgba(svg, 320, 44, { hinting: true });
+      const unhinted = rasterizeSvgToRgba(svg, 320, 44, { hinting: false });
+
+      const hStats = countInkAndGrey(hinted.rgba);
+      const uStats = countInkAndGrey(unhinted.rgba);
+      expect(hStats.darkCount).toBeGreaterThan(0);
+      expect(hStats.greyCount).toBe(0);
+      expect(uStats.greyCount).toBeGreaterThan(0);
+      expect(countDiffPixels(hinted.rgba, unhinted.rgba)).toBeGreaterThan(0);
+    }
+  });
+
+  it('supports multi-color tspan segments and middle/end text-anchor alignment with hinting enabled', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="64" viewBox="0 0 320 64"><rect width="320" height="64" fill="#FFFFFF"/><text x="160" y="24" text-anchor="middle" font-family="${LARGE_CJK_FONT_STACK}" font-size="18" fill="#000000">9°<tspan fill="#FF0000">/14°</tspan></text><text x="310" y="52" text-anchor="end" font-family="${LARGE_CJK_FONT_STACK}" font-size="18" fill="#000000">预警<tspan fill="#FF0000">×1</tspan></text></svg>`;
+    const { rgba } = rasterizeSvgToRgba(svg, 320, 64);
+
+    let blackCount = 0;
+    let redCount = 0;
+    let otherCount = 0;
+    for (let i = 0; i < rgba.length; i += 4) {
+      const r = rgba[i];
+      const g = rgba[i + 1];
+      const b = rgba[i + 2];
+      if (r === 255 && g === 255 && b === 255) continue;
+      if (r === 0 && g === 0 && b === 0) blackCount++;
+      else if (r === 255 && g === 0 && b === 0) redCount++;
+      else otherCount++;
+    }
+    expect(blackCount).toBeGreaterThan(0);
+    expect(redCount).toBeGreaterThan(0);
+    expect(otherCount).toBe(0);
+  });
+
+  it('supports overflow modes (truncate, squeeze, shrink) preserving multi-color tspans and zero gray pixels', () => {
+    const normTrunc = normalizeFontConfig({ size: 18, overflow: 'invalid' });
+    expect(normTrunc.overflow).toBe('truncate');
+    expect(formatFontSummary({ size: 18, overflow: 'truncate' })).toBe('18px · Left');
+    expect(formatFontSummary({ size: 18, overflow: 'squeeze' })).toBe('18px · Left · Squeeze');
+    expect(formatFontSummary({ size: 18, overflow: 'shrink' })).toBe('18px · Left · Shrink');
+
+    const text = '-22°/-15°';
+    const rawSvgInner = '-22°<tspan fill="#000000">/</tspan><tspan fill="#FF0000">-15°</tspan>';
+    const boxW = 74;
+
+    const renderMode = (overflow: 'truncate' | 'squeeze' | 'shrink') => {
+      const out = renderUnifiedText({
+        boxX: 8,
+        boxY: 8,
+        boxW,
+        boxH: 30,
+        text,
+        rawSvgInner,
+        font: { size: 18, bold: true, align: 'center', overflow },
+        autoSizePx: 18,
+        background: 'white',
+        colorMode: 'bwr',
+      });
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="46" viewBox="0 0 90 46"><rect width="90" height="46" fill="#FFFFFF"/>${out.svg}</svg>`;
+      const { rgba } = rasterizeSvgToRgba(svg, 90, 46);
+      let grey = 0;
+      let ink = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        const r = rgba[i];
+        const g = rgba[i + 1];
+        const b = rgba[i + 2];
+        if (r === g && g === b && r > 10 && r < 245) grey++;
+        if (r < 40 || (r > 200 && g < 40)) ink++;
+      }
+      return { out, grey, ink };
+    };
+
+    const truncRes = renderMode('truncate');
+    expect(truncRes.out.svg).toContain('…');
+    expect(truncRes.out.svg).not.toContain('<tspan');
+
+    const squeezeRes = renderMode('squeeze');
+    expect(squeezeRes.out.svg).not.toContain('…');
+    expect(squeezeRes.out.svg).toContain('<tspan fill="#FF0000">');
+    expect(squeezeRes.out.svg).toContain('letter-spacing=');
+    expect(squeezeRes.out.measuredWidth).toBeLessThanOrEqual(boxW + 0.5);
+    expect(squeezeRes.grey).toBe(0);
+    expect(squeezeRes.ink).toBeGreaterThan(0);
+
+    const shrinkRes = renderMode('shrink');
+    expect(shrinkRes.out.svg).not.toContain('…');
+    expect(shrinkRes.out.svg).toContain('<tspan fill="#FF0000">');
+    expect(shrinkRes.out.fontSize).toBeLessThan(18);
+    expect(shrinkRes.out.measuredWidth).toBeLessThanOrEqual(boxW + 0.5);
+    expect(shrinkRes.grey).toBe(0);
+    expect(shrinkRes.ink).toBeGreaterThan(0);
   });
 });

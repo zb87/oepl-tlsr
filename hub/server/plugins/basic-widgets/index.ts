@@ -44,7 +44,6 @@ const MONTHS_DE = [
 ];
 
 export const DEFAULT_CUSTOM_TEXT_FONT: FontConfig = {
-  family: 'auto',
   size: 'auto',
   color: 'auto',
   bold: true,
@@ -53,7 +52,6 @@ export const DEFAULT_CUSTOM_TEXT_FONT: FontConfig = {
 };
 
 export const DEFAULT_DATE_FONT: FontConfig = {
-  family: 'auto',
   size: 'auto',
   color: 'auto',
   bold: true,
@@ -62,7 +60,6 @@ export const DEFAULT_DATE_FONT: FontConfig = {
 };
 
 export const DEFAULT_REFRESH_TIME_FONT: FontConfig = {
-  family: 'auto',
   size: 'auto',
   color: 'auto',
   bold: false,

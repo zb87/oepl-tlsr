@@ -21,7 +21,6 @@ type StationLocale = 'en' | 'de' | 'zh-CN';
 
 export const STATIONBOARD_DEFAULT_FONTS = {
   headerFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -29,7 +28,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   lineFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -37,7 +35,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   timeFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -45,7 +42,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   delayFont: {
-    family: 'auto',
     size: 'auto',
     color: 'red',
     bold: true,
@@ -53,7 +49,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   destinationFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -61,7 +56,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   platformFont: {
-    family: 'auto',
     size: 'auto',
     color: 'auto',
     bold: true,
@@ -69,7 +63,6 @@ export const STATIONBOARD_DEFAULT_FONTS = {
     widthMode: 'auto',
   } satisfies FontConfig,
   nextTimeFont: {
-    family: 'dejavu-sans',
     size: 'auto',
     color: 'auto',
     bold: true,
