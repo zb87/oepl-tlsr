@@ -35,7 +35,7 @@ export interface TilePadding {
   left: number;
 }
 
-export type FontFamilyId = 'auto' | 'pixel-10' | 'pixel-12' | 'unifont' | 'dejavu-sans' | 'noto-cjk';
+export type FontFamilyId = 'auto' | 'pixel-10' | 'pixel-12' | 'pixel-13' | 'pixel-14' | 'pixel-15' | 'unifont' | 'dejavu-sans' | 'noto-cjk';
 export type FontColorOption = 'auto' | 'black' | 'red' | 'white';
 export type TextAlignOption = 'left' | 'center' | 'right';
 export type TextVerticalAlignOption = 'top' | 'center' | 'bottom';

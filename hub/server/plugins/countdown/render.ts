@@ -412,13 +412,13 @@ function renderInlineTextSegment(opts: {
 
   if (eff.kind === 'pixel' && eff.bold) {
     const svg =
-      `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}" fill="${ink}"${preserveAttr}>${content}</text>` +
-      `<text x="${x + 1}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}" fill="${ink}"${preserveAttr}>${content}</text>`;
+      `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}"${preserveAttr}>${content}</text>` +
+      `<text x="${x + 1}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}"${preserveAttr}>${content}</text>`;
     return { svg, width, fontSize: eff.fontSize };
   }
 
   const weightAttr = eff.kind !== 'pixel' && eff.bold ? ' font-weight="700"' : '';
-  const svg = `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}"${weightAttr} fill="${ink}"${preserveAttr}>${content}</text>`;
+  const svg = `<text x="${x}" y="${y}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}"${weightAttr} fill="${ink}"${preserveAttr}>${content}</text>`;
   return { svg, width, fontSize: eff.fontSize };
 }
 

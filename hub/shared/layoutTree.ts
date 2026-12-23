@@ -107,7 +107,60 @@ export function normalizeLayoutCanvas(raw?: Partial<LayoutCanvasSpec> | null): L
 export function normalizeSplitRatio(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return 0.5;
-  return Math.max(0.1, Math.min(0.9, Math.round(n * 1000) / 1000));
+  return Math.max(0.1, Math.min(0.9, Math.round(n * 10000) / 10000));
+}
+
+export interface SplitPixelMetrics {
+  totalSpan: number;
+  gap: number;
+  availablePx: number;
+  firstPx: number;
+  secondPx: number;
+  minFirstPx: number;
+  maxFirstPx: number;
+  minSecondPx: number;
+  maxSecondPx: number;
+}
+
+export function computeSplitPixelMetrics(
+  boundsSpan: number,
+  gap: number,
+  ratio: number
+): SplitPixelMetrics {
+  const totalSpan = Math.max(2, Math.round(boundsSpan));
+  const effGap = Math.min(normalizeSplitGap(gap, 4), Math.max(0, totalSpan - 2));
+  const availablePx = Math.max(2, totalSpan - effGap);
+  const normRatio = normalizeSplitRatio(ratio);
+  const firstPx = Math.max(1, Math.min(availablePx - 1, Math.round(availablePx * normRatio)));
+  const secondPx = Math.max(1, availablePx - firstPx);
+  const minFirstPx = Math.max(1, Math.ceil(availablePx * 0.1));
+  const maxFirstPx = Math.min(availablePx - 1, Math.floor(availablePx * 0.9));
+  const minSecondPx = Math.max(1, availablePx - maxFirstPx);
+  const maxSecondPx = Math.min(availablePx - 1, availablePx - minFirstPx);
+  return {
+    totalSpan,
+    gap: effGap,
+    availablePx,
+    firstPx,
+    secondPx,
+    minFirstPx,
+    maxFirstPx,
+    minSecondPx,
+    maxSecondPx,
+  };
+}
+
+export function splitRatioFromFirstPx(firstPx: number, availablePx: number): number {
+  const avail = Math.max(2, Math.round(availablePx));
+  const minFirst = Math.max(1, Math.ceil(avail * 0.1));
+  const maxFirst = Math.min(avail - 1, Math.floor(avail * 0.9));
+  const clampedPx = Math.max(minFirst, Math.min(maxFirst, Math.round(firstPx)));
+  return normalizeSplitRatio(clampedPx / avail);
+}
+
+export function splitRatioFromSecondPx(secondPx: number, availablePx: number): number {
+  const avail = Math.max(2, Math.round(availablePx));
+  return splitRatioFromFirstPx(avail - Math.round(secondPx), avail);
 }
 
 export function normalizeLayoutNode(

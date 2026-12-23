@@ -169,21 +169,24 @@ describe('Swiss Weather fine-grained tiles & multi-color rendering', () => {
     }
   });
 
-  it('renders centered pixelText labels with zero anti-aliased gray pixels at 10px, 12px, and 16px', () => {
+  it('renders centered pixelText labels with zero anti-aliased gray pixels at 10px, 12px, 13px, 14px, 15px, and 16px', () => {
     const words = ['Today', 'Thu', 'Fri', 'Sat', '14°', '9°|<tspan fill="#FF0000">14°</tspan>', 'Alert x1', '预警 ×1', '今天', '周五'];
-    for (const size of [10, 12, 16] as const) {
+    for (const size of [10, 12, 13, 14, 15, 16] as const) {
       const elements = words
         .map((w, idx) => pixelText({ x: 151, y: 24 + idx * 24, size, text: w, anchor: 'middle' }))
         .join('');
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="280" viewBox="0 0 300 280"><rect width="300" height="280" fill="#FFFFFF"/>${elements}</svg>`;
       const { rgba } = rasterizeSvgToRgba(svg, 300, 280);
       let greyCount = 0;
+      let darkCount = 0;
       for (let i = 0; i < rgba.length; i += 4) {
         const r = rgba[i];
         const g = rgba[i + 1];
         const b = rgba[i + 2];
         if (r === g && g === b && r > 10 && r < 245) greyCount++;
+        if (r < 40 && g < 40 && b < 40) darkCount++;
       }
+      expect(darkCount).toBeGreaterThan(0);
       expect(greyCount).toBe(0);
     }
   });
@@ -254,8 +257,12 @@ describe('Swiss Weather fine-grained tiles & multi-color rendering', () => {
   it('renders current-today with full range width when current temp is hidden, inline rain+icon alert (×N), and scaled icons', async () => {
     expect(bestFontFamilyForSize(10, 'auto')).toBe('pixel-10');
     expect(bestFontFamilyForSize(12, 'dejavu-sans')).toBe('pixel-12');
+    expect(bestFontFamilyForSize(13, 'auto')).toBe('pixel-13');
+    expect(bestFontFamilyForSize(14, 'dejavu-sans')).toBe('pixel-14');
+    expect(bestFontFamilyForSize(15, 'pixel-12')).toBe('pixel-15');
     expect(bestFontFamilyForSize(16, 'pixel-10')).toBe('unifont');
     expect(bestFontFamilyForSize(24, 'pixel-12')).toBe('auto');
+    expect(bestFontFamilyForSize(24, 'pixel-14')).toBe('auto');
     expect(bestFontFamilyForSize(24, 'dejavu-sans')).toBe('dejavu-sans');
 
     const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'heavy-rain')!;

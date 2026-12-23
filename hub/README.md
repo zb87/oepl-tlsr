@@ -88,6 +88,10 @@ hub/
 │   └── fonts/                  # Bundled TTF/OTF fonts (loaded with loadSystemFonts: false)
 │       ├── DejaVuSans.ttf
 │       ├── DejaVuSans-Bold.ttf
+│       ├── NotoSansCJKsc-Bold.otf
+│       ├── WenQuanYi.Bitmap.Song.13px.ttf
+│       ├── WenQuanYi.Bitmap.Song.14px.ttf
+│       ├── WenQuanYi.Bitmap.Song.15px.ttf
 │       ├── fusion-pixel-10px-proportional-zh_hans.ttf
 │       ├── fusion-pixel-12px-proportional-zh_hans.ttf
 │       └── unifont-18.0.02.otf
@@ -169,10 +173,11 @@ Standard outline fonts anti-aliased and then 1-bit thresholded at small sizes (`
 - **Mono-Color Pixel Fonts (all UI labels, headers, dates, axes, forecast cards)**:
   - `10px`: `Fusion Pixel 10px Prop zh-Hans`
   - `12px`: `Fusion Pixel 12px Prop zh-Hans`
+  - `13px`, `14px`, `15px`: [`WenQuanYi Bitmap Song 13px / 14px / 15px`](https://github.com/AmusementClub/WenQuanYi-Bitmap-Song-TTF) (rendered at exact 1:1 bitmap scale via `svgFontSize` compensation — `15` / `15` / `18` — for their upstream `1500` / `1800` `unitsPerEm` headers, loaded on demand in `server/engine/rasterizer.ts`, with `DejaVu Sans` fallback for accented Latin characters absent from the bitmap set)
   - `16px`: `GNU Unifont 18.0.02` (complete BMP CJK + Latin bitmap outlines at exact 16px)
   - `pixelText()` in `server/plugins/sdk.ts` measures exact SFNT `cmap`/`hmtx` advance widths so `anchor="middle"` strings snap to integer `Math.floor(x - width / 2)` pixel columns—avoiding SVG `text-anchor="middle"` half-pixel (`X.5`) stem doubling on odd-width words like `"Today"` and `"Fri"`.
 - **Large Hero Numerals**: `DejaVu Sans Bold` (`20px–64px`) stays clean and bold above hero scale.
-- **Auto Font Family vs. Locked Pixel Sizes (`resolveEffectiveFont` in `server/plugins/sdk.ts`)**: Setting `family: 'auto'` with `size: 'auto'` lets tiles automatically select `pixel-10`, `pixel-12`, `unifont` (`16px`), or hero vector fonts based on each tile's rendered inner dimensions (after padding). Setting `family` explicitly to `'pixel-10'`, `'pixel-12'`, or `'unifont'` locks the rendered size to `10px`, `12px`, or `16px` when `size` is `'auto'`.
+- **Auto Font Family vs. Locked Pixel Sizes (`resolveEffectiveFont` in `server/plugins/sdk.ts`)**: Setting `family: 'auto'` with `size: 'auto'` lets tiles automatically select `pixel-10`, `pixel-12`, `pixel-13`, `pixel-14`, `pixel-15`, `unifont` (`16px`), or hero vector fonts based on each tile's rendered inner dimensions (after padding). Setting `family` explicitly to `'pixel-10'`, `'pixel-12'`, `'pixel-13'`, `'pixel-14'`, `'pixel-15'`, or `'unifont'` locks the rendered size to `10px`, `12px`, `13px`, `14px`, `15px`, or `16px` when `size` is `'auto'`.
 - **Nearest Quantization (`dither = 0`)**: Sharp edges and pixel fonts stay razor-sharp without dithering noise.
 
 ---
@@ -187,7 +192,7 @@ Standard outline fonts anti-aliased and then 1-bit thresholded at small sizes (`
 cd hub
 npm install
 
-# Run unit & Supertest integration tests (16 test files, 71 tests)
+# Run unit & Supertest integration tests (17 test files, 76 tests)
 npm test
 
 # Start dev mode (Express API on :18640 + Vite HMR client on :5175 proxying /api)
@@ -437,7 +442,7 @@ Import everything from `../sdk.js` (`hub/server/plugins/sdk.ts`):
   - Returns `{ kind: 'svg', svg, recommendedDither?: 0 | 1 | 2 }` or `{ kind: 'rgba', width, height, pixels, recommendedDither?: 0 | 1 | 2 }`.
 
 SDK typography & SVG helpers exported from `server/plugins/sdk.ts`:
-- `PIXEL_FONT_10`, `PIXEL_FONT_12`, `PIXEL_FONT_16`, `HERO_FONT_STACK`, `pixelFontForSize(px)`
+- `PIXEL_FONT_10`, `PIXEL_FONT_12`, `PIXEL_FONT_13`, `PIXEL_FONT_14`, `PIXEL_FONT_15`, `PIXEL_FONT_16`, `HERO_FONT_STACK`, `pixelFontForSize(px)`, `pixelFontSvgSize(metricSource, displayFontSize)`
 - `measurePixelTextWidth(textWithOptionalTags, px)`
 - `pixelText({ x, y, size, text, fill?, anchor?, extra? })` — automatically converts `anchor: 'middle'` into integer start coordinates so 1px glyphs never blur.
 - `escapeXml(str)`, `applyConfigDefaults(schema, rawConfig)`, `deriveScreenSpec(w, h, colorMode)`
@@ -445,7 +450,7 @@ SDK typography & SVG helpers exported from `server/plugins/sdk.ts`:
 ### Screen Specifications & Layout Guidelines
 
 1. **Use exact palette colors**: Render text/shapes purely in `#FFFFFF` (white), `#000000` (black), and `#FF0000` (red when `screen.colorMode === 'bwr'`; otherwise use `#000000` or hatched SVG `<pattern>`).
-2. **Use `pixelText()` for body/label copy (`10px`, `12px`, `16px`)**: Keeps English, German, and Simplified Chinese completely crisp after 1-bit quantization. Reserve `HERO_FONT_STACK` (`DejaVu Sans Bold`) for large headline numbers (`>= 20px`).
+2. **Use `pixelText()` for body/label copy (`10px`, `12px–16px`)**: Keeps English, German, and Simplified Chinese completely crisp after 1-bit quantization. Reserve `HERO_FONT_STACK` (`DejaVu Sans Bold`) for large headline numbers (`>= 20px`).
 3. **Add `shape-rendering="crispEdges"`** to 1px–2px rules, chart bars, and card borders.
 4. **Return `recommendedDither: 0`** for vector/UI screens (use `1` only for photographic/greyscale artwork).
 5. **Handle all 3 `sizeClass` tiers & both orientations**: Preview Studio tests `800×480`, `400×300`, `296×152`, and `250×128` in BW & BWR.

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ClipboardPaste, Columns2, Copy, MoreHorizontal, Rows2, Trash2 } from 'lucide-react';
-import { collectTileNodes, findNodeById, solveLayoutGeometry } from '../../../shared/layoutTree';
+import {
+  collectTileNodes,
+  computeSplitPixelMetrics,
+  findNodeById,
+  solveLayoutGeometry,
+  splitRatioFromFirstPx,
+} from '../../../shared/layoutTree';
 import type {
   LayoutNode,
   LayoutStyle,
@@ -159,16 +165,15 @@ export function LayoutTreeCanvas({
     const pxX = (e.clientX - rect.left) / (rect.width / width);
     const pxY = (e.clientY - rect.top) / (rect.height / height);
 
-    let rawRatio: number;
     if (draggingSplit.direction === 'row') {
       const avail = Math.max(2, draggingSplit.boundsW - draggingSplit.gap);
-      rawRatio = (pxX - draggingSplit.boundsX - draggingSplit.gap / 2) / avail;
+      const targetFirstPx = Math.round(pxX - draggingSplit.boundsX - draggingSplit.gap / 2);
+      onUpdateSplitRatio(draggingSplit.splitId, splitRatioFromFirstPx(targetFirstPx, avail));
     } else {
       const avail = Math.max(2, draggingSplit.boundsH - draggingSplit.gap);
-      rawRatio = (pxY - draggingSplit.boundsY - draggingSplit.gap / 2) / avail;
+      const targetFirstPx = Math.round(pxY - draggingSplit.boundsY - draggingSplit.gap / 2);
+      onUpdateSplitRatio(draggingSplit.splitId, splitRatioFromFirstPx(targetFirstPx, avail));
     }
-    const clamped = Math.max(0.1, Math.min(0.9, Math.round(rawRatio * 100) / 100));
-    onUpdateSplitRatio(draggingSplit.splitId, clamped);
   };
 
   const handlePointerUpDivider = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -366,19 +371,24 @@ export function LayoutTreeCanvas({
                 onPointerUp={handlePointerUpDivider}
                 onPointerCancel={handlePointerUpDivider}
                 onKeyDown={(e) => {
-                  const step = e.shiftKey ? 0.05 : 0.01;
+                  const metrics = computeSplitPixelMetrics(
+                    d.direction === 'row' ? d.boundsW : d.boundsH,
+                    d.gap,
+                    curRatio
+                  );
+                  const deltaPx = e.shiftKey ? 10 : 1;
                   if (
                     (d.direction === 'row' && e.key === 'ArrowLeft') ||
                     (d.direction === 'column' && e.key === 'ArrowUp')
                   ) {
                     e.preventDefault();
-                    onUpdateSplitRatio(d.splitId, Math.max(0.1, Math.round((curRatio - step) * 100) / 100));
+                    onUpdateSplitRatio(d.splitId, splitRatioFromFirstPx(metrics.firstPx - deltaPx, metrics.availablePx));
                   } else if (
                     (d.direction === 'row' && e.key === 'ArrowRight') ||
                     (d.direction === 'column' && e.key === 'ArrowDown')
                   ) {
                     e.preventDefault();
-                    onUpdateSplitRatio(d.splitId, Math.min(0.9, Math.round((curRatio + step) * 100) / 100));
+                    onUpdateSplitRatio(d.splitId, splitRatioFromFirstPx(metrics.firstPx + deltaPx, metrics.availablePx));
                   }
                 }}
               >

@@ -25,11 +25,19 @@ export interface RasterizedImage {
   rgba: Uint8Array;
 }
 
+const ON_DEMAND_FONTS: Array<{ fileSuffix: string; svgToken: string }> = [
+  { fileSuffix: 'NotoSansCJKsc-Bold.otf', svgToken: 'Noto Sans CJK' },
+  { fileSuffix: 'WenQuanYi.Bitmap.Song.13px.ttf', svgToken: 'WenQuanYi Bitmap Song 13px' },
+  { fileSuffix: 'WenQuanYi.Bitmap.Song.14px.ttf', svgToken: 'WenQuanYi Bitmap Song 14px' },
+  { fileSuffix: 'WenQuanYi.Bitmap.Song.15px.ttf', svgToken: 'WenQuanYi Bitmap Song 15px' },
+];
+
 export function rasterizeSvgToRgba(svg: string, expectedWidth: number, expectedHeight: number): RasterizedImage {
   const allFontFiles = getBundledFontFiles();
-  const fontFiles = svg.includes('Noto Sans CJK')
-    ? allFontFiles
-    : allFontFiles.filter((f) => !f.endsWith('NotoSansCJKsc-Bold.otf'));
+  const fontFiles = allFontFiles.filter((f) => {
+    const rule = ON_DEMAND_FONTS.find((r) => f.endsWith(r.fileSuffix));
+    return !rule || svg.includes(rule.svgToken);
+  });
   const resvg = new Resvg(svg, {
     fitTo: {
       mode: 'width',

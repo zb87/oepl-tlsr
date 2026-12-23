@@ -12,12 +12,15 @@ export const FONT_FAMILY_OPTIONS: Array<{ value: FontFamilyId; label: string; hi
   { value: 'auto', label: 'Auto (Smart Default)' },
   { value: 'pixel-10', label: 'Fusion Pixel 10px' },
   { value: 'pixel-12', label: 'Fusion Pixel 12px' },
+  { value: 'pixel-13', label: 'WenQuanYi Bitmap Song 13px' },
+  { value: 'pixel-14', label: 'WenQuanYi Bitmap Song 14px' },
+  { value: 'pixel-15', label: 'WenQuanYi Bitmap Song 15px' },
   { value: 'unifont', label: 'Unifont 16px Pixel' },
   { value: 'dejavu-sans', label: 'DejaVu Sans (Vector)' },
   { value: 'noto-cjk', label: 'Noto Sans CJK SC (Vector)' },
 ];
 
-export const FONT_SIZE_PRESETS = [10, 12, 14, 16, 20, 24, 28, 32] as const;
+export const FONT_SIZE_PRESETS = [10, 12, 13, 14, 15, 16, 20, 24, 28, 32] as const;
 
 export const FONT_COLOR_OPTIONS: Array<{ value: FontColorOption; label: string }> = [
   { value: 'auto', label: 'Auto' },
@@ -42,6 +45,9 @@ export function normalizeFontFamily(raw: unknown, fallback: FontFamilyId = 'auto
     raw === 'auto' ||
     raw === 'pixel-10' ||
     raw === 'pixel-12' ||
+    raw === 'pixel-13' ||
+    raw === 'pixel-14' ||
+    raw === 'pixel-15' ||
     raw === 'unifont' ||
     raw === 'dejavu-sans' ||
     raw === 'noto-cjk'
@@ -162,11 +168,17 @@ export function formatFontSummary(raw: unknown, defaults: Partial<FontConfig> = 
         ? 'Pixel 10'
         : f.family === 'pixel-12'
           ? 'Pixel 12'
-          : f.family === 'unifont'
-            ? 'Unifont'
-            : f.family === 'dejavu-sans'
-              ? 'DejaVu'
-              : 'Noto CJK';
+          : f.family === 'pixel-13'
+            ? 'WQY 13'
+            : f.family === 'pixel-14'
+              ? 'WQY 14'
+              : f.family === 'pixel-15'
+                ? 'WQY 15'
+                : f.family === 'unifont'
+                  ? 'Unifont'
+                  : f.family === 'dejavu-sans'
+                    ? 'DejaVu'
+                    : 'Noto CJK';
   const szLabel = f.size === 'auto' ? 'Auto' : `${f.size}px`;
   const parts: string[] = [famLabel, szLabel];
   if (typeof f.lineHeight === 'number') parts.push(`LH ${f.lineHeight}px`);
@@ -183,8 +195,18 @@ export function formatFontSummary(raw: unknown, defaults: Partial<FontConfig> = 
 export function bestFontFamilyForSize(size: number, currentFamily: FontFamilyId): FontFamilyId {
   if (size === 10) return 'pixel-10';
   if (size === 12) return 'pixel-12';
+  if (size === 13) return 'pixel-13';
+  if (size === 14) return 'pixel-14';
+  if (size === 15) return 'pixel-15';
   if (size === 16) return 'unifont';
-  if (currentFamily === 'pixel-10' || currentFamily === 'pixel-12' || currentFamily === 'unifont') {
+  if (
+    currentFamily === 'pixel-10' ||
+    currentFamily === 'pixel-12' ||
+    currentFamily === 'pixel-13' ||
+    currentFamily === 'pixel-14' ||
+    currentFamily === 'pixel-15' ||
+    currentFamily === 'unifont'
+  ) {
     return 'auto';
   }
   return currentFamily;

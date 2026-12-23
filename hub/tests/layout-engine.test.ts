@@ -5,10 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  computeSplitPixelMetrics,
   createEmptyTileNode,
   deleteTileNode,
   findNodePath,
+  normalizeSplitRatio,
   solveLayoutGeometry,
+  splitRatioFromFirstPx,
+  splitRatioFromSecondPx,
   splitTileNode,
   swapSplitChildren,
 } from '../shared/layoutTree.js';
@@ -117,6 +121,55 @@ describe('Layout Engine, Split Tree, 15s RPC Cache, Global Settings & Partial Fa
     const afterDel = deleteTileNode(tree, 't1')!;
     expect(afterDel.kind).toBe('split');
     expect(deleteTileNode(afterDel, s1.newTileId)!.kind).toBe('tile');
+  });
+
+  it('round-trips every integer pixel split size cleanly across display spans and gaps', () => {
+    expect(normalizeSplitRatio(0.12344)).toBe(0.1234);
+
+    for (const totalSpan of [250, 296, 400, 800, 1600]) {
+      for (const gap of [0, 4]) {
+        const baseMetrics = computeSplitPixelMetrics(totalSpan, gap, 0.5);
+        expect(baseMetrics.firstPx + baseMetrics.secondPx + baseMetrics.gap).toBe(totalSpan);
+
+        for (let px = baseMetrics.minFirstPx; px <= baseMetrics.maxFirstPx; px++) {
+          const ratio = splitRatioFromFirstPx(px, baseMetrics.availablePx);
+          const tree: LayoutNode = {
+            id: 's',
+            kind: 'split',
+            direction: 'row',
+            ratio,
+            gap,
+            first: createEmptyTileNode('a'),
+            second: createEmptyTileNode('b'),
+          };
+          const geom = solveLayoutGeometry(tree, totalSpan, 100);
+          const firstTile = geom.tiles.find((t) => t.nodeId === 'a')!;
+          const secondTile = geom.tiles.find((t) => t.nodeId === 'b')!;
+          expect(firstTile.width).toBe(px);
+          expect(secondTile.width).toBe(baseMetrics.availablePx - px);
+        }
+
+        // Verify symmetric second-region pixel conversion
+        for (const secondPx of [
+          baseMetrics.minSecondPx,
+          Math.floor((baseMetrics.minSecondPx + baseMetrics.maxSecondPx) / 2),
+          baseMetrics.maxSecondPx,
+        ]) {
+          const ratio = splitRatioFromSecondPx(secondPx, baseMetrics.availablePx);
+          const m = computeSplitPixelMetrics(totalSpan, gap, ratio);
+          expect(m.secondPx).toBe(secondPx);
+          expect(m.firstPx).toBe(baseMetrics.availablePx - secondPx);
+        }
+
+        // Out-of-range pixel values clamp cleanly to [minFirstPx, maxFirstPx]
+        const lowRatio = splitRatioFromFirstPx(0, baseMetrics.availablePx);
+        const negRatio = splitRatioFromFirstPx(-50, baseMetrics.availablePx);
+        const highRatio = splitRatioFromFirstPx(baseMetrics.availablePx, baseMetrics.availablePx);
+        expect(computeSplitPixelMetrics(totalSpan, gap, lowRatio).firstPx).toBe(baseMetrics.minFirstPx);
+        expect(computeSplitPixelMetrics(totalSpan, gap, negRatio).firstPx).toBe(baseMetrics.minFirstPx);
+        expect(computeSplitPixelMetrics(totalSpan, gap, highRatio).firstPx).toBe(baseMetrics.maxFirstPx);
+      }
+    }
   });
 
   it('supports mixed dithering across sibling tiles without cross-tile bleed', async () => {

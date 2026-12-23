@@ -291,15 +291,23 @@ export function escapeXml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export type PixelFontSize = 10 | 12 | 13 | 14 | 15 | 16;
+
 export const PIXEL_FONT_10 = "'Fusion Pixel 10px Prop zh-Hans', 'DejaVu Sans', sans-serif";
 export const PIXEL_FONT_12 = "'Fusion Pixel 12px Prop zh-Hans', 'DejaVu Sans', sans-serif";
+export const PIXEL_FONT_13 = "'WenQuanYi Bitmap Song 13px', 'DejaVu Sans', sans-serif";
+export const PIXEL_FONT_14 = "'WenQuanYi Bitmap Song 14px', 'DejaVu Sans', sans-serif";
+export const PIXEL_FONT_15 = "'WenQuanYi Bitmap Song 15px', 'DejaVu Sans', sans-serif";
 export const PIXEL_FONT_16 = "'Unifont', 'DejaVu Sans', sans-serif";
 export const HERO_FONT_STACK = "'DejaVu Sans', sans-serif";
 export const VECTOR_CJK_FONT_STACK = "'Noto Sans CJK SC', 'DejaVu Sans', sans-serif";
 export const EPAPER_FONT_STACK = PIXEL_FONT_12;
 
-export function pixelFontForSize(px: 10 | 12 | 16): string {
+export function pixelFontForSize(px: PixelFontSize): string {
   if (px === 10) return PIXEL_FONT_10;
+  if (px === 13) return PIXEL_FONT_13;
+  if (px === 14) return PIXEL_FONT_14;
+  if (px === 15) return PIXEL_FONT_15;
   if (px === 16) return PIXEL_FONT_16;
   return PIXEL_FONT_12;
 }
@@ -310,13 +318,32 @@ interface ParsedFontMetrics {
   hasGlyph: (codepoint: number) => boolean;
 }
 
-const PIXEL_FONT_FILES: Record<10 | 12 | 16, string> = {
+const PIXEL_FONT_FILES: Record<PixelFontSize, string> = {
   10: 'fusion-pixel-10px-proportional-zh_hans.ttf',
   12: 'fusion-pixel-12px-proportional-zh_hans.ttf',
+  13: 'WenQuanYi.Bitmap.Song.13px.ttf',
+  14: 'WenQuanYi.Bitmap.Song.14px.ttf',
+  15: 'WenQuanYi.Bitmap.Song.15px.ttf',
   16: 'unifont-18.0.02.otf',
 };
 
-const fontMetricsCache = new Map<10 | 12 | 16, ParsedFontMetrics | null>();
+const PIXEL_FONT_NATIVE_SVG_SIZE: Record<PixelFontSize, number> = {
+  10: 10,
+  12: 12,
+  13: 15,
+  14: 15,
+  15: 18,
+  16: 16,
+};
+
+export function pixelFontSvgSize(metricSource: PixelFontSize, displayFontSize: number): number {
+  const nativeSvg = PIXEL_FONT_NATIVE_SVG_SIZE[metricSource];
+  if (nativeSvg === metricSource) return displayFontSize;
+  if (displayFontSize === metricSource) return nativeSvg;
+  return Number(((displayFontSize * nativeSvg) / metricSource).toFixed(2));
+}
+
+const fontMetricsCache = new Map<PixelFontSize, ParsedFontMetrics | null>();
 
 function parseSfntMetrics(filePath: string): ParsedFontMetrics | null {
   if (!fs.existsSync(filePath)) return null;
@@ -425,7 +452,7 @@ function getVectorCjkFontMetrics(): ParsedFontMetrics | null {
   return vectorCjkFontMetrics;
 }
 
-function getFontMetrics(px: 10 | 12 | 16): ParsedFontMetrics | null {
+function getFontMetrics(px: PixelFontSize): ParsedFontMetrics | null {
   if (fontMetricsCache.has(px)) return fontMetricsCache.get(px) ?? null;
   const parsed = parseSfntMetrics(path.join(FONTS_DIR, PIXEL_FONT_FILES[px]));
   fontMetricsCache.set(px, parsed);
@@ -442,15 +469,19 @@ function stripXmlAndDecode(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** Measures exact pixel advance width for 10px/12px/16px pixel fonts (accepts plain text or XML with tspan tags). */
-export function measurePixelTextWidth(textWithOptionalTags: string, px: 10 | 12 | 16): number {
+/** Measures exact pixel advance width for 10px/12px/13px/14px/15px/16px pixel fonts (accepts plain text or XML with tspan tags). */
+export function measurePixelTextWidth(textWithOptionalTags: string, px: PixelFontSize): number {
   const plain = stripXmlAndDecode(textWithOptionalTags);
   const metrics = getFontMetrics(px);
+  const fallback = getHeroFontMetrics(false);
+  const svgPx = pixelFontSvgSize(px, px);
   let total = 0;
   for (const ch of plain) {
     const cp = ch.codePointAt(0) ?? 32;
-    if (metrics) {
-      total += (metrics.advanceWidth(cp) * px) / metrics.unitsPerEm;
+    if (metrics && (cp === 0x20 || metrics.hasGlyph(cp))) {
+      total += (metrics.advanceWidth(cp) * svgPx) / metrics.unitsPerEm;
+    } else if (fallback && (cp === 0x20 || fallback.hasGlyph(cp))) {
+      total += (fallback.advanceWidth(cp) * svgPx) / fallback.unitsPerEm;
     } else {
       total += cp > 0x2e00 ? px : Math.round(px / 2);
     }
@@ -509,7 +540,7 @@ export function measureHeroTextWidth(textWithOptionalTags: string, px: number, b
 export function truncatePixelText(
   text: string,
   maxWidthPx: number,
-  fontSize: 10 | 12 | 16,
+  fontSize: PixelFontSize,
   bold = false
 ): string {
   const s = text.trim();
@@ -560,7 +591,7 @@ export function truncateVectorText(text: string, maxWidthPx: number, fontSizePx:
 export function pixelText(opts: {
   x: number;
   y: number;
-  size: 10 | 12 | 16;
+  size: PixelFontSize;
   text: string;
   fill?: string;
   anchor?: 'start' | 'middle' | 'end';
@@ -571,6 +602,7 @@ export function pixelText(opts: {
   const fill = opts.fill ?? '#000000';
   const extraAttr = opts.extra ? ` ${opts.extra}` : '';
   const font = pixelFontForSize(opts.size);
+  const svgFontSize = pixelFontSvgSize(opts.size, opts.size);
 
   if (opts.bold) {
     const totalW = measurePixelTextWidth(opts.text, opts.size) + 1;
@@ -583,20 +615,20 @@ export function pixelText(opts: {
       x = Math.round(opts.x);
     }
     return (
-      `<text x="${x}" y="${y}" font-family="${font}" font-size="${opts.size}" fill="${fill}"${extraAttr}>${opts.text}</text>` +
-      `<text x="${x + 1}" y="${y}" font-family="${font}" font-size="${opts.size}" fill="${fill}"${extraAttr}>${opts.text}</text>`
+      `<text x="${x}" y="${y}" font-family="${font}" font-size="${svgFontSize}" fill="${fill}"${extraAttr}>${opts.text}</text>` +
+      `<text x="${x + 1}" y="${y}" font-family="${font}" font-size="${svgFontSize}" fill="${fill}"${extraAttr}>${opts.text}</text>`
     );
   }
 
   // Avoid SVG text-anchor="middle" on odd-width pixel strings, which centers glyphs on X.5 subpixels and blurs 1px stems.
   if (opts.anchor === 'middle') {
     const x = Math.floor(opts.x - measurePixelTextWidth(opts.text, opts.size) / 2);
-    return `<text x="${x}" y="${y}" font-family="${font}" font-size="${opts.size}" fill="${fill}"${extraAttr}>${opts.text}</text>`;
+    return `<text x="${x}" y="${y}" font-family="${font}" font-size="${svgFontSize}" fill="${fill}"${extraAttr}>${opts.text}</text>`;
   }
 
   const x = Math.round(opts.x);
   const anchorAttr = opts.anchor === 'end' ? ' text-anchor="end"' : '';
-  return `<text x="${x}" y="${y}" font-family="${font}" font-size="${opts.size}" fill="${fill}"${anchorAttr}${extraAttr}>${opts.text}</text>`;
+  return `<text x="${x}" y="${y}" font-family="${font}" font-size="${svgFontSize}" fill="${fill}"${anchorAttr}${extraAttr}>${opts.text}</text>`;
 }
 
 export function hasCjkChars(s: string): boolean {
@@ -605,8 +637,9 @@ export function hasCjkChars(s: string): boolean {
 
 export interface ResolvedUnifiedFont {
   kind: 'pixel' | 'vector-dejavu' | 'vector-cjk';
-  metricSource: 10 | 12 | 16 | 'dejavu' | 'cjk';
+  metricSource: PixelFontSize | 'dejavu' | 'cjk';
   fontSize: number;
+  svgFontSize: number;
   fontFamily: string;
   bold: boolean;
 }
@@ -622,44 +655,85 @@ export function resolveEffectiveFont(
 
   if (font.family === 'pixel-10') {
     const fontSize = font.size === 'auto' ? 10 : font.size;
-    return { kind: 'pixel', metricSource: 10, fontSize, fontFamily: PIXEL_FONT_10, bold: font.bold };
+    return { kind: 'pixel', metricSource: 10, fontSize, svgFontSize: fontSize, fontFamily: PIXEL_FONT_10, bold: font.bold };
   }
   if (font.family === 'pixel-12') {
     const fontSize = font.size === 'auto' ? 12 : font.size;
-    return { kind: 'pixel', metricSource: 12, fontSize, fontFamily: PIXEL_FONT_12, bold: font.bold };
+    return { kind: 'pixel', metricSource: 12, fontSize, svgFontSize: fontSize, fontFamily: PIXEL_FONT_12, bold: font.bold };
+  }
+  if (font.family === 'pixel-13') {
+    const fontSize = font.size === 'auto' ? 13 : font.size;
+    return {
+      kind: 'pixel',
+      metricSource: 13,
+      fontSize,
+      svgFontSize: pixelFontSvgSize(13, fontSize),
+      fontFamily: PIXEL_FONT_13,
+      bold: font.bold,
+    };
+  }
+  if (font.family === 'pixel-14') {
+    const fontSize = font.size === 'auto' ? 14 : font.size;
+    return {
+      kind: 'pixel',
+      metricSource: 14,
+      fontSize,
+      svgFontSize: pixelFontSvgSize(14, fontSize),
+      fontFamily: PIXEL_FONT_14,
+      bold: font.bold,
+    };
+  }
+  if (font.family === 'pixel-15') {
+    const fontSize = font.size === 'auto' ? 15 : font.size;
+    return {
+      kind: 'pixel',
+      metricSource: 15,
+      fontSize,
+      svgFontSize: pixelFontSvgSize(15, fontSize),
+      fontFamily: PIXEL_FONT_15,
+      bold: font.bold,
+    };
   }
   if (font.family === 'unifont') {
     const fontSize = font.size === 'auto' ? 16 : font.size;
-    return { kind: 'pixel', metricSource: 16, fontSize, fontFamily: PIXEL_FONT_16, bold: font.bold };
+    return { kind: 'pixel', metricSource: 16, fontSize, svgFontSize: fontSize, fontFamily: PIXEL_FONT_16, bold: font.bold };
   }
 
   const fontSize = font.size === 'auto' ? numericAuto : font.size;
 
   if (font.family === 'dejavu-sans') {
     if (!hasCjkChars(cleanSample) && hasHeroFontGlyphs(cleanSample, font.bold)) {
-      return { kind: 'vector-dejavu', metricSource: 'dejavu', fontSize, fontFamily: HERO_FONT_STACK, bold: font.bold };
+      return { kind: 'vector-dejavu', metricSource: 'dejavu', fontSize, svgFontSize: fontSize, fontFamily: HERO_FONT_STACK, bold: font.bold };
     }
-    return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
+    return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, svgFontSize: fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
   }
 
   if (font.family === 'noto-cjk') {
-    return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
+    return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, svgFontSize: fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
   }
 
   // family === 'auto'
-  if (fontSize === 10 || fontSize === 12 || fontSize === 16) {
+  if (
+    fontSize === 10 ||
+    fontSize === 12 ||
+    fontSize === 13 ||
+    fontSize === 14 ||
+    fontSize === 15 ||
+    fontSize === 16
+  ) {
     return {
       kind: 'pixel',
       metricSource: fontSize,
       fontSize,
+      svgFontSize: pixelFontSvgSize(fontSize, fontSize),
       fontFamily: pixelFontForSize(fontSize),
       bold: font.bold,
     };
   }
   if (!hasCjkChars(cleanSample) && hasHeroFontGlyphs(cleanSample, font.bold)) {
-    return { kind: 'vector-dejavu', metricSource: 'dejavu', fontSize, fontFamily: HERO_FONT_STACK, bold: font.bold };
+    return { kind: 'vector-dejavu', metricSource: 'dejavu', fontSize, svgFontSize: fontSize, fontFamily: HERO_FONT_STACK, bold: font.bold };
   }
-  return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
+  return { kind: 'vector-cjk', metricSource: 'cjk', fontSize, svgFontSize: fontSize, fontFamily: VECTOR_CJK_FONT_STACK, bold: font.bold };
 }
 
 export function measureUnifiedTextWidth(
@@ -669,13 +743,16 @@ export function measureUnifiedTextWidth(
 ): number {
   const eff = resolveEffectiveFont(fontInput, autoSizePx, textWithOptionalTags);
   const plain = stripXmlAndDecode(textWithOptionalTags);
-  if (eff.metricSource === 10 || eff.metricSource === 12 || eff.metricSource === 16) {
+  if (typeof eff.metricSource === 'number') {
     const metrics = getFontMetrics(eff.metricSource);
+    const fallback = getHeroFontMetrics(false);
     let total = 0;
     for (const ch of plain) {
       const cp = ch.codePointAt(0) ?? 32;
-      if (metrics) {
-        total += (metrics.advanceWidth(cp) * eff.fontSize) / metrics.unitsPerEm;
+      if (metrics && (cp === 0x20 || metrics.hasGlyph(cp))) {
+        total += (metrics.advanceWidth(cp) * eff.svgFontSize) / metrics.unitsPerEm;
+      } else if (fallback && (cp === 0x20 || fallback.hasGlyph(cp))) {
+        total += (fallback.advanceWidth(cp) * eff.svgFontSize) / fallback.unitsPerEm;
       } else {
         total += cp > 0x2e00 ? eff.fontSize : eff.fontSize * 0.55;
       }
@@ -790,12 +867,12 @@ export function renderUnifiedText(opts: {
           ? Math.round(opts.boxX + opts.boxW - widthPx)
           : Math.round(opts.boxX);
     const svg =
-      `<text x="${boldX}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}" fill="${ink}">${renderedContent}</text>` +
-      `<text x="${boldX + 1}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}" fill="${ink}">${renderedContent}</text>`;
+      `<text x="${boldX}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}">${renderedContent}</text>` +
+      `<text x="${boldX + 1}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}" fill="${ink}">${renderedContent}</text>`;
     return { svg, fontSize: eff.fontSize, measuredWidth: widthPx };
   }
 
   const weightAttr = eff.kind !== 'pixel' && eff.bold ? ' font-weight="700"' : '';
-  const svg = `<text x="${x}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.fontSize}"${weightAttr}${anchorAttr} fill="${ink}">${renderedContent}</text>`;
+  const svg = `<text x="${x}" y="${baselineY}" font-family="${eff.fontFamily}" font-size="${eff.svgFontSize}"${weightAttr}${anchorAttr} fill="${ink}">${renderedContent}</text>`;
   return { svg, fontSize: eff.fontSize, measuredWidth: widthPx };
 }

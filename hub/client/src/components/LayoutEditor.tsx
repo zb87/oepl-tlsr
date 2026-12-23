@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   collectTileNodes,
+  computeSplitPixelMetrics,
   createEmptyTileNode,
   deleteTileNode,
   findNodeById,
@@ -24,6 +25,9 @@ import {
   normalizeSplitGap,
   normalizeSplitRatio,
   normalizeTileBoxStyle,
+  solveLayoutGeometry,
+  splitRatioFromFirstPx,
+  splitRatioFromSecondPx,
   splitTileNode,
   swapSplitChildren,
   updateNodeById,
@@ -217,6 +221,60 @@ export function LayoutEditor({
     () => (selectedNodeId ? findNodePath(tree, selectedNodeId) ?? [] : []),
     [tree, selectedNodeId]
   );
+
+  const layoutGeom = useMemo(
+    () => solveLayoutGeometry(tree, canvas.width, canvas.height, style),
+    [tree, canvas.width, canvas.height, style]
+  );
+
+  const selectedSplitMetrics = useMemo(() => {
+    if (selectedNode?.kind !== 'split') return null;
+    const divider = layoutGeom.dividers.find((d) => d.splitId === selectedNode.id);
+    const boundsSpan = divider
+      ? selectedNode.direction === 'row'
+        ? divider.boundsW
+        : divider.boundsH
+      : selectedNode.direction === 'row'
+        ? canvas.width
+        : canvas.height;
+    return computeSplitPixelMetrics(boundsSpan, selectedNode.gap ?? 4, selectedNode.ratio);
+  }, [selectedNode, layoutGeom, canvas.width, canvas.height]);
+
+  const [editingPxSide, setEditingPxSide] = useState<'first' | 'second' | null>(null);
+  const [pxDraft, setPxDraft] = useState<string>('');
+
+  useEffect(() => {
+    setEditingPxSide(null);
+  }, [selectedNodeId]);
+
+  const handleSplitPxChange = (side: 'first' | 'second', raw: string) => {
+    setEditingPxSide(side);
+    setPxDraft(raw);
+    if (selectedNode?.kind !== 'split' || !selectedSplitMetrics) return;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    const n = Number(trimmed);
+    if (side === 'first' && n >= selectedSplitMetrics.minFirstPx && n <= selectedSplitMetrics.maxFirstPx) {
+      handleUpdateSplitRatio(selectedNode.id, splitRatioFromFirstPx(n, selectedSplitMetrics.availablePx));
+    } else if (side === 'second' && n >= selectedSplitMetrics.minSecondPx && n <= selectedSplitMetrics.maxSecondPx) {
+      handleUpdateSplitRatio(selectedNode.id, splitRatioFromSecondPx(n, selectedSplitMetrics.availablePx));
+    }
+  };
+
+  const commitSplitPxDraft = (side: 'first' | 'second') => {
+    if (selectedNode?.kind === 'split' && selectedSplitMetrics) {
+      const trimmed = pxDraft.trim();
+      const n = Number(trimmed);
+      if (trimmed !== '' && Number.isFinite(n)) {
+        const nextRatio =
+          side === 'first'
+            ? splitRatioFromFirstPx(n, selectedSplitMetrics.availablePx)
+            : splitRatioFromSecondPx(n, selectedSplitMetrics.availablePx);
+        handleUpdateSplitRatio(selectedNode.id, nextRatio);
+      }
+    }
+    setEditingPxSide(null);
+  };
 
   const handleSelectNode = (id: string | null) => {
     setSelectedNodeId(id);
@@ -997,35 +1055,113 @@ export function LayoutEditor({
               </div>
             )}
 
-            {selectedNode?.kind === 'split' && (
+            {selectedNode?.kind === 'split' && selectedSplitMetrics && (() => {
+              const pctLabel = (selectedNode.ratio * 100).toFixed(1).replace(/\.0$/, '');
+              return (
               <div className="form-grid">
                 <div className="inspector-section">
                   <div className="inspector-section-title">Split Proportion</div>
                   <div className="field">
                     <label htmlFor={`${uid}-split-ratio`}>
-                      First Region Size ({Math.round(selectedNode.ratio * 100)}%)
+                      First Region Size ({pctLabel}% · {selectedSplitMetrics.firstPx} / {selectedSplitMetrics.secondPx} px)
                     </label>
                     <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                       <input
                         id={`${uid}-split-ratio`}
                         type="range"
-                        min={10}
-                        max={90}
-                        value={Math.round(selectedNode.ratio * 100)}
-                        onChange={(e) =>
-                          handleUpdateSplitRatio(selectedNode.id, Number(e.target.value) / 100)
-                        }
+                        min={selectedSplitMetrics.minFirstPx}
+                        max={selectedSplitMetrics.maxFirstPx}
+                        step={1}
+                        value={selectedSplitMetrics.firstPx}
+                        onChange={(e) => {
+                          setEditingPxSide(null);
+                          handleUpdateSplitRatio(
+                            selectedNode.id,
+                            splitRatioFromFirstPx(Number(e.target.value), selectedSplitMetrics.availablePx)
+                          );
+                        }}
                         style={{ flex: 1 }}
                       />
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => handleUpdateSplitRatio(selectedNode.id, 0.5)}
+                        onClick={() => {
+                          setEditingPxSide(null);
+                          handleUpdateSplitRatio(selectedNode.id, 0.5);
+                        }}
                       >
                         50/50
                       </button>
                     </div>
                   </div>
+
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor={`${uid}-split-first-px`}>
+                        {selectedNode.direction === 'row' ? 'Left Width (px)' : 'Top Height (px)'}
+                      </label>
+                      <input
+                        id={`${uid}-split-first-px`}
+                        type="number"
+                        min={selectedSplitMetrics.minFirstPx}
+                        max={selectedSplitMetrics.maxFirstPx}
+                        step={1}
+                        value={editingPxSide === 'first' ? pxDraft : String(selectedSplitMetrics.firstPx)}
+                        onFocus={() => {
+                          setEditingPxSide('first');
+                          setPxDraft(String(selectedSplitMetrics.firstPx));
+                        }}
+                        onChange={(e) => handleSplitPxChange('first', e.target.value)}
+                        onBlur={() => commitSplitPxDraft('first')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitSplitPxDraft('first');
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingPxSide(null);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`${uid}-split-second-px`}>
+                        {selectedNode.direction === 'row' ? 'Right Width (px)' : 'Bottom Height (px)'}
+                      </label>
+                      <input
+                        id={`${uid}-split-second-px`}
+                        type="number"
+                        min={selectedSplitMetrics.minSecondPx}
+                        max={selectedSplitMetrics.maxSecondPx}
+                        step={1}
+                        value={editingPxSide === 'second' ? pxDraft : String(selectedSplitMetrics.secondPx)}
+                        onFocus={() => {
+                          setEditingPxSide('second');
+                          setPxDraft(String(selectedSplitMetrics.secondPx));
+                        }}
+                        onChange={(e) => handleSplitPxChange('second', e.target.value)}
+                        onBlur={() => commitSplitPxDraft('second')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitSplitPxDraft('second');
+                            e.currentTarget.blur();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingPxSide(null);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <span className="hint">
+                    Total {selectedSplitMetrics.totalSpan}px = {selectedSplitMetrics.firstPx}px + {selectedSplitMetrics.secondPx}px
+                    {selectedSplitMetrics.gap > 0 ? ` + ${selectedSplitMetrics.gap}px gap` : ''} · Range:{' '}
+                    {selectedSplitMetrics.minFirstPx}–{selectedSplitMetrics.maxFirstPx}px
+                  </span>
 
                   <div className="field-row">
                     <div className="field">
@@ -1146,7 +1282,8 @@ export function LayoutEditor({
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {!selectedNode && (
               <div className="form-grid">

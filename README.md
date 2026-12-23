@@ -138,7 +138,7 @@ cd hub && npm test && npm run build
 - **Telink Semiconductor** — TLSR8258 bare-metal SDK drivers (`sdk/`).
 - **pvvx / atc1441 & TLSR community** — `tl_check_fw.py`, `TlsrMemInfo.py`, and Telink SWS flashing/reverse-engineering tooling (`tlsr-flasher` / `TlsrPgm.py`).
 - **Larry Bank / BitBank Software** — [`OneBitDisplay`](tag/src/epd/OneBitDisplay.cpp) (Apache-2.0) used for splash rendering on tags.
-- **Bundled Fonts (`hub/assets/fonts/`)** — DejaVu Sans, GNU Unifont, Fusion Pixel Font, and Noto Sans CJK SC.
+- **Bundled Fonts (`hub/assets/fonts/`)** — DejaVu Sans, GNU Unifont, Fusion Pixel Font, [WenQuanYi Bitmap Song TTF](https://github.com/AmusementClub/WenQuanYi-Bitmap-Song-TTF) (13px–15px, GPLv2 with font embedding exception), and Noto Sans CJK SC.
 - **CAD & Data Providers** — [`build123d`](https://github.com/gumyr/build123d) / OpenCASCADE for parametric enclosures, **MeteoSwiss** for public weather data, and **Open Transport Data Switzerland** (`opentransportdata.swiss`) for OJP 2.0 public transit departures.
 
 ### License
