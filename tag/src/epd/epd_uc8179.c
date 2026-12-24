@@ -148,6 +148,124 @@ static const uint8_t kUc8179LegacyFullBlack[42] = {
     0x04, 0xFA, 0x47, 0x06, 0x0A, 0x01
 };
 
+// Tuned Fast global BWR LUTs for 1-byte-CDI endor0750 (734f = 14.68s nom / 14.64s meas @ 50Hz):
+// Driven in REG=1 (0x00=0xAF) with +/-15V, VDHR=+6.0V (0x12), VCOM_DC=-1.80V (0x22 -> +7.80V eff. Red),
+// and TCON=0x44 (13.3 us non-overlap).
+// - G0 (80f):  8x white-biased AC unstick [3f +VDH, 1f 0V, 5f -VDL, 1f 0V] (clears prior B & R pre-S1).
+// - G1 (60f):  Full 1200ms -VDL white scrub on ALL channels (incl. LUTK to sink old Red before Black).
+// - G2 (112f): Stage 1 pulsed Black (1280ms ON) + dark R-as-B (640ms ON); LUTW holds 0V.
+// - G3 (210f): 5x [4f -VDL -> 37f +VDHR -> 1f 0V] on LUTR; LUTW=0V (prevents mid-refresh Black fade!).
+// - G4 (160f): 4x [3f -VDL -> 36f +VDHR -> 1f 0V] on LUTR; LUTW=0V (b_mid_fade 120 -> 0.2).
+// - G5 (84f):  3x [10f +VDHR -> 4f 0V -> 10f +VDHR -> 4f 0V] pulsed rail-recovery Red pack.
+// - G6 (28f):  2x [4f +VDH -> 3f 0V -> 4f +VDH -> 3f 0V] (4 pulses = 320ms ON) Black touch-up.
+static const uint8_t kUc8179LegacyFastBwrVcom[60] = {
+    0x00,  3,  1,  5,  1,  8,
+    0x00, 60,  0,  0,  0,  1,
+    0x00,  2,  2,  2,  1, 16,
+    0x00,  4, 19, 18,  1,  5,
+    0x00,  3, 18, 18,  1,  4,
+    0x00, 10,  4, 10,  4,  3,
+    0x00,  4,  3,  4,  3,  2,
+    0x00,  0,  0,  0,  0,  0,
+    0x00,  0,  0,  0,  0,  0,
+    0x00,  0,  0,  0,  0,  0
+};
+static const uint8_t kUc8179LegacyFastBwrRed[60] = {
+    0x48,  3,  1,  5,  1,  8,
+    0x80, 60,  0,  0,  0,  1,
+    0x40,  2,  2,  2,  1, 16,
+    0xBC,  4, 19, 18,  1,  5,
+    0xBC,  3, 18, 18,  1,  4,
+    0xCC, 10,  4, 10,  4,  3,
+    0x00,  4,  3,  4,  3,  2,
+    0x00,  0,  0,  0,  0,  0,
+    0x00,  0,  0,  0,  0,  0,
+    0x00,  0,  0,  0,  0,  0
+};
+static const uint8_t kUc8179LegacyFastBwrWhite[42] = {
+    0x48,  3,  1,  5,  1,  8,
+    0x80, 60,  0,  0,  0,  1,
+    0x00,  2,  2,  2,  1, 16,
+    0x00,  4, 19, 18,  1,  5,
+    0x00,  3, 18, 18,  1,  4,
+    0x00, 10,  4, 10,  4,  3,
+    0x00,  4,  3,  4,  3,  2
+};
+static const uint8_t kUc8179LegacyFastBwrBlack[42] = {
+    0x48,  3,  1,  5,  1,  8,
+    0x80, 60,  0,  0,  0,  1,
+    0x50,  2,  2,  2,  1, 16,
+    0x00,  4, 19, 18,  1,  5,
+    0x00,  3, 18, 18,  1,  4,
+    0x00, 10,  4, 10,  4,  3,
+    0x44,  4,  3,  4,  3,  2
+};
+
+// Tuned Fast global B&W LUTs for 1-byte-CDI endor0750 (244f = 4.88s nom @ 50Hz, all-White-first):
+// Driven in KW mode (0x00=0x3F, 0x50=0xB7, OLD=0xFF White) with OTP 0x01/0x82 and TCON=0x44.
+// - G0 (72f):  8x white-biased HF AC unstick [3f +VDH, 1f 0V, 4f -VDL, 1f 0V] (ww_dip 109.8 -> 39.0).
+// - G1 (60f):  4x pulsed -VDL white scrub [12f -VDL, 3f 0V] on all channels (no post-Black W crosstalk).
+// - G2 (112f): 16x pulsed +VDH Black drive [4f +VDH, 3f 0V] while White holds 0V.
+static const uint8_t kUc8179LegacyFastBwVcom[42] = {
+    0x00,  3,  1,  4,  1,  8,
+    0x00, 12,  3, 12,  3,  2,
+    0x00,  4,  3,  4,  3,  8
+};
+static const uint8_t kUc8179LegacyFastBwWhite[42] = {
+    0x48,  3,  1,  4,  1,  8,
+    0x88, 12,  3, 12,  3,  2,
+    0x00,  4,  3,  4,  3,  8
+};
+static const uint8_t kUc8179LegacyFastBwBlack[42] = {
+    0x48,  3,  1,  4,  1,  8,
+    0x88, 12,  3, 12,  3,  2,
+    0x44,  4,  3,  4,  3,  8
+};
+
+// Tuned Differential Partial B&W LUTs for 1-byte-CDI endor0750 (152f = 3.04s nom / 3.10s meas @ 50Hz):
+// Strictly time-separated rails + same-polarity WW/BB equalization (fixes T0=0 VCOM skip bug:
+// edge_p95 +100.06 -> +4.60, L_BB_blk 89.8 -> 11.7; static regions stay flicker-free).
+// - G0 (16f): AC unstick on changing BW/WB only (WW/BB hold 0V).
+// - G1 (32f): BW drives -VDL (all others hold 0V).
+// - G2 (56f): WB drives 8x pulsed +VDH [4f +VDH, 3f 0V] (all others hold 0V).
+// - G3 (20f): Same-polarity White eq on WW+BW (2x [8f -VDL, 2f 0V]).
+// - G4 (28f): Same-polarity Black eq on BB+WB (4x [4f +VDH, 3f 0V]).
+static const uint8_t kUc8179LegacyPartialVcom[42] = {
+    0x00,  3,  1,  3,  1,  2,
+    0x00, 32,  0,  0,  0,  1,
+    0x00,  4,  3,  4,  3,  4,
+    0x00,  8,  2,  8,  2,  1,
+    0x00,  4,  3,  4,  3,  2
+};
+static const uint8_t kUc8179LegacyPartialWw[42] = {
+    0x00,  3,  1,  3,  1,  2,
+    0x00, 32,  0,  0,  0,  1,
+    0x00,  4,  3,  4,  3,  4,
+    0x88,  8,  2,  8,  2,  1,
+    0x00,  4,  3,  4,  3,  2
+};
+static const uint8_t kUc8179LegacyPartialBw[42] = {
+    0x48,  3,  1,  3,  1,  2,
+    0x80, 32,  0,  0,  0,  1,
+    0x00,  4,  3,  4,  3,  4,
+    0x88,  8,  2,  8,  2,  1,
+    0x00,  4,  3,  4,  3,  2
+};
+static const uint8_t kUc8179LegacyPartialWb[42] = {
+    0x84,  3,  1,  3,  1,  2,
+    0x00, 32,  0,  0,  0,  1,
+    0x44,  4,  3,  4,  3,  4,
+    0x00,  8,  2,  8,  2,  1,
+    0x44,  4,  3,  4,  3,  2
+};
+static const uint8_t kUc8179LegacyPartialBb[42] = {
+    0x00,  3,  1,  3,  1,  2,
+    0x00, 32,  0,  0,  0,  1,
+    0x00,  4,  3,  4,  3,  4,
+    0x00,  8,  2,  8,  2,  1,
+    0x44,  4,  3,  4,  3,  2
+};
+
 static uint8_t uc8179_read_tsc_temp_c(void) {
     EPD_WriteCmd(0x40);
     gpio_write(GPIO_EPD_CS, 1);
@@ -222,7 +340,14 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
 
     if (mode == EPD_REFRESH_FAST_BWR) {
 #if EPD_UC8179_LEGACY_1B_CDI
-        // Preserve factory OTP 0x01 (03 00 3F 3F 0F -> VDHR=+5.4V) and 0x82 (0x1D -> -1.55V).
+        // Write 0x01 before 0x04 PON: +/-15.0V, VDHR=+6.0V (0x12).
+        EPD_WriteCmd(0x01);
+        EPD_WriteData(0x03);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x3F);
+        EPD_WriteData(0x3F);
+        EPD_WriteData(0x12);
+
         EPD_WriteCmd(0x04);
         gpio_write(GPIO_EPD_CS, 1);
         epd_delay_ms(10);
@@ -232,13 +357,17 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
         EPD_WriteData(0xAF); // REG=1, KW/R=0, OTP bit 7 preserved
         EPD_WriteCmd(0x30);
         EPD_WriteData(0x3C); // 50 Hz
+        EPD_WriteCmd(0x82);
+        EPD_WriteData(0x22); // VCOM_DC = -1.80 V (+7.80 V eff. Red)
+        EPD_WriteCmd(0x60);
+        EPD_WriteData(0x44); // 13.3 us S2G/G2S non-overlap
         EPD_WriteCmd(0x50);
         EPD_WriteData(0x87); // 1-byte OTP-native BWR CDI
 
-        EPD_WriteCmdBuf(0x20, kUc8179LutVcomFastBwr, 60);
-        EPD_WriteCmdBuf(0x22, kUc8179LutRedFastBwr, 60);
-        EPD_WriteCmdBuf(0x23, kUc8179LutWhiteFastBwr, 42);
-        EPD_WriteCmdBuf(0x24, kUc8179LutBlackFastBwr, 42);
+        EPD_WriteCmdBuf(0x20, kUc8179LegacyFastBwrVcom, 60);
+        EPD_WriteCmdBuf(0x22, kUc8179LegacyFastBwrRed, 60);
+        EPD_WriteCmdBuf(0x23, kUc8179LegacyFastBwrWhite, 42);
+        EPD_WriteCmdBuf(0x24, kUc8179LegacyFastBwrBlack, 42);
 #else
         // In REG=1 mode on UC8179, 0x01/0x82 stay at reset defaults (VDHR=+3.0V / VCOM=-0.10V),
         // which is too low to pull Red (erasing Red pixels from B to W). Explicitly set
@@ -296,6 +425,8 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
 
         EPD_WriteCmd(0x82);
         EPD_WriteData(0x1D);
+        EPD_WriteCmd(0x60);
+        EPD_WriteData(0x44); // 13.3 us S2G/G2S non-overlap
 
         // 1-byte CDI: DDX=11 -> DTM1/DTM2 0=Black, 1=White; CDI=0111
         EPD_WriteCmd(0x50);
@@ -328,17 +459,33 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
 #endif
 
         if (mode == EPD_REFRESH_PARTIAL_BW) {
+#if EPD_UC8179_LEGACY_1B_CDI
+            EPD_WriteCmdBuf(0x20, kUc8179LegacyPartialVcom, sizeof(kUc8179LegacyPartialVcom));
+            EPD_WriteCmdBuf(0x21, kUc8179LegacyPartialWw, sizeof(kUc8179LegacyPartialWw));
+            EPD_WriteCmdBuf(0x22, kUc8179LegacyPartialBw, sizeof(kUc8179LegacyPartialBw));
+            EPD_WriteCmdBuf(0x23, kUc8179LegacyPartialWb, sizeof(kUc8179LegacyPartialWb));
+            EPD_WriteCmdBuf(0x24, kUc8179LegacyPartialBb, sizeof(kUc8179LegacyPartialBb));
+#else
             EPD_WriteCmdBuf(0x20, kUc8179LutVcomPartial, sizeof(kUc8179LutVcomPartial));
             EPD_WriteCmdBuf(0x21, kUc8179LutZero, sizeof(kUc8179LutZero));
             EPD_WriteCmdBuf(0x22, kUc8179LutKwPartial, sizeof(kUc8179LutKwPartial));
             EPD_WriteCmdBuf(0x23, kUc8179LutWkPartial, sizeof(kUc8179LutWkPartial));
             EPD_WriteCmdBuf(0x24, kUc8179LutZero, sizeof(kUc8179LutZero));
+#endif
         } else {
+#if EPD_UC8179_LEGACY_1B_CDI
+            EPD_WriteCmdBuf(0x20, kUc8179LegacyFastBwVcom, sizeof(kUc8179LegacyFastBwVcom));
+            EPD_WriteCmdBuf(0x21, kUc8179LegacyFastBwWhite, sizeof(kUc8179LegacyFastBwWhite));
+            EPD_WriteCmdBuf(0x22, kUc8179LegacyFastBwWhite, sizeof(kUc8179LegacyFastBwWhite));
+            EPD_WriteCmdBuf(0x23, kUc8179LegacyFastBwBlack, sizeof(kUc8179LegacyFastBwBlack));
+            EPD_WriteCmdBuf(0x24, kUc8179LegacyFastBwBlack, sizeof(kUc8179LegacyFastBwBlack));
+#else
             EPD_WriteCmdBuf(0x20, kUc8179LutVcomFast, sizeof(kUc8179LutVcomFast));
             EPD_WriteCmdBuf(0x21, kUc8179LutWwFast, sizeof(kUc8179LutWwFast));
             EPD_WriteCmdBuf(0x22, kUc8179LutBwFast, sizeof(kUc8179LutBwFast));
             EPD_WriteCmdBuf(0x23, kUc8179LutWbFast, sizeof(kUc8179LutWbFast));
             EPD_WriteCmdBuf(0x24, kUc8179LutZero, sizeof(kUc8179LutZero));
+#endif
         }
         gpio_write(GPIO_EPD_CS, 1);
         return;

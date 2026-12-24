@@ -68,6 +68,21 @@ Board-specific EPD tuning opcodes (`EPD_CTRL_SSD1683` / `endor0420`, compiled on
   - Emits `"ssd1683_started flags=... pat=... temp=..."` immediately and an async `"EPD done OK ms=... busy=0"` log when `BUSY` releases.
 - `0x11`: Read SSD1683 OTP metadata (`0x1B` temp, `0x2F` status/chip ID, `0x2D` display options incl. factory `vcom` & display mode, `0x2E` user ID) after `0x22=0xB1` (`epd_debug_ssd1683_read_otp()`).
 
+Board-specific EPD tuning opcodes (`EPD_CTRL_UC8179` / `endor0750` & `endor0750-nfc`, compiled only when `DEBUG_PROTO=1`):
+- `0x10`: On-the-fly UC8179 / 1-byte-CDI waveform refresh test with a **320-byte config payload** (`epd_debug_uc8179_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
+  - `[0]` `flags`: `0x01` = `KW` B&W mode (`0x00=0x3F`, `42 B` LUTs `0x20..0x24`), `0x02` = override `0x01 PWR` (`[8..12]`, written before `0x04 PON`), `0x04` = override `0x82 VCOM_DC` (`[13]`), `0x08` = override `0x60 TCON` (`[14]`), `0x10` = run compiled `epd_hw_init_panel()` mode from `[6]` (`0=FULL_BWR, 1=FAST_BWR, 2=FAST_BW, 3=PARTIAL_BW`), `0x20` = differential partial B&W (`old_pat` → `0x10`, `pat` → `0x13`), `0x80` = override `0x50 CDI` (`[15..16]`).
+  - `[1]` `pat` (`0..7`, scaled from 400×300 to 800×480 with native 2px/4px fine stripes in `y >= 397`), `[2]` `old_pat`, `[3]` `pll_val` (`0` = default `50 Hz`), `[4]` `timeout_s` (`0` = `EPD_REFRESH_TIMEOUT_S`), `[5]` `psr_val` (`0` = default), `[6]` `compiled_mode`, `[7]` reserved.
+  - `[8..12]` `pwr[5]` · `[13]` `vcom_dc` · `[14]` `tcon_val` · `[15..16]` `cdi0/cdi1` · `[17..19]` reserved.
+  - `[20..79]` `lut0` (`0x20 LUTC`) · `[80..139]` `lut1` (`0x21 LUTWW`) · `[140..199]` `lut2` (`0x22 LUTR/LUTBW`) · `[200..259]` `lut3` (`0x23 LUTW/LUTWB`, `42 B` on 1B-CDI KWR) · `[260..319]` `lut4` (`0x24 LUTK/LUTBB`, `42 B` on 1B-CDI KWR).
+- `0x11`: Read UC8179 / 1-byte-CDI controller info (`0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp) (`epd_debug_uc8179_read_info()`).
+- `0x12`: UC8179 / 1-byte-CDI partial-window / selective-LUT region refresh (`epd_debug_uc8179_partial_window()`), supporting single-block (`<= 4096 B`) or multi-block streaming into `shared_scratch_ram[16384]`:
+  - `[0..319]`: same 320-byte config header as `op 0x10`.
+  - `[320..335]`: 16-byte window header `<uint16 x_start, uint16 y_start, uint16 width, uint16 height, uint8 pt_flags, uint8 bg_p0, uint8 bg_p1, uint8 bg_flags, uint8 rsv[4]>` (`x_start` and `width` must be multiples of 8).
+    - `pt_flags`: `0x01` = `PT_SCAN`, `0x02` = send `0x90 PTL` before `0x91 PTIN` (with 2 ms `CS=1` gap), `0x04` = `fill_old_white` (1-plane `KW` payload), `0x08` = skip `0x91`/`0x90`, `0x10` = write `0x61 TRES` + `0x65 GSST`, `0x20` = append `0x11 DSP` after `0x10`/`0x13`, `0x40` = 7-byte `IL0371` `0x90` format, `0x80` = `full_frame_selective` (skips `0x91`/`0x90`/`0x61`/`0x65`, streams full `800×480` filling outside pixels with `bg_p0`/`bg_p1`, defaulting to `0xFF` unless `bg_flags & 0x01`).
+  - `[336..]`: 1 plane (`(width/8)*height` B when `KW` + `pt_flags & 0x04`) or 2 planes (`DTM1`/`OLD` followed by `DTM2`/`NEW`).
+  - Emits `"uc8179_ptl_started x=... y=... w=... h=... flg=0x..."` and async `"EPD done OK ms=... busy=0"`.
+- `0x13`: UC8179 / 1-byte-CDI 12-state `0x71 FLG` partial-window register probe (`epd_debug_uc8179_probe_ptl()`, no `DRF`). Tests pre/post-`PON` `0x91`/`0x92`, 9-byte and 7-byte `0x90` in both orders, `KW` `0x00=0x3F`, `0x61 TRES` + `0x65 GSST`, and `0x10` + `0x11 DSP`, returning `"uc8179_ptl_probe <12 hex bytes>"`.
+
 > Note: On TLSR8258 (`-nostdlib`), `mini_vsnprintf` supports `%s`, `%c`, `%d`, `%u`, `%ld`, `%lu`, `%x`, `%X`, `%lx`, `%lX` (avoid `%llx` and `%zu`).
 
 ---

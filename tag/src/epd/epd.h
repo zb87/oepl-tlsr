@@ -32,4 +32,12 @@ bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len);
 uint16_t epd_debug_ssd1683_read_otp(uint8_t *out, uint16_t max_len);
 #endif
 
+#if DEBUG_PROTO && defined(EPD_CTRL_UC8179)
+// On-the-fly UC8179 / 1-byte-CDI waveform tuning & controller info helpers
+bool epd_debug_uc8179_refresh(const uint8_t *cfg, uint16_t len);
+bool epd_debug_uc8179_partial_window(const uint8_t *buf, uint16_t len, uint8_t *flg_out);
+uint16_t epd_debug_uc8179_read_info(uint8_t *out, uint16_t max_len);
+uint16_t epd_debug_uc8179_probe_ptl(uint8_t *out, uint16_t max_len);
+#endif
+
 #endif // _EPD_H_

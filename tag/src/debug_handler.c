@@ -13,8 +13,15 @@
 #include "settings.h"
 #endif
 
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+#include "epd/epd_spi.h"
+#endif
+
 static uint32_t s_stream_bytes = 0UL;
 static uint32_t s_stream_sum = 0UL;
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+static bool s_ptl_stream_err = false;
+#endif
 
 /**
  * Custom debug command entry point (opcodes 0x00 .. 0xEF).
@@ -76,7 +83,7 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
             break;
 
         case 0x10:
-            // On-the-fly SSD1683 waveform test (240-byte cfg payload)
+            // On-the-fly waveform test (SSD1683: 240 B, UC8179: 320 B)
 #if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
             if (epd_is_busy()) {
                 debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
@@ -88,13 +95,24 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
             } else {
                 debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
             }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 320U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else if (epd_debug_uc8179_refresh(data, len)) {
+                debug_proto_send_resp_fmt(ver, "uc8179_started flags=0x%02X pat=%u temp=%d",
+                                          (unsigned)data[0], (unsigned)data[1], (int)epd_get_temp());
+            } else {
+                debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
+            }
 #else
-            debug_proto_send_resp_fmt(ver, "ERR:not_ssd1683");
+            debug_proto_send_resp_fmt(ver, "ERR:not_supported");
 #endif
             break;
 
         case 0x11:
-            // Read SSD1683 OTP metadata (0x1B temp, 0x2F status, 0x2D opt, 0x2E user ID)
+            // Read controller OTP / revision metadata
 #if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
             if (epd_is_busy()) {
                 debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
@@ -117,8 +135,74 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
                         (unsigned)otp[13]);
                 }
             }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else {
+                uint8_t info[12];
+                uint16_t n = epd_debug_uc8179_read_info(info, sizeof(info));
+                if (n < 10U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:info_read_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8179 rev=%02X%02X%02X flg0=0x%02X flg1=0x%02X temp=%u",
+                        (unsigned)info[0], (unsigned)info[1], (unsigned)info[2],
+                        (unsigned)info[7], (unsigned)info[9], (unsigned)info[8]);
+                }
+            }
 #else
-            debug_proto_send_resp_fmt(ver, "ERR:not_ssd1683");
+            debug_proto_send_resp_fmt(ver, "ERR:not_supported");
+#endif
+            break;
+
+        case 0x12:
+            // UC8179 hardware partial-window refresh (single-block <= 4096 B)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 336U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else {
+                uint8_t flg = 0U;
+                if (epd_debug_uc8179_partial_window(data, len, &flg)) {
+                    uint16_t xs = (uint16_t)data[320] | ((uint16_t)data[321] << 8);
+                    uint16_t ys = (uint16_t)data[322] | ((uint16_t)data[323] << 8);
+                    uint16_t w  = (uint16_t)data[324] | ((uint16_t)data[325] << 8);
+                    uint16_t h  = (uint16_t)data[326] | ((uint16_t)data[327] << 8);
+                    debug_proto_send_resp_fmt(ver, "uc8179_ptl_started x=%u y=%u w=%u h=%u flg=0x%02X",
+                                              (unsigned)xs, (unsigned)ys, (unsigned)w, (unsigned)h,
+                                              (unsigned)flg);
+                } else {
+                    debug_proto_send_resp_fmt(ver, "ERR:ptl_failed");
+                }
+            }
+#else
+            debug_proto_send_resp_fmt(ver, "ERR:not_supported");
+#endif
+            break;
+
+        case 0x13:
+            // UC8179 partial-window 0x71 FLG probe (no DRF)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else {
+                uint8_t p[12] = {0};
+                uint16_t n = epd_debug_uc8179_probe_ptl(p, sizeof(p));
+                if (n < 12U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:probe_failed n=%u", (unsigned)n);
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8179_ptl_probe %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
+                        (unsigned)p[0], (unsigned)p[1], (unsigned)p[2], (unsigned)p[3],
+                        (unsigned)p[4], (unsigned)p[5], (unsigned)p[6], (unsigned)p[7],
+                        (unsigned)p[8], (unsigned)p[9], (unsigned)p[10], (unsigned)p[11]);
+                }
+            }
+#else
+            debug_proto_send_resp_fmt(ver, "ERR:not_supported");
 #endif
             break;
 
@@ -130,20 +214,44 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
 }
 
 bool debug_handler_on_stream_begin(uint8_t opcode, uint64_t ver, uint32_t total_size) {
-    (void)opcode;
     (void)ver;
-    (void)total_size;
     s_stream_bytes = 0UL;
     s_stream_sum = 0UL;
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+    if (opcode == 0x12U) {
+        s_ptl_stream_err = false;
+        if (epd_is_busy() || total_size < 336UL || total_size > SHARED_SCRATCH_RAM_SIZE) {
+            s_ptl_stream_err = true;
+            return false;
+        }
+        return true;
+    }
+#else
+    (void)opcode;
+    (void)total_size;
+#endif
     return true;
 }
 
 bool debug_handler_on_stream_block(uint8_t opcode, uint64_t ver, uint8_t block_id,
                                    const uint8_t *data, uint16_t len) {
-    (void)opcode;
     (void)ver;
-    (void)block_id;
     if (!data) return false;
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+    if (opcode == 0x12U) {
+        uint32_t off = (uint32_t)block_id * 4096UL;
+        if (s_ptl_stream_err || off + len > SHARED_SCRATCH_RAM_SIZE) {
+            s_ptl_stream_err = true;
+            return false;
+        }
+        memcpy(&shared_scratch_ram[off], data, len);
+        s_stream_bytes += len;
+        return true;
+    }
+#else
+    (void)opcode;
+    (void)block_id;
+#endif
     for (uint16_t i = 0; i < len; i++) {
         s_stream_sum = (s_stream_sum * 33UL) ^ (uint32_t)data[i];
     }
@@ -152,7 +260,32 @@ bool debug_handler_on_stream_block(uint8_t opcode, uint64_t ver, uint8_t block_i
 }
 
 void debug_handler_on_stream_commit(uint8_t opcode, uint64_t ver, uint32_t total_size) {
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+    if (opcode == 0x12U) {
+        if (s_ptl_stream_err || epd_is_busy() || total_size < 336UL || total_size > SHARED_SCRATCH_RAM_SIZE) {
+            debug_proto_send_resp_fmt(ver, "ERR:ptl_stream len=%lu err=%u busy=%u",
+                                      (unsigned long)total_size,
+                                      s_ptl_stream_err ? 1U : 0U,
+                                      epd_is_busy() ? 1U : 0U);
+            return;
+        }
+        uint8_t flg = 0U;
+        if (epd_debug_uc8179_partial_window(shared_scratch_ram, (uint16_t)total_size, &flg)) {
+            uint16_t xs = (uint16_t)shared_scratch_ram[320] | ((uint16_t)shared_scratch_ram[321] << 8);
+            uint16_t ys = (uint16_t)shared_scratch_ram[322] | ((uint16_t)shared_scratch_ram[323] << 8);
+            uint16_t w  = (uint16_t)shared_scratch_ram[324] | ((uint16_t)shared_scratch_ram[325] << 8);
+            uint16_t h  = (uint16_t)shared_scratch_ram[326] | ((uint16_t)shared_scratch_ram[327] << 8);
+            debug_proto_send_resp_fmt(ver, "uc8179_ptl_started x=%u y=%u w=%u h=%u flg=0x%02X",
+                                      (unsigned)xs, (unsigned)ys, (unsigned)w, (unsigned)h,
+                                      (unsigned)flg);
+        } else {
+            debug_proto_send_resp_fmt(ver, "ERR:ptl_failed len=%lu", (unsigned long)total_size);
+        }
+        return;
+    }
+#else
     (void)total_size;
+#endif
     debug_proto_send_resp_fmt(ver, "stream op=0x%02X bytes=%lu sum=0x%08lX",
                               (unsigned)opcode,
                               (unsigned long)s_stream_bytes,
