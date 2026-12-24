@@ -315,7 +315,9 @@ int main(void) {
         radio_hw_get_mac(self_mac);
 
         oepl_tag_init(&s_tag_ctx, self_mac, OEPL_HW_TYPE, OEPL_TAG_SW_VERSION,
-                      (uint8_t)((nfc_ok ? CAP_NFC_WAKE : 0U) | CAP_SUPPORTS_COMPRESSION),
+                      (uint8_t)((nfc_ok ? CAP_NFC_WAKE : 0U) |
+                                CAP_SUPPORTS_COMPRESSION |
+                                (EPD_SUPPORTS_SELECTIVE_G5 ? CAP_SUPPORTS_SELECTIVE : 0U)),
                       g_settings.ap_channel, g_settings.ap_mac, g_settings.current_ver);
         if (g_settings.tx_power_enc >= (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + OEPL_TX_POWER_MIN_DBM) &&
             g_settings.tx_power_enc <= (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + OEPL_TX_POWER_MAX_DBM)) {

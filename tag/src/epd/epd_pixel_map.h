@@ -33,6 +33,9 @@ typedef enum {
     EPD_REFRESH_FAST_BW    = 1,
     EPD_REFRESH_PARTIAL_BW = 2,
     EPD_REFRESH_FAST_BWR   = 3,
+    EPD_REFRESH_SELECTIVE_BW      = 4,
+    EPD_REFRESH_SELECTIVE_BW_FAST = 5,
+    EPD_REFRESH_SELECTIVE_BWR     = 6,
 } epd_refresh_mode_t;
 
 #define EPD_FAST_REFRESH_FULL_INTERVAL 10U
@@ -45,6 +48,9 @@ bool epd_board_supports_fast_bwr(uint8_t board_id);
 epd_refresh_mode_t epd_select_refresh_mode(uint8_t board_id, uint8_t requested_lut,
                                            bool has_color_plane, bool has_prev_bw_frame,
                                            uint8_t fast_streak);
+
+// Select selective-G5 refresh mode from OEPL G5 header flags
+epd_refresh_mode_t epd_select_selective_mode(uint8_t g5_flags);
 
 // Transform OEPL plane bytes (p0: 1=Black, p1: 1=Red) into hardware DTM1 (plane=0) or DTM2 (plane=1)
 uint8_t epd_map_oepl_byte(uint8_t board_id, uint8_t dtm_plane, uint32_t out_idx,

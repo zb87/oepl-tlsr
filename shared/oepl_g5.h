@@ -10,7 +10,14 @@ extern "C" {
 
 #define OEPL_G5_MAGIC_0       0x47U // 'G'
 #define OEPL_G5_MAGIC_1       0x35U // '5'
-#define OEPL_G5_FLAG_2BPP     0x01U
+#define OEPL_G5_FLAG_2BPP            0x01U
+// Flags for DATATYPE_IMG_SELECTIVE_G5 (0x32), wire 2-bit pixel encoding:
+//   (p0=0, p1=0) = HOLD (0 V, untouched; maximizes G5 compression)
+//   (p0=1, p1=0) = Refresh -> WHITE
+//   (p0=0, p1=1) = Refresh -> BLACK
+//   (p0=1, p1=1) = Refresh -> RED (requires OEPL_G5_FLAG_SELECTIVE_BWR)
+#define OEPL_G5_FLAG_SELECTIVE_BWR   0x02U
+#define OEPL_G5_FLAG_SELECTIVE_FAST  0x04U
 #define OEPL_G5_MAX_WIDTH     1024U
 #define OEPL_G5_MAX_ROW_BYTES (OEPL_G5_MAX_WIDTH / 8U)
 

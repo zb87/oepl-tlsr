@@ -7,7 +7,7 @@ Ultra-low-power, bare-metal native IEEE 802.15.4 **OpenEPaperLink (OEPL)** firmw
 ## What It Does
 
 - **Native IEEE 802.15.4 OEPL Client** (`oepl_tag.c`, `radio_802154.c`): Periodic deep-sleep check-in loop (`40 s` default, adaptive backoff up to `30 min`), automatic AP discovery/channel scan, dynamic TX power reporting, and TX success tracking.
-- **Lossless G5 & RAW Rendering** (`shared/oepl_g5.c`, `src/epd/`): Streams compressed 2D G5 (`0x31`) or raw bitmaps directly to the e-paper panel with zero full-frame SRAM requirement on constrained displays.
+- **Lossless G5, Selective G5 & RAW Rendering** (`shared/oepl_g5.c`, `src/epd/`): Streams compressed 2D G5 (`0x31`), multi-region masked **Selective G5 (`0x32`)** (on supported panels such as `endor0750`), or raw bitmaps directly to the e-paper panel with zero full-frame SRAM requirement on constrained displays.
 - **Append-Only Rotating Image Cache** (`epd_cache.c`, `ext_flash.c`): Reduces internal SPI flash wear with 4 × 32 KB rotating staging slots (or 16 × 128 KB slots on the Endor 7.5" external `GD25Q16EQ` 2 MB flash).
 - **Dual-Bank Wireless OTA** (`ota_flash.c`): Safely receives and validates new firmware in the inactive bank (`0x00000` / `0x40000`) with strict `IMAGE_TYPE` checking.
 - **NFC Tap-to-Wake** (`nfc_wake.c`): Runtime auto-detection of `FM11NC08` I2C NFC chips across supported boards to trigger an immediate check-in on tap.
@@ -122,7 +122,7 @@ On `endor0750` / `endor0750-nfc`, the external **GD25Q16EQ** (2 MB SPI NOR) prov
 make -C tag test
 ```
 
-Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel mapping, sleep/backoff timing, RF loopback with the AP MAC, OTA validation, G5 compression (`96 KB → ~4.7 KB` test pattern), rotating cache slots, TX power commands, TX success rate tracking, missed check-in recovery, and LED patterns.
+Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel mapping, sleep/backoff timing, RF loopback with the AP MAC, OTA validation, G5 compression (`96 KB → ~4.7 KB` test pattern), Selective G5 multi-region loopback (`96 KB → 791 B`), rotating cache slots, TX power commands, TX success rate tracking, missed check-in recovery, and LED patterns.
 
 ---
 

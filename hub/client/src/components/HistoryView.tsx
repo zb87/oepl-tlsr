@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import type { RunHistoryDto } from '../../../shared/types';
+import { formatLabelBadgeClass, formatPayloadSize } from '../utils/pushFormat';
 
 interface HistoryViewProps {
   runs: RunHistoryDto[];
@@ -78,7 +79,15 @@ export function HistoryView({ runs, loading, onRefresh }: HistoryViewProps) {
                               <strong>{d.alias || d.mac}</strong>: {d.action}
                               {d.apName ? ` @ ${d.apName}` : ''}
                               {d.reason ? ` (${d.reason})` : ''}
-                              {d.payloadBytes ? ` · ${d.formatLabel} ${(d.payloadBytes / 1024).toFixed(1)} KB` : ''}
+                              {d.payloadBytes ? (
+                                <>
+                                  {' · '}
+                                  <span className={formatLabelBadgeClass(d.formatLabel)}>
+                                    {d.formatLabel}
+                                  </span>{' '}
+                                  {formatPayloadSize(d.payloadBytes)}
+                                </>
+                              ) : null}
                               {d.error ? ` · ${d.error}` : ''}
                             </span>
                           ))}

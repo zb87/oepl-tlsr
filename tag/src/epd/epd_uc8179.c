@@ -222,6 +222,24 @@ static const uint8_t kUc8179LegacyFastBwBlack[42] = {
     0x44,  4,  3,  4,  3,  8
 };
 
+// Compact 3-state Selective B&W LUTs for 1-byte-CDI endor0750 (174f = 3.48s nom / 3.54s meas @ 50Hz):
+// Used with DATATYPE_IMG_SELECTIVE_G5 when OEPL_G5_FLAG_SELECTIVE_FAST is set (no prior Red to clear).
+static const uint8_t kUc8179LegacySelBwFastVcom[42] = {
+    0x00,  3,  1,  4,  1,  6,
+    0x00, 15,  3, 15,  3,  1,
+    0x00,  4,  3,  4,  3,  6
+};
+static const uint8_t kUc8179LegacySelBwFastWhite[42] = {
+    0x48,  3,  1,  4,  1,  6,
+    0x88, 15,  3, 15,  3,  1,
+    0x00,  4,  3,  4,  3,  6
+};
+static const uint8_t kUc8179LegacySelBwFastBlack[42] = {
+    0x48,  3,  1,  4,  1,  6,
+    0x88, 15,  3, 15,  3,  1,
+    0x44,  4,  3,  4,  3,  6
+};
+
 // Tuned Differential Partial B&W LUTs for 1-byte-CDI endor0750 (152f = 3.04s nom / 3.10s meas @ 50Hz):
 // Strictly time-separated rails + same-polarity WW/BB equalization (fixes T0=0 VCOM skip bug:
 // edge_p95 +100.06 -> +4.60, L_BB_blk 89.8 -> 11.7; static regions stay flicker-free).
@@ -337,6 +355,57 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
     uc8179_read_reg(0x71, &flg0, 1);
     DEBUG_LOG("EPD", "rev=%02X%02X%02X flg0=0x%02X", rev[0], rev[1], rev[2], flg0);
 #endif
+
+    if (mode == EPD_REFRESH_SELECTIVE_BWR ||
+        mode == EPD_REFRESH_SELECTIVE_BW ||
+        mode == EPD_REFRESH_SELECTIVE_BW_FAST) {
+#if EPD_UC8179_LEGACY_1B_CDI
+        bool sel_bwr = (mode == EPD_REFRESH_SELECTIVE_BWR);
+        EPD_WriteCmd(0x01);
+        EPD_WriteData(0x03);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x3F);
+        EPD_WriteData(0x3F);
+        EPD_WriteData(sel_bwr ? 0x12 : 0x0F);
+
+        EPD_WriteCmd(0x04);
+        gpio_write(GPIO_EPD_CS, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(500);
+
+        EPD_WriteCmd(0x00);
+        EPD_WriteData(0x3F); // KW mode: 4 independent 42B LUTs (WW=0V HOLD)
+        EPD_WriteCmd(0x30);
+        EPD_WriteData(0x3C); // 50 Hz
+        EPD_WriteCmd(0x82);
+        EPD_WriteData(sel_bwr ? 0x22 : 0x1D);
+        EPD_WriteCmd(0x60);
+        EPD_WriteData(0x44); // 13.3 us S2G/G2S non-overlap
+        EPD_WriteCmd(0x50);
+        EPD_WriteData(0xB7); // 1-byte CDI: DDX=11
+
+        // 0x21 LUTWW = 0 V HOLD for untouched pixels; 0x22 BW = W; 0x23 WB = B; 0x24 BB = R (or 0 V)
+        EPD_WriteCmdBuf(0x21, kUc8179LutZero, 42);
+        if (sel_bwr) {
+            EPD_WriteCmdBuf(0x20, kUc8179LegacyFastBwrVcom, 42);
+            EPD_WriteCmdBuf(0x22, kUc8179LegacyFastBwrWhite, 42);
+            EPD_WriteCmdBuf(0x23, kUc8179LegacyFastBwrBlack, 42);
+            EPD_WriteCmdBuf(0x24, kUc8179LegacyFastBwrRed, 42);
+        } else if (mode == EPD_REFRESH_SELECTIVE_BW_FAST) {
+            EPD_WriteCmdBuf(0x20, kUc8179LegacySelBwFastVcom, 42);
+            EPD_WriteCmdBuf(0x22, kUc8179LegacySelBwFastWhite, 42);
+            EPD_WriteCmdBuf(0x23, kUc8179LegacySelBwFastBlack, 42);
+            EPD_WriteCmdBuf(0x24, kUc8179LutZero, 42);
+        } else {
+            EPD_WriteCmdBuf(0x20, kUc8179LegacyFastBwVcom, 42);
+            EPD_WriteCmdBuf(0x22, kUc8179LegacyFastBwWhite, 42);
+            EPD_WriteCmdBuf(0x23, kUc8179LegacyFastBwBlack, 42);
+            EPD_WriteCmdBuf(0x24, kUc8179LutZero, 42);
+        }
+#endif
+        gpio_write(GPIO_EPD_CS, 1);
+        return;
+    }
 
     if (mode == EPD_REFRESH_FAST_BWR) {
 #if EPD_UC8179_LEGACY_1B_CDI

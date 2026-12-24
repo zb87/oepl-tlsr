@@ -53,6 +53,15 @@ Our shared [`oepl_g5.c`](../../shared/oepl_g5.c) / [`oepl_g5.h`](../../shared/oe
 
 **Impact**: Cuts RF airtime and radio energy substantially on UI/text/chart screens (e.g., `96,000 B → ~4.7 KB` on clean UI layouts, and `96,000 B → ~34.6 KB` even on a half-dithered test frame), and reduces how many `4 KB` flash sectors are erased per transfer.
 
+### Selective G5 Multi-Region Deltas (`DATATYPE_IMG_SELECTIVE_G5 = 0x32`)
+
+For small multi-region dashboard updates (e.g., clock stamp + sensor values), `DATATYPE_IMG_SELECTIVE_G5` (`0x32`, gated on `CAP_SUPPORTS_SELECTIVE = 0x20`) reuses the same 16-byte `oepl_g5_hdr_t` 2-plane container with a **2-bit per-pixel mask** `(p0, p1)`:
+- `(0,0)` = `HOLD` (unchanged pixel, driven at `0 V` on the panel)
+- `(1,0)` = `WHITE`, `(0,1)` = `BLACK`, `(1,1)` = `RED`
+- Optional header flags select the waveform: `OEPL_G5_FLAG_SELECTIVE_BWR` (`0x02`) for 4-state BWR, `OEPL_G5_FLAG_SELECTIVE_FAST` (`0x04`) for compact fast B&W, or neither for safe B&W that clears prior Red inside dirty regions.
+
+Because untouched pixels are predominantly `(0,0)`, G5 run-length/vertical coding collapses multi-region `800×480` updates to a tiny fraction of a full frame (e.g., **`96,000 B → ~240–800 B`** on typical sensor/clock deltas — over `99%` reduction and a single 4 KB RF block).
+
 ---
 
 ## 3. Append-Only Rotating Cache Partitions & `GD25Q16EQ` External Flash
@@ -89,3 +98,5 @@ Because both `ACTIVE` and `LOCKED` partitions retain all committed `epd_rec_hdr_
    - Tag skips the entire wireless block transfer (**`0` `PKT_BLOCK_REQUEST` frames**) and performs **zero flash erases/writes**.
    - Tag sends `PKT_XFER_COMPLETE`, refreshes the EPD directly from the cached flash offset, and updates `current_ver`.
 3. **Cache miss**: tag appends into the `ACTIVE` partition (or locks it and rotates to the oldest `LOCKED` partition if full), commits the `24 B` record header, and displays.
+
+> **Selective G5 exception (`0x32`):** Because `DATATYPE_IMG_SELECTIVE_G5` carries an ephemeral delta mask relative to whatever is currently on screen rather than a standalone full image, the tag intentionally **skips `epd_cache_find()` lookup** and **does not commit a cache record** after staging/displaying it, preserving previously cached full frames intact.

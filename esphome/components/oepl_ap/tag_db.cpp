@@ -263,6 +263,7 @@ bool TagDB::load() {
 static const char *datatype_label(uint8_t dt) {
     switch (dt) {
         case DATATYPE_IMG_G5: return "G5";
+        case DATATYPE_IMG_SELECTIVE_G5: return "Selective G5";
         case DATATYPE_IMG_ZLIB: return "ZLIB";
         case DATATYPE_IMG_RAW_2BPP: return "RAW 2bpp";
         case DATATYPE_IMG_RAW_1BPP: return "RAW 1bpp";

@@ -37,6 +37,7 @@
 #define EPD_CTRL_UC8179          1
 #define EPD_DTM2_ACTIVE_HIGH     1
 #define EPD_UC8179_LEGACY_1B_CDI 1
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #elif (BOARD == BOARD_ENDOR_0750_NFC)
 #define DEV_NAME                 "TLSR-OEPL-Endor0750-NFC"
 #define DEV_DISPLAY_STR          "7.5\" BWR (800x480)"
@@ -49,6 +50,10 @@
 #define DEV_DISPLAY_STR          "2.13\" BWR (250x122)"
 #define OEPL_HW_TYPE             0x45
 #define EPD_CTRL_UC8151          1
+#endif
+
+#ifndef EPD_SUPPORTS_SELECTIVE_G5
+#define EPD_SUPPORTS_SELECTIVE_G5 0
 #endif
 
 // System clock (24 MHz crystal)

@@ -9,6 +9,7 @@ import {
 import type {
   ApStatusDto,
   ColorOverride,
+  DisplayPushMode,
   DitherMode,
   LayoutCanvasSpec,
   LayoutDisplayedContentDto,
@@ -36,6 +37,8 @@ import {
   normalizeLut,
   normalizeMac,
   normalizeRotation,
+  normalizeSelectiveFullInterval,
+  normalizeSelectiveMode,
   type ApTagObservationRow,
   type BindingRow,
   type HubDatabase,
@@ -44,7 +47,13 @@ import {
   type TileCacheEntry,
 } from '../db.js';
 import type { OeplApClient } from '../oepl/client.js';
+import {
+  OEPL_CAP_SUPPORTS_SELECTIVE,
+  encodeSelectiveG5,
+} from '../oepl/g5.js';
 import { OeplApManager } from '../oepl/manager.js';
+import { decodePngToRgba } from '../oepl/png.js';
+import { quantizeAndEncode } from '../oepl/quantizer.js';
 import { PREDEFINED_IMAGE_PLUGIN_ID } from '../plugins/predefined-image/index.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import {
@@ -1201,9 +1210,11 @@ export class HubRunner {
     timezone: string;
     trigger: string;
     force: boolean;
+    pushMode?: DisplayPushMode;
     reasonKind: 'schedule' | 'manual' | 'ha_live' | 'trigger_change';
   }): Promise<RunDisplayDetailDto> {
     const { tag, binding, layered, layout, tree, style, resolved, nowDate, timezone, trigger, force } = params;
+    const effectivePushMode: DisplayPushMode = params.pushMode ?? (force ? 'full' : 'auto');
     const eff = layered.effective;
     const existingState = this.db.getTagTriggerState(tag.mac);
 
@@ -1285,6 +1296,7 @@ export class HubRunner {
     // Stage 1: Layout contentHash + display settings hash + target AP check
     if (
       !force &&
+      effectivePushMode !== 'selective' &&
       sameLayoutAndSettings &&
       sameTargetAp &&
       (prevContentHash === resolved.contentHash || prevContentHash === stage1Key)
@@ -1321,6 +1333,95 @@ export class HubRunner {
         };
       }
 
+      // Optional multi-region selective G5 delta (0x32) when tag supports CAP_SUPPORTS_SELECTIVE
+      // and is cleanly synced with the last pushed preview image.
+      let uploadRendered: PipelineRenderOutput = rendered;
+      let selectiveFallbackReason: string | undefined;
+      const selectiveMode = normalizeSelectiveMode(binding?.selective_mode);
+      const selectiveFullInterval = normalizeSelectiveFullInterval(binding?.selective_full_interval, 10);
+      const shouldAttemptSelective =
+        effectivePushMode === 'selective' ||
+        (effectivePushMode === 'auto' &&
+          !force &&
+          selectiveMode === 'auto' &&
+          (selectiveFullInterval === 0 ||
+            this.db.countConsecutiveSelectivePushes(tag.mac, selectiveFullInterval) < selectiveFullInterval));
+
+      if (shouldAttemptSelective) {
+        if ((tag.capabilities & OEPL_CAP_SUPPORTS_SELECTIVE) === 0) {
+          selectiveFallbackReason = 'unsupported_tag';
+        } else if (!sameLayoutAndSettings) {
+          selectiveFallbackReason = 'layout_or_settings_changed';
+        } else if (!sameTargetAp) {
+          selectiveFallbackReason = 'ap_changed';
+        } else if (prevBitmapHash === null) {
+          selectiveFallbackReason = 'no_previous_preview';
+        } else if (tag.pending !== 0) {
+          selectiveFallbackReason = 'ap_pending';
+        } else if (tag.ap_hash !== prevBitmapHash) {
+          selectiveFallbackReason = 'tag_not_synced';
+        } else {
+          const prevPngPath = this.imageStore.getImageFilePath(prevBitmapHash, 'png');
+          if (!prevPngPath) {
+            selectiveFallbackReason = 'no_previous_preview';
+          } else {
+            try {
+              const prevDecoded = decodePngToRgba(fs.readFileSync(prevPngPath));
+              if (
+                prevDecoded.width !== rendered.logicalWidth ||
+                prevDecoded.height !== rendered.logicalHeight
+              ) {
+                selectiveFallbackReason = 'preview_size_mismatch';
+              } else {
+                const sel = encodeSelectiveG5({
+                  prevRgba: prevDecoded.rgba,
+                  nextRgba: rendered.previewRgba,
+                  width: rendered.logicalWidth,
+                  height: rendered.logicalHeight,
+                  bufRot: tag.buf_rot,
+                  rotate: displayOpts.rotate,
+                  invert: displayOpts.invert,
+                  tileRects: rendered.tileRects.map((tr) => ({
+                    x: tr.x,
+                    y: tr.y,
+                    width: tr.width,
+                    height: tr.height,
+                  })),
+                });
+                if (sel.dirtyPixels === 0) {
+                  persistSkipState(prevBitmapHash, resolved.contentHash);
+                  return {
+                    mac: tag.mac,
+                    alias: tag.alias || tag.mac,
+                    action: 'skipped',
+                    reason: 'bitmap_unchanged',
+                    payloadHash: prevBitmapHash,
+                  };
+                }
+                if (sel.dirtyRatio <= 0.65) {
+                  uploadRendered = {
+                    ...rendered,
+                    payload: sel.payload,
+                    payloadHash: sel.payloadHash,
+                    datatype: sel.datatype,
+                    formatLabel: sel.formatLabel,
+                    payloadBytes: sel.payloadBytes,
+                    rawBytes: sel.rawBytes,
+                  };
+                } else {
+                  selectiveFallbackReason = `dirty_ratio_${Math.round(sel.dirtyRatio * 100)}pct`;
+                }
+              }
+            } catch (selErr) {
+              selectiveFallbackReason = 'diff_error';
+              console.warn(
+                `[epaper-hub] Selective G5 diff fallback to full frame for ${tag.mac}: ${formatErrorMessage(selErr)}`
+              );
+            }
+          }
+        }
+      }
+
       const sourceLabel = layered.layoutOwnerTrigger
         ? `${layered.layoutOwnerTrigger.name} → ${layout.name}`
         : layout.name;
@@ -1331,7 +1432,7 @@ export class HubRunner {
         layout.id,
         resolved.contentHash,
         displayOpts,
-        rendered,
+        uploadRendered,
         trigger,
         !overridden,
         {
@@ -1349,10 +1450,10 @@ export class HubRunner {
           effectiveSettingsHash: settingsHash,
           lastPushedApId: pushedRes.apId,
           lastPushedContentHash: resolved.contentHash,
-          lastPushedBitmapHash: rendered.payloadHash,
+          lastPushedBitmapHash: uploadRendered.payloadHash,
           lastPushedAt: pushedRes.pushedAt,
-          lastPushBytes: rendered.payloadBytes,
-          lastPushFormat: rendered.formatLabel,
+          lastPushBytes: uploadRendered.payloadBytes,
+          lastPushFormat: uploadRendered.formatLabel,
           preTriggerBlobHash:
             existingState?.pre_trigger_blob_hash ??
             binding?.last_pushed_bitmap_hash ??
@@ -1365,9 +1466,9 @@ export class HubRunner {
         this.db.recordBindingPushSuccess(tag.mac, {
           apId: pushedRes.apId,
           contentHash: resolved.contentHash,
-          bitmapHash: rendered.payloadHash,
-          bytes: rendered.payloadBytes,
-          formatLabel: rendered.formatLabel,
+          bitmapHash: uploadRendered.payloadHash,
+          bytes: uploadRendered.payloadBytes,
+          formatLabel: uploadRendered.formatLabel,
           pushedAt: pushedRes.pushedAt,
           settingsHash,
         });
@@ -1379,9 +1480,12 @@ export class HubRunner {
         action: 'pushed',
         apId: pushedRes.apId,
         apName: pushedRes.apName,
-        payloadHash: rendered.payloadHash,
-        payloadBytes: rendered.payloadBytes,
-        formatLabel: rendered.formatLabel,
+        ...(effectivePushMode === 'selective' && uploadRendered.datatype !== 0x32 && selectiveFallbackReason
+          ? { reason: `selective_fallback:${selectiveFallbackReason}` }
+          : {}),
+        payloadHash: uploadRendered.payloadHash,
+        payloadBytes: uploadRendered.payloadBytes,
+        formatLabel: uploadRendered.formatLabel,
       };
     } catch (err) {
       const msg = formatErrorMessage(err);
@@ -1399,10 +1503,12 @@ export class HubRunner {
 
   async runTagEffective(
     rawMac: string,
-    trigger: 'schedule' | 'manual' | 'manual_force' | 'api' | 'ha_live' = 'schedule',
-    force = false
+    trigger: 'schedule' | 'manual' | 'manual_force' | 'manual_selective' | 'api' | 'ha_live' = 'schedule',
+    force = false,
+    pushMode?: DisplayPushMode
   ): Promise<TriggerRunResult> {
     const mac = normalizeMac(rawMac);
+    const effectivePushMode: DisplayPushMode = pushMode ?? (force ? 'full' : 'auto');
     const tag = this.db.getTagCache(mac);
     if (!tag) {
       return { status: 'error', summary: `Tag not found: ${mac}`, details: [] };
@@ -1433,7 +1539,7 @@ export class HubRunner {
       now: nowDate,
       timezone: settings.timezone,
       isTrigger: layered.hasAnyActiveTrigger,
-      bypassCache: force || trigger === 'ha_live',
+      bypassCache: force || effectivePushMode === 'selective' || trigger === 'ha_live',
     });
 
     this.db.updateLayoutRunState(layout.id, {
@@ -1466,6 +1572,7 @@ export class HubRunner {
       timezone: settings.timezone,
       trigger,
       force,
+      pushMode: effectivePushMode,
       reasonKind: trigger === 'schedule' ? 'schedule' : trigger === 'ha_live' ? 'ha_live' : 'manual',
     });
 
@@ -1639,13 +1746,27 @@ export class HubRunner {
     };
   }
 
-  async pushSingleDisplay(rawMac: string, force = true): Promise<RunDisplayDetailDto> {
+  async pushSingleDisplay(
+    rawMac: string,
+    opts: boolean | { force?: boolean; mode?: DisplayPushMode } = true
+  ): Promise<RunDisplayDetailDto> {
     const mac = normalizeMac(rawMac);
     const layered = this.resolveTagEffective(mac);
     if (!layered.effective.layoutId) {
       throw new Error(`Tag ${mac} is not bound to any layout`);
     }
-    const res = await this.runTagEffective(mac, force ? 'manual_force' : 'manual', force);
+    const mode: DisplayPushMode =
+      typeof opts === 'boolean'
+        ? opts
+          ? 'full'
+          : 'auto'
+        : (opts.mode ?? (opts.force !== false ? 'full' : 'auto'));
+    const res =
+      mode === 'full'
+        ? await this.runTagEffective(mac, 'manual_force', true, 'full')
+        : mode === 'selective'
+          ? await this.runTagEffective(mac, 'manual_selective', false, 'selective')
+          : await this.runTagEffective(mac, 'manual', false, 'auto');
     const detail = res.details[0];
     if (!detail) {
       throw new Error(res.summary || 'Push failed');
@@ -1654,6 +1775,262 @@ export class HubRunner {
       throw new Error(detail.error || 'Push failed');
     }
     return detail;
+  }
+
+  async pushArchivedBlobToTag(
+    rawMac: string,
+    payloadHash: string,
+    mode: 'full' | 'selective' = 'full'
+  ): Promise<RunDisplayDetailDto> {
+    const mac = normalizeMac(rawMac);
+    const cleanHash = payloadHash.trim().toLowerCase();
+    const tag = this.db.getTagCache(mac);
+    if (!tag) {
+      throw new Error(`Unknown tag MAC: ${mac}`);
+    }
+    const blob = this.db.getImageBlob(cleanHash);
+    const targetPngPath = this.imageStore.getImageFilePath(cleanHash, 'png');
+    if (!blob || !targetPngPath) {
+      throw new Error(`Archived image not found: ${cleanHash}`);
+    }
+
+    try {
+      await this.apManager.syncAllAps({ maxAgeMs: 0 });
+    } catch {
+      // Proceed with cached tag state if AP sync fails momentarily
+    }
+    const freshTag = this.db.getTagCache(mac) ?? tag;
+
+    const targetPngBuf = new Uint8Array(fs.readFileSync(targetPngPath));
+    const targetDecoded = decodePngToRgba(targetPngBuf);
+
+    let effectiveRotate: Rotation;
+    if (targetDecoded.width === freshTag.width && targetDecoded.height === freshTag.height) {
+      effectiveRotate = blob.rotate % 2 === 0 ? (blob.rotate as Rotation) : 0;
+    } else if (targetDecoded.width === freshTag.height && targetDecoded.height === freshTag.width) {
+      effectiveRotate = blob.rotate % 2 === 1 ? (blob.rotate as Rotation) : 1;
+    } else {
+      throw new Error(
+        `Archived image dimensions (${targetDecoded.width}x${targetDecoded.height}) do not match display ${freshTag.width}x${freshTag.height}`
+      );
+    }
+
+    const binding = this.db.getBindingRow(mac);
+    const layered = this.resolveTagEffective(mac);
+    const effectiveLut = binding ? normalizeLut(binding.lut, 1) : (freshTag.ap_lut ?? 0);
+    const existingState = this.db.getTagTriggerState(mac);
+    const prevBitmapHash = existingState
+      ? existingState.last_pushed_bitmap_hash
+      : (binding?.last_pushed_bitmap_hash ?? (freshTag.ap_hash || null));
+
+    const buildFullPayload = () => {
+      const binPath = this.imageStore.getImageFilePath(cleanHash, 'bin');
+      if (
+        blob.datatype !== 0x32 &&
+        binPath &&
+        blob.width === targetDecoded.width &&
+        blob.height === targetDecoded.height &&
+        blob.rotate === effectiveRotate
+      ) {
+        return {
+          payload: new Uint8Array(fs.readFileSync(binPath)),
+          payloadHash: blob.payload_hash,
+          datatype: blob.datatype,
+          formatLabel: blob.format_label,
+          payloadBytes: blob.payload_bytes,
+          rawBytes: blob.raw_bytes,
+          colorMode: (blob.color_mode === 'bw' ? 'bw' : 'bwr') as 'bw' | 'bwr',
+          dither: normalizeDither(blob.dither, 0),
+          invert: blob.invert !== 0,
+        };
+      }
+
+      const q = quantizeAndEncode(targetDecoded.rgba, {
+        width: freshTag.width,
+        height: freshTag.height,
+        bufRot: freshTag.buf_rot,
+        bpp: freshTag.bpp,
+        hwColor: freshTag.hw_color,
+        rotate: effectiveRotate,
+        dither: 0,
+        invert: false,
+        allowG5: (freshTag.capabilities & 0x08) !== 0,
+        forceBw: blob.color_mode === 'bw',
+      });
+      return {
+        payload: q.payload,
+        payloadHash: q.payloadHash,
+        datatype: q.datatype,
+        formatLabel: q.formatLabel,
+        payloadBytes: q.payloadBytes,
+        rawBytes: q.rawBytes,
+        colorMode: q.effectiveColorMode,
+        dither: 0 as DitherMode,
+        invert: false,
+      };
+    };
+
+    let chosen: ReturnType<typeof buildFullPayload> | null = null;
+    let selectiveFallbackReason: string | undefined;
+
+    if (mode === 'selective') {
+      if ((freshTag.capabilities & OEPL_CAP_SUPPORTS_SELECTIVE) === 0) {
+        selectiveFallbackReason = 'unsupported_tag';
+      } else if (freshTag.pending !== 0) {
+        selectiveFallbackReason = 'ap_pending';
+      } else if (!prevBitmapHash) {
+        selectiveFallbackReason = 'no_previous_preview';
+      } else if (freshTag.ap_hash !== prevBitmapHash) {
+        selectiveFallbackReason = 'tag_not_synced';
+      } else {
+        const prevPngPath = this.imageStore.getImageFilePath(prevBitmapHash, 'png');
+        if (!prevPngPath) {
+          selectiveFallbackReason = 'no_previous_preview';
+        } else {
+          const prevDecoded = decodePngToRgba(fs.readFileSync(prevPngPath));
+          if (
+            prevDecoded.width !== targetDecoded.width ||
+            prevDecoded.height !== targetDecoded.height
+          ) {
+            selectiveFallbackReason = 'preview_size_mismatch';
+          } else {
+            const sel = encodeSelectiveG5({
+              prevRgba: prevDecoded.rgba,
+              nextRgba: targetDecoded.rgba,
+              width: targetDecoded.width,
+              height: targetDecoded.height,
+              bufRot: freshTag.buf_rot,
+              rotate: effectiveRotate,
+              invert: false,
+            });
+            if (sel.dirtyPixels === 0) {
+              return {
+                mac: freshTag.mac,
+                alias: freshTag.alias || freshTag.mac,
+                action: 'skipped',
+                reason: 'bitmap_unchanged',
+                payloadHash: prevBitmapHash,
+              };
+            }
+            if (sel.dirtyRatio <= 0.65) {
+              chosen = {
+                payload: sel.payload,
+                payloadHash: sel.payloadHash,
+                datatype: sel.datatype,
+                formatLabel: sel.formatLabel,
+                payloadBytes: sel.payloadBytes,
+                rawBytes: sel.rawBytes,
+                colorMode: (blob.color_mode === 'bw' ? 'bw' : 'bwr') as 'bw' | 'bwr',
+                dither: 0 as DitherMode,
+                invert: false,
+              };
+            } else {
+              selectiveFallbackReason = `dirty_ratio_${Math.round(sel.dirtyRatio * 100)}pct`;
+            }
+          }
+        }
+      }
+    }
+
+    if (!chosen) {
+      chosen = buildFullPayload();
+    }
+
+    this.imageStore.saveImageBlob(
+      {
+        payloadHash: chosen.payloadHash,
+        datatype: chosen.datatype,
+        formatLabel: chosen.formatLabel,
+        payloadBytes: chosen.payloadBytes,
+        rawBytes: chosen.rawBytes,
+        width: targetDecoded.width,
+        height: targetDecoded.height,
+        colorMode: chosen.colorMode,
+        rotate: effectiveRotate,
+        dither: chosen.dither,
+        invert: chosen.invert,
+        pluginId: blob.plugin_id,
+        contentHash: blob.content_hash,
+      },
+      chosen.payload,
+      targetPngBuf
+    );
+
+    const uploadRes = await this.apManager.uploadRawToTag(freshTag.mac, chosen.payload, {
+      datatype: chosen.datatype,
+      lut: effectiveLut,
+      rotate: effectiveRotate,
+      dither: chosen.dither,
+      invert: chosen.invert,
+      ttl: 10,
+      persist: !layered.hasAnyActiveTrigger,
+    });
+
+    const pushedAt = new Date().toISOString();
+    this.onTagPushed?.(freshTag.mac);
+    this.db.insertDisplayImageHistory({
+      mac: freshTag.mac,
+      layoutId: binding?.layout_id ?? null,
+      sourceLabel: blob.plugin_id,
+      apId: uploadRes.apId,
+      payloadHash: chosen.payloadHash,
+      contentHash: blob.content_hash,
+      trigger: mode === 'selective' ? 'history_selective' : 'history_push',
+      lut: effectiveLut,
+      pushedAt,
+    });
+
+    if (existingState && layered.hasAnyActiveTrigger) {
+      this.db.upsertTagTriggerState({
+        mac: freshTag.mac,
+        activeTriggerIds: layered.activeTriggerIds,
+        effectiveLayoutId: existingState.effective_layout_id,
+        effectiveSettingsHash: existingState.effective_settings_hash,
+        lastPushedApId: uploadRes.apId,
+        lastPushedContentHash: blob.content_hash,
+        lastPushedBitmapHash: chosen.payloadHash,
+        lastPushedAt: pushedAt,
+        lastPushBytes: chosen.payloadBytes,
+        lastPushFormat: chosen.formatLabel,
+        preTriggerBlobHash: existingState.pre_trigger_blob_hash,
+        preTriggerPullIntervalSec: existingState.pre_trigger_pull_interval_sec,
+        triggerIntervalApplied: Boolean(existingState.trigger_interval_applied),
+      });
+    } else {
+      const settingsHash =
+        binding?.settings_hash ??
+        computeBindingSettingsHash({
+          layoutId: binding?.layout_id ?? null,
+          colorMode: normalizeColorMode(binding?.color_mode),
+          rotate: normalizeRotation(binding?.rotate, 0),
+          lut: normalizeLut(binding?.lut, 1),
+          dither: normalizeDither(binding?.dither, 0),
+          invert: Boolean(binding?.invert),
+        });
+      this.db.recordBindingPushSuccess(freshTag.mac, {
+        apId: uploadRes.apId,
+        contentHash: blob.content_hash,
+        bitmapHash: chosen.payloadHash,
+        bytes: chosen.payloadBytes,
+        formatLabel: chosen.formatLabel,
+        pushedAt,
+        settingsHash,
+      });
+    }
+
+    return {
+      mac: freshTag.mac,
+      alias: freshTag.alias || freshTag.mac,
+      action: 'pushed',
+      apId: uploadRes.apId,
+      apName: uploadRes.apName,
+      ...(mode === 'selective' && chosen.datatype !== 0x32 && selectiveFallbackReason
+        ? { reason: `selective_fallback:${selectiveFallbackReason}` }
+        : {}),
+      payloadHash: chosen.payloadHash,
+      payloadBytes: chosen.payloadBytes,
+      formatLabel: chosen.formatLabel,
+    };
   }
 
   // ── Layered Trigger Orchestration ─────────────────────────────────────

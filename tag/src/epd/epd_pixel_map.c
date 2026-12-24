@@ -1,4 +1,5 @@
 #include "epd_pixel_map.h"
+#include "oepl_g5.h"
 #include "oepl_proto.h"
 
 bool epd_board_supports_fast_bwr(uint8_t board_id) {
@@ -32,6 +33,16 @@ epd_refresh_mode_t epd_select_refresh_mode(uint8_t board_id, uint8_t requested_l
         return EPD_REFRESH_PARTIAL_BW;
     }
     return EPD_REFRESH_FAST_BW;
+}
+
+epd_refresh_mode_t epd_select_selective_mode(uint8_t g5_flags) {
+    if ((g5_flags & OEPL_G5_FLAG_SELECTIVE_BWR) != 0U) {
+        return EPD_REFRESH_SELECTIVE_BWR;
+    }
+    if ((g5_flags & OEPL_G5_FLAG_SELECTIVE_FAST) != 0U) {
+        return EPD_REFRESH_SELECTIVE_BW_FAST;
+    }
+    return EPD_REFRESH_SELECTIVE_BW;
 }
 
 uint8_t epd_bitrev8(uint8_t b) {

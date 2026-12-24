@@ -1,7 +1,14 @@
+import crypto from 'node:crypto';
+import type { Rotation } from '../../shared/types.js';
+
 export const OEPL_G5_MAGIC_0 = 0x47; // 'G'
 export const OEPL_G5_MAGIC_1 = 0x35; // '5'
 export const OEPL_G5_FLAG_2BPP = 0x01;
+export const OEPL_G5_FLAG_SELECTIVE_BWR = 0x02;
+export const OEPL_G5_FLAG_SELECTIVE_FAST = 0x04;
 export const OEPL_G5_MAX_WIDTH = 1024;
+export const OEPL_DATATYPE_SELECTIVE_G5 = 0x32;
+export const OEPL_CAP_SUPPORTS_SELECTIVE = 0x20;
 
 function getPx(buf: Uint8Array, off: number, x: number): number {
   if (x < 0) return 0;
@@ -294,5 +301,204 @@ export function packPlanesWithOptionalG5(
     datatype: writeTwoPlanes ? 0x21 : 0x20,
     formatLabel: writeTwoPlanes ? 'RAW 2bpp' : 'RAW 1bpp',
     rawBytes,
+  };
+}
+
+export interface SelectiveTileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectiveG5Result {
+  payload: Uint8Array;
+  payloadHash: string;
+  datatype: number; // 0x32
+  flags: number;
+  mode: 'bwr' | 'bw' | 'bw-fast';
+  formatLabel: 'SelG5-BWR' | 'SelG5-BW' | 'SelG5-BW-Fast';
+  payloadBytes: number;
+  rawBytes: number;
+  dirtyPixels: number;
+  dirtyRatio: number;
+  hasNewRed: boolean;
+  hasOldRed: boolean;
+}
+
+function classifyEpdRgb(r: number, g: number, b: number): 0 | 1 | 2 {
+  if (r - g > 50 && r - b > 50) return 2; // Red
+  const l = 0.299 * r + 0.587 * g + 0.114 * b;
+  return l < 128 ? 1 : 0; // Black : White
+}
+
+/**
+ * Computes a full-frame 2-bit masked selective G5 payload comparing `prevRgba` vs `nextRgba`.
+ * Wire encoding matches `shared/oepl_g5.h`:
+ *   (0,0) = HOLD (0 V), (1,0) = WHITE, (0,1) = BLACK, (1,1) = RED.
+ */
+export function encodeSelectiveG5(params: {
+  prevRgba: Uint8Array;
+  nextRgba: Uint8Array;
+  width: number;
+  height: number;
+  bufRot: number;
+  rotate: Rotation;
+  invert?: boolean;
+  tileRects?: SelectiveTileRect[];
+  dilateRadius?: number;
+}): SelectiveG5Result {
+  const { prevRgba, nextRgba, width, height, bufRot, rotate, invert = false, tileRects } = params;
+  const radius = Math.max(0, Math.min(8, params.dilateRadius ?? 2));
+  const totalPx = width * height;
+  if (prevRgba.length < totalPx * 4 || nextRgba.length < totalPx * 4) {
+    throw new Error(`Selective G5 RGBA buffer size mismatch for ${width}x${height}`);
+  }
+
+  const prevCode = new Uint8Array(totalPx);
+  const nextCode = new Uint8Array(totalPx);
+  const rawDirty = new Uint8Array(totalPx);
+  let rawDirtyCount = 0;
+
+  for (let i = 0; i < totalPx; i++) {
+    const o = i * 4;
+    const pc = classifyEpdRgb(prevRgba[o], prevRgba[o + 1], prevRgba[o + 2]);
+    const nc = classifyEpdRgb(nextRgba[o], nextRgba[o + 1], nextRgba[o + 2]);
+    prevCode[i] = pc;
+    nextCode[i] = nc;
+    if (pc !== nc) {
+      rawDirty[i] = 1;
+      rawDirtyCount++;
+    }
+  }
+
+  const dirty = new Uint8Array(totalPx);
+  if (rawDirtyCount > 0) {
+    if (radius === 0) {
+      dirty.set(rawDirty);
+    } else {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (!rawDirty[y * width + x]) continue;
+          let minX = 0;
+          let minY = 0;
+          let maxX = width - 1;
+          let maxY = height - 1;
+          if (tileRects && tileRects.length > 0) {
+            for (const r of tileRects) {
+              if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+                minX = Math.max(0, r.x);
+                minY = Math.max(0, r.y);
+                maxX = Math.min(width - 1, r.x + r.width - 1);
+                maxY = Math.min(height - 1, r.y + r.height - 1);
+                break;
+              }
+            }
+          }
+          const x0 = Math.max(minX, x - radius);
+          const x1 = Math.min(maxX, x + radius);
+          const y0 = Math.max(minY, y - radius);
+          const y1 = Math.min(maxY, y + radius);
+          for (let dy = y0; dy <= y1; dy++) {
+            const rowOff = dy * width;
+            for (let dx = x0; dx <= x1; dx++) {
+              dirty[rowOff + dx] = 1;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const rot = (((rotate % 4) + 4) % 4) as Rotation;
+  const rb = Number(bufRot || 0);
+  const effRot = rb % 2 ? (rot + 3 + (rb - 1)) % 4 : (rot + rb) % 4;
+  const bufw = effRot % 2 ? height : width;
+  const bufh = effRot % 2 ? width : height;
+  const planeBytes = (bufw * bufh + 7) >> 3;
+  const p0 = new Uint8Array(planeBytes);
+  const p1 = new Uint8Array(planeBytes);
+
+  let dirtyPixels = 0;
+  let hasNewRed = false;
+  let hasOldRed = false;
+
+  for (let sy = 0; sy < height; sy++) {
+    for (let sx = 0; sx < width; sx++) {
+      const idx = sy * width + sx;
+      if (!dirty[idx]) continue;
+      dirtyPixels++;
+      const pc = prevCode[idx];
+      let nc = nextCode[idx];
+      if (pc === 2) hasOldRed = true;
+      if (nc === 2) hasNewRed = true;
+      if (invert && nc < 2) nc = (1 - nc) as 0 | 1;
+
+      let dx = sx;
+      let dy = sy;
+      if (effRot === 1) {
+        dx = bufw - 1 - sy;
+        dy = sx;
+      } else if (effRot === 2) {
+        dx = bufw - 1 - sx;
+        dy = bufh - 1 - sy;
+      } else if (effRot === 3) {
+        dx = sy;
+        dy = bufh - 1 - sx;
+      }
+      const bitPos = dy * bufw + dx;
+      const byteIdx = bitPos >> 3;
+      const mask = 1 << (7 - (bitPos & 7));
+      // (0,0)=HOLD, (1,0)=WHITE, (0,1)=BLACK, (1,1)=RED
+      if (nc === 0 || nc === 2) p0[byteIdx] |= mask;
+      if (nc === 1 || nc === 2) p1[byteIdx] |= mask;
+    }
+  }
+
+  let mode: 'bwr' | 'bw' | 'bw-fast';
+  let flags = OEPL_G5_FLAG_2BPP;
+  let formatLabel: 'SelG5-BWR' | 'SelG5-BW' | 'SelG5-BW-Fast';
+  if (hasNewRed) {
+    mode = 'bwr';
+    flags |= OEPL_G5_FLAG_SELECTIVE_BWR;
+    formatLabel = 'SelG5-BWR';
+  } else if (hasOldRed) {
+    mode = 'bw';
+    formatLabel = 'SelG5-BW';
+  } else {
+    mode = 'bw-fast';
+    flags |= OEPL_G5_FLAG_SELECTIVE_FAST;
+    formatLabel = 'SelG5-BW-Fast';
+  }
+
+  const c0 = encodeG5Plane(p0, bufw, bufh);
+  const c1 = encodeG5Plane(p1, bufw, bufh);
+  const payload = new Uint8Array(16 + c0.length + c1.length);
+  const dv = new DataView(payload.buffer);
+  payload[0] = OEPL_G5_MAGIC_0;
+  payload[1] = OEPL_G5_MAGIC_1;
+  payload[2] = flags;
+  payload[3] = 0;
+  dv.setUint16(4, bufw, true);
+  dv.setUint16(6, bufh, true);
+  dv.setUint32(8, c0.length, true);
+  dv.setUint32(12, c1.length, true);
+  payload.set(c0, 16);
+  payload.set(c1, 16 + c0.length);
+
+  const payloadHash = crypto.createHash('md5').update(payload).digest('hex');
+  return {
+    payload,
+    payloadHash,
+    datatype: OEPL_DATATYPE_SELECTIVE_G5,
+    flags,
+    mode,
+    formatLabel,
+    payloadBytes: payload.length,
+    rawBytes: planeBytes * 2,
+    dirtyPixels,
+    dirtyRatio: dirtyPixels / Math.max(1, totalPx),
+    hasNewRed,
+    hasOldRed,
   };
 }

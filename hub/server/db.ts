@@ -34,6 +34,7 @@ import type {
   RunDisplayDetailDto,
   RunHistoryDto,
   ScheduleConfig,
+  SelectiveRefreshMode,
   TagTriggerBindingDto,
   TriggerDto,
   TriggerHaCondition,
@@ -237,6 +238,17 @@ export function normalizeCheckinIntervalSec(raw: unknown, fallback = -1): number
   if (r === 0) return 0;
   if (r < 5) return 5;
   return Math.min(86400, r);
+}
+
+export function normalizeSelectiveMode(raw: unknown): SelectiveRefreshMode {
+  return raw === 'full_only' ? 'full_only' : 'auto';
+}
+
+export function normalizeSelectiveFullInterval(raw: unknown, fallback = 10): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(200, Math.round(n)));
 }
 
 function normalizeColorModeOverride(raw: unknown): LayoutColorModeOverride {
@@ -476,6 +488,8 @@ export interface BindingRow {
   dither: DitherMode;
   invert: number;
   checkin_interval_sec: number;
+  selective_mode: SelectiveRefreshMode;
+  selective_full_interval: number;
   live_push_enabled: number;
   live_push_cooldown_sec: number;
   pinned_ap_id: string | null;
@@ -752,6 +766,8 @@ export class HubDatabase {
         dither INTEGER NOT NULL DEFAULT 0,
         invert INTEGER NOT NULL DEFAULT 0,
         checkin_interval_sec INTEGER NOT NULL DEFAULT -1,
+        selective_mode TEXT NOT NULL DEFAULT 'auto',
+        selective_full_interval INTEGER NOT NULL DEFAULT 10,
         live_push_enabled INTEGER NOT NULL DEFAULT 0,
         live_push_cooldown_sec INTEGER NOT NULL DEFAULT 60,
         pinned_ap_id TEXT REFERENCES access_points(id) ON DELETE SET NULL,
@@ -1010,6 +1026,12 @@ export class HubDatabase {
     const bindingCols2 = this.db.prepare('PRAGMA table_info(display_bindings)').all() as Array<{ name: string }>;
     if (!bindingCols2.some((c) => c.name === 'checkin_interval_sec')) {
       this.db.exec('ALTER TABLE display_bindings ADD COLUMN checkin_interval_sec INTEGER NOT NULL DEFAULT -1;');
+    }
+    if (!bindingCols2.some((c) => c.name === 'selective_mode')) {
+      this.db.exec("ALTER TABLE display_bindings ADD COLUMN selective_mode TEXT NOT NULL DEFAULT 'auto';");
+    }
+    if (!bindingCols2.some((c) => c.name === 'selective_full_interval')) {
+      this.db.exec('ALTER TABLE display_bindings ADD COLUMN selective_full_interval INTEGER NOT NULL DEFAULT 10;');
     }
     this.db.exec("UPDATE display_bindings SET color_mode = 'inherit' WHERE color_mode = 'auto';");
     this.db.exec('UPDATE display_bindings SET lut = 1 WHERE lut IS NULL;');
@@ -2752,6 +2774,8 @@ export class HubDatabase {
       dither: 0,
       invert: false,
       checkinIntervalSec: -1,
+      selectiveMode: 'auto',
+      selectiveFullInterval: 10,
       livePushEnabled: false,
       livePushCooldownSec: 60,
       pinnedApId: null,
@@ -2779,6 +2803,8 @@ export class HubDatabase {
       dither: normalizeDither(row.dither, 0),
       invert: row.invert !== 0,
       checkinIntervalSec: normalizeCheckinIntervalSec(row.checkin_interval_sec, -1),
+      selectiveMode: normalizeSelectiveMode(row.selective_mode),
+      selectiveFullInterval: normalizeSelectiveFullInterval(row.selective_full_interval, 10),
       livePushEnabled: row.live_push_enabled !== 0,
       livePushCooldownSec: normalizeLivePushCooldownSec(row.live_push_cooldown_sec, 60),
       pinnedApId: row.pinned_ap_id ?? null,
@@ -2806,6 +2832,8 @@ export class HubDatabase {
       dither?: DitherMode;
       invert?: boolean;
       checkinIntervalSec?: number;
+      selectiveMode?: SelectiveRefreshMode;
+      selectiveFullInterval?: number;
       livePushEnabled?: boolean;
       livePushCooldownSec?: number;
       pinnedApId?: string | null;
@@ -2871,6 +2899,15 @@ export class HubDatabase {
         60
       ),
     };
+    const nextSelectiveMode = normalizeSelectiveMode(
+      patch.selectiveMode !== undefined ? patch.selectiveMode : existing?.selective_mode
+    );
+    const nextSelectiveFullInterval = normalizeSelectiveFullInterval(
+      patch.selectiveFullInterval !== undefined
+        ? patch.selectiveFullInterval
+        : existing?.selective_full_interval,
+      10
+    );
     const settingsHash = computeBindingSettingsHash(next);
 
     this.db
@@ -2878,8 +2915,9 @@ export class HubDatabase {
         `INSERT INTO display_bindings (
           mac, layout_id, enabled, schedule_json, trigger_bindings_json,
           color_mode, rotate, lut, dither, invert, checkin_interval_sec,
+          selective_mode, selective_full_interval,
           live_push_enabled, live_push_cooldown_sec, pinned_ap_id, settings_hash, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(mac) DO UPDATE SET
           layout_id = excluded.layout_id,
           enabled = excluded.enabled,
@@ -2891,6 +2929,8 @@ export class HubDatabase {
           dither = excluded.dither,
           invert = excluded.invert,
           checkin_interval_sec = excluded.checkin_interval_sec,
+          selective_mode = excluded.selective_mode,
+          selective_full_interval = excluded.selective_full_interval,
           live_push_enabled = excluded.live_push_enabled,
           live_push_cooldown_sec = excluded.live_push_cooldown_sec,
           pinned_ap_id = excluded.pinned_ap_id,
@@ -2909,6 +2949,8 @@ export class HubDatabase {
         next.dither,
         next.invert ? 1 : 0,
         next.checkinIntervalSec,
+        nextSelectiveMode,
+        nextSelectiveFullInterval,
         next.livePushEnabled ? 1 : 0,
         next.livePushCooldownSec,
         nextPinnedApId,
@@ -3054,6 +3096,25 @@ export class HubDatabase {
       .prepare('SELECT payload_hash FROM display_image_history WHERE mac = ? ORDER BY pushed_at DESC, id DESC LIMIT 1')
       .get(normalizeMac(rawMac)) as { payload_hash: string } | undefined;
     return row?.payload_hash ?? null;
+  }
+
+  countConsecutiveSelectivePushes(rawMac: string, maxCount = 10): number {
+    const rows = this.db
+      .prepare(
+        `SELECT b.datatype
+         FROM display_image_history h
+         JOIN image_blobs b ON b.payload_hash = h.payload_hash
+         WHERE h.mac = ?
+         ORDER BY h.pushed_at DESC, h.id DESC
+         LIMIT ?`
+      )
+      .all(normalizeMac(rawMac), maxCount) as Array<{ datatype: number }>;
+    let count = 0;
+    for (const r of rows) {
+      if (r.datatype === 0x32) count++;
+      else break;
+    }
+    return count;
   }
 
   listDisplayImageHistory(rawMac: string, limit = 50): ImageHistoryItemDto[] {

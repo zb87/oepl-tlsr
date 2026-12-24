@@ -1753,6 +1753,44 @@ static void test_debug_protocol_and_tag_return() {
     printf("PASS: test_debug_protocol_and_tag_return\n");
 }
 
+static void test_selective_g5_capability_and_label() {
+    oepl_ap::TagDB db;
+    const uint8_t mac[8] = {0x19, 0x7B, 0x46, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    struct oepl_avail_data_req adr{};
+    adr.hwType = 0x36;
+    adr.capabilities = static_cast<uint8_t>(CAP_SUPPORTS_COMPRESSION | CAP_SUPPORTS_SELECTIVE);
+    adr.tagSoftwareVersion = 0x0117;
+    oepl_ap::TagRecord rec;
+    db.upsert_from_checkin(mac, adr, -60, 100, 1700000000, false, &rec);
+    assert(db.get_tag(mac, &rec));
+    assert((rec.capabilities & CAP_SUPPORTS_SELECTIVE) != 0);
+
+    // Queue a valid 2-plane Selective G5 header (mock bytes) and verify event label
+    uint8_t md5[16]{};
+    db.queue_pending_buffer(mac, 0x1234ULL, md5, DATATYPE_IMG_SELECTIVE_G5, EPD_LUT_FAST_BWR, 10,
+                            std::make_shared<oepl_ap::PsramBuffer>(), "{\"raw\":1}");
+    std::string evs = db.build_events_json(5);
+    assert(evs.find("Selective G5") != std::string::npos);
+
+    // Header validation requires OEPL_G5_FLAG_2BPP for selective G5
+    oepl_g5_header_t hdr{};
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.width = 800;
+    hdr.height = 480;
+    hdr.p0_comp_size = 10;
+    hdr.p1_comp_size = 0;
+    hdr.flags = 0;
+    assert(oepl_g5_header_valid(&hdr, sizeof(hdr) + 10, 0, 0));
+    assert((hdr.flags & OEPL_G5_FLAG_2BPP) == 0);
+    hdr.flags = static_cast<uint8_t>(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.p1_comp_size = 12;
+    assert(oepl_g5_header_valid(&hdr, sizeof(hdr) + 22, 0, 0));
+    assert((hdr.flags & OEPL_G5_FLAG_2BPP) != 0);
+
+    printf("PASS: test_selective_g5_capability_and_label\n");
+}
+
 int main() {
     test_tag_db_and_json();
     test_deferred_persistence_and_orphan_cleanup();
@@ -1766,6 +1804,7 @@ int main() {
     test_permit_join_and_allow_list();
     test_auto_channel_selection();
     test_debug_protocol_and_tag_return();
+    test_selective_g5_capability_and_label();
     printf("ALL ESP32 AP COMPONENT UNIT TESTS PASSED!\n");
     return 0;
 }

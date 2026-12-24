@@ -200,6 +200,7 @@ struct __packed oepl_block_request_ack {
 #define DATATYPE_IMG_RAW_2BPP        0x21
 #define DATATYPE_IMG_ZLIB            0x30
 #define DATATYPE_IMG_G5              0x31
+#define DATATYPE_IMG_SELECTIVE_G5    0x32
 #define DATATYPE_UK_SEGMENTED        0x51
 #define DATATYPE_EU_SEGMENTED        0x52
 #define DATATYPE_NFC_RAW_CONTENT     0xA0
@@ -264,6 +265,7 @@ struct __packed oepl_block_request_ack {
 #define CAP_SUPPORTS_COMPRESSION     (1U << 3)
 #define CAP_SUPPORTS_CUSTOM_LUTS     (1U << 4)
 #define CAP_ALT_LUT_SIZE             (1U << 5)
+#define CAP_SUPPORTS_SELECTIVE       (1U << 5) // Bit 5 (0x20): full-frame 2-bit selective G5 (0x32)
 #define CAP_HAS_EXT_POWER            (1U << 6)
 #define CAP_WAKE_BUTTON              (1U << 7)
 

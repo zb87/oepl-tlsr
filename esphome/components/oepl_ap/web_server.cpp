@@ -910,12 +910,19 @@ esp_err_t WebServer::handle_rawupload(httpd_req_t *req) {
     }
 
     const uint8_t datatype = qs.count("datatype") ? static_cast<uint8_t>(std::atoi(qs["datatype"].c_str())) : DATATYPE_IMG_RAW_2BPP;
-    if (datatype != DATATYPE_IMG_RAW_1BPP && datatype != DATATYPE_IMG_RAW_2BPP && datatype != DATATYPE_IMG_G5) {
+    if (datatype != DATATYPE_IMG_RAW_1BPP &&
+        datatype != DATATYPE_IMG_RAW_2BPP &&
+        datatype != DATATYPE_IMG_G5 &&
+        datatype != DATATYPE_IMG_SELECTIVE_G5) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unsupported image datatype");
         return ESP_OK;
     }
     if (datatype == DATATYPE_IMG_G5 && (rec.capabilities & CAP_SUPPORTS_COMPRESSION) == 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Tag does not support G5 compression");
+        return ESP_OK;
+    }
+    if (datatype == DATATYPE_IMG_SELECTIVE_G5 && (rec.capabilities & CAP_SUPPORTS_SELECTIVE) == 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Tag does not support selective G5 refresh");
         return ESP_OK;
     }
 
@@ -960,7 +967,7 @@ esp_err_t WebServer::handle_rawupload(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "MD5 failed");
         return ESP_OK;
     }
-    if (datatype == DATATYPE_IMG_G5) {
+    if (datatype == DATATYPE_IMG_G5 || datatype == DATATYPE_IMG_SELECTIVE_G5) {
         oepl_g5_header_t hdr{};
         bool hdr_ok = false;
         if (ram_buf) {
@@ -974,7 +981,9 @@ esp_err_t WebServer::handle_rawupload(httpd_req_t *req) {
             if (fchk) std::fclose(fchk);
             hdr_ok = (rd == sizeof(hdr));
         }
-        if (!hdr_ok || !oepl_g5_header_valid(&hdr, sz, 0, 0)) {
+        const bool flags_ok = (datatype != DATATYPE_IMG_SELECTIVE_G5) ||
+                              ((hdr.flags & OEPL_G5_FLAG_2BPP) != 0);
+        if (!hdr_ok || !oepl_g5_header_valid(&hdr, sz, 0, 0) || !flags_ok) {
             cleanup_raw();
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid G5 bitmap header");
             return ESP_OK;

@@ -1,20 +1,24 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Battery, History, Pencil, Pin, Plus, Radio, RefreshCw, Send, Sliders, Trash2, Wifi, XCircle, Zap } from 'lucide-react';
+import { Battery, History, Pencil, Pin, Plus, Radio, RefreshCw, Sliders, Trash2, Wifi, XCircle, Zap } from 'lucide-react';
 import type {
   ApStatusDto,
   ColorOverride,
+  DisplayPushMode,
   DitherMode,
   ImageHistoryItemDto,
   LayoutDto,
   RenderingSettings,
   Rotation,
   ScheduleConfig,
+  SelectiveRefreshMode,
   TagTriggerBindingDto,
   TagWithBindingDto,
   TriggerDto,
   TriggerScheduleMode,
 } from '../../../shared/types';
 import { api } from '../api';
+import { formatLabelBadgeClass, formatPayloadSize } from '../utils/pushFormat';
+import { CAP_SUPPORTS_SELECTIVE, PushSplitButton } from './PushSplitButton';
 import { ScheduleEditor } from './ScheduleEditor';
 
 interface DisplaysViewProps {
@@ -211,6 +215,7 @@ export function DisplaysView({
   const [filter, setFilter] = useState<SizeFilter>('all');
   const [apFilter, setApFilter] = useState<string>('all');
   const [busyMac, setBusyMac] = useState<string | null>(null);
+  const [busyHistoryHash, setBusyHistoryHash] = useState<string | null>(null);
 
   const settingsDialogRef = useRef<HTMLDialogElement>(null);
   const [editingTag, setEditingTag] = useState<TagWithBindingDto | null>(null);
@@ -226,6 +231,8 @@ export function DisplaysView({
     dither: DitherMode;
     invert: boolean;
     checkinIntervalSec: number;
+    selectiveMode: SelectiveRefreshMode;
+    selectiveFullInterval: number;
     livePushEnabled: boolean;
     livePushCooldownSec: number;
   }>({
@@ -240,6 +247,8 @@ export function DisplaysView({
     dither: 0,
     invert: false,
     checkinIntervalSec: -1,
+    selectiveMode: 'auto',
+    selectiveFullInterval: 10,
     livePushEnabled: false,
     livePushCooldownSec: 60,
   });
@@ -290,6 +299,9 @@ export function DisplaysView({
       invert: tag.binding.invert,
       checkinIntervalSec:
         typeof tag.binding.checkinIntervalSec === 'number' ? tag.binding.checkinIntervalSec : -1,
+      selectiveMode: tag.binding.selectiveMode === 'full_only' ? 'full_only' : 'auto',
+      selectiveFullInterval:
+        typeof tag.binding.selectiveFullInterval === 'number' ? tag.binding.selectiveFullInterval : 10,
       livePushEnabled: Boolean(tag.binding.livePushEnabled),
       livePushCooldownSec:
         typeof tag.binding.livePushCooldownSec === 'number' ? tag.binding.livePushCooldownSec : 60,
@@ -328,6 +340,8 @@ export function DisplaysView({
         dither: formState.dither,
         invert: formState.invert,
         checkinIntervalSec: formState.checkinIntervalSec,
+        selectiveMode: formState.selectiveMode,
+        selectiveFullInterval: formState.selectiveFullInterval,
         livePushEnabled: formState.livePushEnabled,
         livePushCooldownSec: formState.livePushCooldownSec,
       });
@@ -358,24 +372,57 @@ export function DisplaysView({
     }
   };
 
-  const handleForcePush = async (tag: TagWithBindingDto) => {
+  const handlePush = async (tag: TagWithBindingDto, mode: DisplayPushMode) => {
+    const label = tag.alias || tag.mac;
     setBusyMac(tag.mac);
     try {
-      const { detail } = await api.pushTag(tag.mac, true);
+      const { detail } = await api.pushTag(tag.mac, { mode });
       if (detail.action === 'pushed') {
-        notify(
-          `Pushed ${detail.formatLabel} (${((detail.payloadBytes ?? 0) / 1024).toFixed(1)} KB) to ${
-            tag.alias || tag.mac
-          }`
-        );
+        const sizeText = formatPayloadSize(detail.payloadBytes ?? 0);
+        const fallbackNote = detail.reason?.startsWith('selective_fallback:')
+          ? ` (fallback to full: ${detail.reason.slice('selective_fallback:'.length)})`
+          : '';
+        notify(`Pushed ${detail.formatLabel} (${sizeText}) to ${label}${fallbackNote}`);
+      } else if (detail.action === 'skipped' && detail.reason === 'bitmap_unchanged') {
+        notify(`No pixel changes detected for ${label} (bitmap unchanged)`);
       } else {
-        notify(`${tag.alias || tag.mac}: ${detail.action} (${detail.reason || detail.error || ''})`);
+        notify(`${label}: ${detail.action} (${detail.reason || detail.error || ''})`);
       }
       onRefresh();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusyMac(null);
+    }
+  };
+
+  const handlePushHistoryItem = async (
+    tag: TagWithBindingDto,
+    payloadHash: string,
+    mode: 'full' | 'selective'
+  ) => {
+    const label = tag.alias || tag.mac;
+    setBusyHistoryHash(payloadHash);
+    try {
+      const { detail } = await api.pushTagBlob(tag.mac, payloadHash, mode);
+      if (detail.action === 'pushed') {
+        const sizeText = formatPayloadSize(detail.payloadBytes ?? 0);
+        const fallbackNote = detail.reason?.startsWith('selective_fallback:')
+          ? ` (fallback to full: ${detail.reason.slice('selective_fallback:'.length)})`
+          : '';
+        notify(`Pushed ${detail.formatLabel} (${sizeText}) to ${label}${fallbackNote}`);
+      } else if (detail.action === 'skipped' && detail.reason === 'bitmap_unchanged') {
+        notify(`No pixel changes detected for ${label} (bitmap unchanged)`);
+      } else {
+        notify(`${label}: ${detail.action} (${detail.reason || detail.error || ''})`);
+      }
+      const res = await api.getTagHistory(tag.mac, 60);
+      setHistoryItems(res.items);
+      onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyHistoryHash(null);
     }
   };
 
@@ -536,22 +583,33 @@ export function DisplaysView({
                       <Zap size={10} /> {t.binding.triggerBindings.length} trigger rule(s)
                     </span>
                   )}
+                  {((t.capabilities & CAP_SUPPORTS_SELECTIVE) !== 0 || t.binding.selectiveMode === 'full_only') && (
+                    <span>
+                      Selective:{' '}
+                      {t.binding.selectiveMode === 'full_only'
+                        ? 'Full only'
+                        : t.binding.selectiveFullInterval === 0
+                          ? 'Auto (no cap)'
+                          : `Auto (every ${t.binding.selectiveFullInterval})`}
+                    </span>
+                  )}
                   {t.binding.lastPushBytes && (
                     <span>
-                      Last: {t.binding.lastPushFormat} {(t.binding.lastPushBytes / 1024).toFixed(1)} KB
+                      Last:{' '}
+                      <span className={formatLabelBadgeClass(t.binding.lastPushFormat)}>
+                        {t.binding.lastPushFormat}
+                      </span>{' '}
+                      {formatPayloadSize(t.binding.lastPushBytes)}
                     </span>
                   )}
                 </div>
 
                 <div className="card-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
+                  <PushSplitButton
+                    tag={t}
                     disabled={busyMac === t.mac || !t.effectiveConfig.layoutId}
-                    onClick={() => handleForcePush(t)}
-                  >
-                    <Send size={13} /> Push Now
-                  </button>
+                    onPush={(mode) => handlePush(t, mode)}
+                  />
                   {topTrig && (
                     <button
                       type="button"
@@ -739,14 +797,11 @@ export function DisplaysView({
             )}
 
             <div className="card-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
+              <PushSplitButton
+                tag={t}
                 disabled={!t.effectiveConfig.layoutId || busyMac === t.mac}
-                onClick={() => handleForcePush(t)}
-              >
-                <Send size={13} /> Force Push
-              </button>
+                onPush={(mode) => handlePush(t, mode)}
+              />
               {topTrig && (
                 <button
                   type="button"
@@ -1122,6 +1177,54 @@ export function DisplaysView({
                 }
               />
               <div className="field-row">
+                <div className="field">
+                  <label htmlFor={`${uid}-sel-mode`}>Refresh Strategy</label>
+                  <select
+                    id={`${uid}-sel-mode`}
+                    value={formState.selectiveMode}
+                    onChange={(e) =>
+                      setFormState({
+                        ...formState,
+                        selectiveMode: e.target.value as SelectiveRefreshMode,
+                      })
+                    }
+                  >
+                    <option value="auto">Auto Selective Refresh (Default)</option>
+                    <option value="full_only">Full Refresh Only</option>
+                  </select>
+                  {editingTag && (editingTag.capabilities & CAP_SUPPORTS_SELECTIVE) === 0 && (
+                    <span className="hint">
+                      Tag firmware does not advertise CAP_SUPPORTS_SELECTIVE (0x20); full refresh will be used.
+                    </span>
+                  )}
+                </div>
+                <div className="field">
+                  <label htmlFor={`${uid}-sel-interval`}>Full Refresh Interval</label>
+                  <input
+                    id={`${uid}-sel-interval`}
+                    type="number"
+                    min={0}
+                    max={200}
+                    step={1}
+                    disabled={formState.selectiveMode === 'full_only'}
+                    value={formState.selectiveFullInterval}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const n = raw === '' ? 10 : Math.round(Number(raw));
+                      setFormState({
+                        ...formState,
+                        selectiveFullInterval: Number.isFinite(n)
+                          ? Math.max(0, Math.min(200, n))
+                          : 10,
+                      });
+                    }}
+                  />
+                  <span className="hint">
+                    Force a full refresh after N consecutive selective pushes (default 10; 0 = never).
+                  </span>
+                </div>
+              </div>
+              <div className="field-row">
                 <div className="checkbox-row" style={{ alignSelf: 'end', paddingBottom: '0.45rem' }}>
                   <input
                     id={`${uid}-live-push`}
@@ -1194,14 +1297,23 @@ export function DisplaysView({
                   <div className="mono">{new Date(item.pushedAt).toLocaleString()}</div>
                   <div className="meta-row">
                     <span className="badge">{item.trigger}</span>
-                    <span>
-                      {item.blob.formatLabel} · {(item.blob.payloadBytes / 1024).toFixed(1)} KB
+                    <span className={formatLabelBadgeClass(item.blob.formatLabel)}>
+                      {item.blob.formatLabel}
                     </span>
+                    <span>{formatPayloadSize(item.blob.payloadBytes)}</span>
                   </div>
                   <div className="mono" title={item.payloadHash}>
                     md5: {item.payloadHash.slice(0, 12)}…
                   </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {historyTag && (
+                      <PushSplitButton
+                        tag={historyTag}
+                        label="Push"
+                        disabled={busyMac === historyTag.mac || busyHistoryHash !== null}
+                        onPush={(mode) => handlePushHistoryItem(historyTag, item.payloadHash, mode)}
+                      />
+                    )}
                     <a className="btn btn-sm" href={item.blob.pngUrl} download={`${item.payloadHash}.png`}>
                       PNG
                     </a>

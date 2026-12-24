@@ -26,8 +26,8 @@
 | :--- | :--- | :--- |
 | **`ap-radio/`** | Bare-metal TLSR8258 IEEE 802.15.4 AP radio coprocessor firmware (`oepl_tlsr_ap.bin`) with 6 × 4 KB block cache & UART v2 link | [`ap-radio/README.md`](ap-radio/README.md) |
 | **`esphome/`** | Reusable ESPHome `oepl_ap` external component, board-agnostic package (`oepl-ap-base.yaml`), embedded Web UI, and host C++ tests | [`esphome/README.md`](esphome/README.md) |
-| **`tag/`** | Bare-metal ultra-low-power OEPL tag firmware for Hanshow Stellar & BLOZI Endor BWR tags (`m3na`, `xm3na`, `xl3na`, `endor0420`, `endor0750`, `endor0750-nfc`) | [`tag/README.md`](tag/README.md) |
-| **`hub/`** | Extensible plugin-driven e-paper display hub (`epaper-hub`) with visual Layout Editor, Swiss Weather (MeteoSwiss direct), Swiss Stationboard (OJP 2.0 direct), Preview Studio, and multi-AP routing | [`hub/README.md`](hub/README.md) |
+| **`tag/`** | Bare-metal ultra-low-power OEPL tag firmware for Hanshow Stellar & BLOZI Endor BWR tags (`m3na`, `xm3na`, `xl3na`, `endor0420`, `endor0750`, `endor0750-nfc`), incl. Selective G5 (`0x32`) multi-region refresh | [`tag/README.md`](tag/README.md) |
+| **`hub/`** | Extensible plugin-driven e-paper display hub (`epaper-hub`) with visual Layout Editor, automatic multi-region Selective G5 (`0x32`) diffing, Swiss Weather (MeteoSwiss direct), Swiss Stationboard (OJP 2.0 direct), Preview Studio, and multi-AP routing | [`hub/README.md`](hub/README.md) |
 | **`shared/`** | Single source of truth for OEPL radio protocols (`oepl_proto.h`, `oepl_radio_v2.h`), 2D G5 compression (`oepl_g5.{h,c}`), and dual-bank OTA (`tlsr_ota.{h,c}`) | [`shared/README.md`](shared/README.md) |
 | **`sdk/`** | Shared minimal Telink TLSR8258 bare-metal SDK and `tl_check_fw.py` firmware patcher | [`sdk/README.md`](sdk/README.md) |
 | **`case/`** | Support-free parametric `build123d` snap-fit enclosures and slide-in sleeves with print-ready STLs (`endor0420`, `endor0750`, `xm3na`) | [`case/README.md`](case/README.md) |

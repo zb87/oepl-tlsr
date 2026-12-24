@@ -10,9 +10,9 @@ Keeping these C/header files in one directory eliminates drift between the three
 
 | File(s) | Purpose | Key Details |
 | :--- | :--- | :--- |
-| [`oepl_proto.h`](oepl_proto.h) | Native IEEE 802.15.4 OEPL over-the-air protocol | PAN ID `0x4447`, max payload `125 B`, packed 802.15.4 MAC headers, frame types, and OEPL packet definitions |
+| [`oepl_proto.h`](oepl_proto.h) | Native IEEE 802.15.4 OEPL over-the-air protocol | PAN ID `0x4447`, max payload `125 B`, packed 802.15.4 MAC headers, frame types, `DATATYPE_IMG_SELECTIVE_G5 (0x32)`, `CAP_SUPPORTS_SELECTIVE (1 << 5)`, and OEPL packet definitions |
 | [`oepl_radio_v2.h`](oepl_radio_v2.h) | ESP32 ↔ TLSR8258 UART v2 transport protocol | COBS + CRC-16/CCITT-FALSE framing, `115200` handshake → `1000000` baud default (`OEPL_V2_BAUD`), `4096 B` blocks / `240 B` chunks, window size `4`, ACK/retry |
-| [`oepl_g5.h`](oepl_g5.h) / [`oepl_g5.c`](oepl_g5.c) | Streaming 2D scanline G5 compression | Magic `'G','5'`, 1bpp/2bpp planes (`OEPL_G5_FLAG_2BPP`), max width `1024 px`, low-SRAM streaming encoder/decoder |
+| [`oepl_g5.h`](oepl_g5.h) / [`oepl_g5.c`](oepl_g5.c) | Streaming 2D scanline G5 compression | Magic `'G','5'`, 1bpp/2bpp planes (`OEPL_G5_FLAG_2BPP`), selective delta flags (`OEPL_G5_FLAG_SELECTIVE_BWR = 0x02`, `OEPL_G5_FLAG_SELECTIVE_FAST = 0x04`) with 2-bit `(0,0)=HOLD` encoding, max width `1024 px`, low-SRAM streaming encoder/decoder |
 | [`tlsr_ota.h`](tlsr_ota.h) / [`tlsr_ota.c`](tlsr_ota.c) | Dual-bank Telink OTA state machine & validator | Bank 0 (`0x00000`) / Bank 1 (`0x40000`), max `128 KB` per bank, `0x4B` boot flag, Telink magic `0x5D 0x02`, manufacturer code `0x1141`, CRC-32 validation |
 
 ---
@@ -23,7 +23,7 @@ Keeping these C/header files in one directory eliminates drift between the three
 - **`ap-radio/`**: Includes `../shared` directly and compiles `../shared/tlsr_ota.c`.
 - **`esphome/components/oepl_ap/`**: Contains **symlinks** pointing to `../../../shared/*` so ESPHome's `external_components` git loader compiles the exact same files with zero duplication.
 
-> **Note:** On `hub/`, the TypeScript server maintains a matching TS port of the G5 encoder (`hub/server/oepl/g5.ts`) verified by `hub/tests/g5-quantizer.test.ts`.
+> **Note:** On `hub/`, the TypeScript server maintains a matching TS port of the G5 and Selective G5 encoders (`hub/server/oepl/g5.ts`) verified by `hub/tests/g5-quantizer.test.ts` and `hub/tests/selective-g5.test.ts`.
 
 ---
 

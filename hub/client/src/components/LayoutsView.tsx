@@ -9,7 +9,9 @@ import type {
   TagWithBindingDto,
 } from '../../../shared/types';
 import { api } from '../api';
+import { formatLabelBadgeClass, formatPayloadSize } from '../utils/pushFormat';
 import { LayoutEditor } from './LayoutEditor';
+import { PushSplitButton } from './PushSplitButton';
 
 interface LayoutsViewProps {
   plugins: PluginMeta[];
@@ -53,6 +55,7 @@ export function LayoutsView({
   const [historyFilterVersion, setHistoryFilterVersion] = useState<number | 'all'>('all');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+  const [busyHistoryKey, setBusyHistoryKey] = useState<string | null>(null);
 
   const editingLayout = editingLayoutId
     ? layouts.find((l) => l.id === editingLayoutId) ??
@@ -180,6 +183,34 @@ export function LayoutsView({
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setRestoringVersion(null);
+    }
+  };
+
+  const handlePushHistoryItem = async (
+    targetTag: TagWithBindingDto,
+    payloadHash: string,
+    mode: 'full' | 'selective'
+  ) => {
+    const label = targetTag.alias || targetTag.mac;
+    setBusyHistoryKey(`${targetTag.mac}:${payloadHash}`);
+    try {
+      const { detail } = await api.pushTagBlob(targetTag.mac, payloadHash, mode);
+      if (detail.action === 'pushed') {
+        const sizeText = formatPayloadSize(detail.payloadBytes ?? 0);
+        const fallbackNote = detail.reason?.startsWith('selective_fallback:')
+          ? ` (fallback to full: ${detail.reason.slice('selective_fallback:'.length)})`
+          : '';
+        notify(`Pushed ${detail.formatLabel} (${sizeText}) to ${label}${fallbackNote}`);
+      } else if (detail.action === 'skipped' && detail.reason === 'bitmap_unchanged') {
+        notify(`No pixel changes detected for ${label} (bitmap unchanged)`);
+      } else {
+        notify(`${label}: ${detail.action} (${detail.reason || detail.error || ''})`);
+      }
+      onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyHistoryKey(null);
     }
   };
 
@@ -568,14 +599,29 @@ export function LayoutsView({
                     </div>
                   )}
                   <div className="meta-row">
-                    <span>
-                      {item.blob.formatLabel} · {(item.blob.payloadBytes / 1024).toFixed(1)} KB
+                    <span className={formatLabelBadgeClass(item.blob.formatLabel)}>
+                      {item.blob.formatLabel}
                     </span>
+                    <span>{formatPayloadSize(item.blob.payloadBytes)}</span>
                   </div>
                   <div className="mono" title={item.payloadHash}>
                     md5: {item.payloadHash.slice(0, 12)}…
                   </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {(() => {
+                      const targetTag = !item.isMock && item.mac
+                        ? tags.find((t) => t.mac === item.mac)
+                        : undefined;
+                      if (!targetTag) return null;
+                      return (
+                        <PushSplitButton
+                          tag={targetTag}
+                          label="Push"
+                          disabled={busyHistoryKey !== null}
+                          onPush={(mode) => void handlePushHistoryItem(targetTag, item.payloadHash, mode)}
+                        />
+                      );
+                    })()}
                     <a className="btn btn-sm" href={item.blob.pngUrl} download={`${item.payloadHash}.png`}>
                       PNG
                     </a>

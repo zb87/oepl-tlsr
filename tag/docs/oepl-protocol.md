@@ -83,6 +83,7 @@ All multi-byte fields in OEPL headers are **little-endian**. `struct oepl_mac_fc
 | `0x21` | `DATATYPE_IMG_RAW_2BPP` | Raw 2-bit-per-pixel dual-plane (Black/White plane followed by Red/Color plane) |
 | `0x24` | `DATATYPE_IMG_ZLIB` | Compressed image format (reserved in protocol; not used by `tlsr-oepl`) |
 | `0x31` | `DATATYPE_IMG_G5` | Streaming 2D scanline compressed image format (see [Flash Wear & Compression](flash-wear-and-compression.md)) |
+| `0x32` | `DATATYPE_IMG_SELECTIVE_G5` | Full-screen 2-bit masked multi-region selective update compressed with G5 (`(0,0)=HOLD`, `(1,0)=W`, `(0,1)=B`, `(1,1)=R`); requires `CAP_SUPPORTS_SELECTIVE` (`0x20`) |
 | `0xAF` | `DATATYPE_COMMAND_DATA` | Direct tag control command (`CMD_DO_*` in `dataTypeArgument`) |
 | `0xB0` | `DATATYPE_CUSTOM_LUT_OTA` | Custom waveform LUT download (for LUT-capable panels) |
 
@@ -113,7 +114,7 @@ Once linked, each wakeup triggers `oepl_tag_poll()`:
      - `WAKEUP_REASON_GPIO` (`0x02`) / `WAKEUP_REASON_NFC` (`0x03`): External pin / passive NFC field tap.
      - `WAKEUP_REASON_BUTTON1` (`0x04`) / `BUTTON2` (`0x05`): Physical button press.
      - `WAKEUP_REASON_FIRSTBOOT` (`0xFC`) / `NETWORK_SCAN` (`0xFD`).
-   - `capabilities`: Bitmask (`CAP_HAS_NFC`, `CAP_NFC_WAKE`, `CAP_SUPPORTS_COMPRESSION`, etc.).
+   - `capabilities`: Bitmask (`CAP_HAS_NFC`, `CAP_NFC_WAKE`, `CAP_SUPPORTS_COMPRESSION`, `CAP_SUPPORTS_SELECTIVE`, etc.).
    - `currentSoftwareVersion`: 16-bit firmware version.
    - `tagSoftwareType`: `IMAGE_TYPE` identifier (`0x0226`..`0x0244`) for OTA matching.
 2. **Tag transmits `PKT_AVAIL_DATA_REQ`** and opens an RX window for **`60 ms`**:
@@ -309,7 +310,7 @@ In `PKT_AVAIL_DATA_INFO`, `dataTypeArgument` carries the requested waveform mode
 | `EPD_LUT_NO_REPEATS` | `0x01` | Reduced clearing cycles for faster update |
 | `EPD_LUT_FAST_NO_REDS` | `0x02` | Fast B/W-only LUT (`endor0420`: `~3.8 s` OTP-voltage zero-flash clear with pulsed white polish; `~1.5–2.5 s` on other boards) skipping red voltage pulses |
 | `EPD_LUT_FAST` | `0x03` | Ultra-fast / partial differential update (`endor0420`: `~1.8 s` with AC unstick & same-polarity equalization; `~0.4–1.5 s` on other boards) |
-| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`endor0420` `SSD1683`: `~16.4 s`, readable B&W + R-as-B in `2.0 s`, zero black flash; `endor0750*` `UC8179`: `~11.3 s`, readable B&W + R-as-B at `5.08 s`; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
+| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`endor0420` `SSD1683`: `~16.4 s`, readable B&W + R-as-B in `2.0 s`, zero black flash; `endor0750` 1-byte CDI: `~14.64 s`, Stage 1 `~2.8 s`, zero mid-refresh Black fade; `endor0750-nfc`: `~11.3 s`, readable B&W + R-as-B at `5.08 s`; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
 
 For controllers that support register-loaded waveforms without OTP limitations, OEPL also defines `DATATYPE_CUSTOM_LUT_OTA` (`0xB0`) to push custom LUT tables over the air.
 
@@ -327,13 +328,25 @@ To support fast updates without giving up 3-color capability:
    - `EPD_LUT_FAST (3)` uses differential partial B&W LUTs (`EPD_REFRESH_PARTIAL_BW`: `endor0420` `SSD1683` runs a `~1.8 s` OTP-voltage waveform with changing-pixel AC unstick and same-polarity `WW`/`BB` equalization to eliminate `B→B` outlines inside inverted black backgrounds; other boards run `~0.4–1.5 s` keeping unchanged `WW`/`BB` at `0 V`) whenever the previous B&W frame is available in `epd_cache`. `Old` RAM (`0x26` / `0x10`) is streamed directly from flash and `New` RAM (`0x24` / `0x13`) receives the incoming frame; if no previous B&W frame is available, it promotes to `EPD_REFRESH_FAST_BW`.
    - `EPD_LUT_FAST_BWR (4)` runs `EPD_REFRESH_FAST_BWR` on supported boards:
      - `endor0420` (`SSD1683`, native 3-color mode `0xC7`, `50 Hz`, OTP voltages): Stage 1 (`2.0 s`) clears prior content with white-biased AC unstick (no black flash) and renders both Black and Red as dark Black; Stage 2 (`14.2 s`, `~16.4 s` total) slowly pulls vivid Red while pulsing `VSL` polish on White and snapping Black back at the end.
-     - `endor0750` / `endor0750-nfc` (`UC8179` / `1-Byte-CDI`, `50 Hz`): `11.32 s` total with crisp B&W + dark R-as-B readable by `5.08 s` (see [epd-lut-tuning.md](epd-lut-tuning.md)).
+     - `endor0750` (`UC8179` 1-byte CDI, `50 Hz`): `~14.64 s` total (Stage 1 `~2.8 s`, zero mid-refresh Black fade); `endor0750-nfc` (`UC8179` 2-byte CDI, `50 Hz`): `11.32 s` total with crisp B&W + dark R-as-B readable by `5.08 s` (see [epd-lut-tuning.md](epd-lut-tuning.md)).
      - On 1bpp images without a color plane, it automatically falls back to `EPD_REFRESH_FAST_BW` (which on `endor0420` clears prior BWR ghosting in `~3.8 s`); on boards without a Fast BWR LUT, 2bpp images fall back to `EPD_REFRESH_FULL_BWR`.
    - Any 2bpp image requested with LUT `0`–`3` falls back to `EPD_REFRESH_FULL_BWR`.
    - On `UC8151` (`m3na`), register LUTs run full-screen (`PSR = 0xBF` without `PTIN 0x91`/`PTL 0x90`) to avoid the `BUSY` lockup documented in `tlsr-epaper-dual-stack/docs/epaper.md`.
 3. **Periodic Full-OTP Clearing & Fast Sleep**:
    - `g_settings.fast_refresh_streak` tracks consecutive fast/partial refreshes in wear-leveled settings. After **10 consecutive fast refreshes** (`EPD_FAST_REFRESH_FULL_INTERVAL`), the next update automatically runs `EPD_REFRESH_FULL_BWR` to purge DC bias and residual red-pigment haze, resetting the streak to `0`.
    - `epd_state_handler()` lowers the minimum `BUSY` check delay from `10 s` to `200 ms` during fast/partial refreshes so the tag returns to deep sleep immediately once the controller releases `BUSY`.
+
+### Multi-Region Selective G5 Refresh (`DATATYPE_IMG_SELECTIVE_G5 = 0x32`)
+
+Instead of passing a single `(x, y, w, h)` rectangle command over the air, `DATATYPE_IMG_SELECTIVE_G5` (`0x32`) encodes a **full-screen 2-bit mask** compressed with G5, enabling arbitrarily many disjoint rectangles or pixel-level dirty updates in one tiny transfer:
+
+- **Capability gating:** Tags advertise support via `CAP_SUPPORTS_SELECTIVE` (`1 << 5 = 0x20`, enabled on `endor0750` via `EPD_SUPPORTS_SELECTIVE_G5`). The AP rejects `0x32` uploads to unsupported tags with HTTP `400`.
+- **Header & waveform flags:** Reuses the 16-byte `oepl_g5_hdr_t` container (`magic="G5"`). `flags` always sets `OEPL_G5_FLAG_2BPP` (`0x01`):
+  - `OEPL_G5_FLAG_SELECTIVE_BWR` (`0x02`): 4-state `Hold/W/B/R` update (`~14.65 s` on `endor0750`).
+  - `OEPL_G5_FLAG_SELECTIVE_FAST` (`0x04`): 3-state compact `Hold/W/B` update (`~3.54 s` on `endor0750`, ideal for pure B&W deltas).
+  - Neither flag set: 3-state safe B&W update (`~4.93 s` on `endor0750`, clears prior Red inside dirty regions).
+- **2-bit per-pixel wire encoding `(p0, p1)`:** `(0,0)=HOLD (0 V)`, `(1,0)=WHITE`, `(0,1)=BLACK`, `(1,1)=RED`. Because unchanged regions are all zeros, G5 compresses sparse multi-region deltas to a few hundred bytes. On `endor0750`, the tag inverts pairs on the fly via `epd_map_selective_pair()` for `KW` mode `DDX=11` (keeping untouched White, Black, and Red pixels strictly at `0 V`).
+- **Tag streaming & cache behavior:** In `epd.c` (`stream_g5_selective_staged()`), `0x32` bypasses `epd_cache_find()` lookup and does not commit a cache record because selective masks are ephemeral deltas against the current screen rather than standalone full frames, leaving the full-frame flash cache intact.
 
 ---
 

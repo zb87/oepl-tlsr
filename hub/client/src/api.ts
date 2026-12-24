@@ -3,6 +3,7 @@ import type {
   ApTestResultDto,
   AppSettingsDto,
   DisplayBindingDto,
+  DisplayPushMode,
   DitherMode,
   HaEntitySummaryDto,
   HaStatusDto,
@@ -26,6 +27,7 @@ import type {
   RunDisplayDetailDto,
   RunHistoryDto,
   ScheduleConfig,
+  SelectiveRefreshMode,
   TagTriggerBindingDto,
   TagWithBindingDto,
   TilePreviewRequest,
@@ -362,6 +364,8 @@ export const api = {
       dither?: DitherMode;
       invert?: boolean;
       checkinIntervalSec?: number;
+      selectiveMode?: SelectiveRefreshMode;
+      selectiveFullInterval?: number;
       livePushEnabled?: boolean;
       livePushCooldownSec?: number;
       pinnedApId?: string | null;
@@ -371,10 +375,15 @@ export const api = {
       `/api/tags/${encodeURIComponent(mac)}/binding`,
       { method: 'PUT', body: JSON.stringify(patch) }
     ),
-  pushTag: (mac: string, force = true) =>
+  pushTag: (mac: string, opts: boolean | { force?: boolean; mode?: DisplayPushMode } = true) =>
     requestJson<{ detail: RunDisplayDetailDto }>(`/api/tags/${encodeURIComponent(mac)}/push`, {
       method: 'POST',
-      body: JSON.stringify({ force }),
+      body: JSON.stringify(typeof opts === 'boolean' ? { force: opts } : opts),
+    }),
+  pushTagBlob: (mac: string, payloadHash: string, mode: 'full' | 'selective' = 'full') =>
+    requestJson<{ detail: RunDisplayDetailDto }>(`/api/tags/${encodeURIComponent(mac)}/push-blob`, {
+      method: 'POST',
+      body: JSON.stringify({ payloadHash, mode }),
     }),
   getTagHistory: (mac: string, limit = 50) =>
     requestJson<{ items: ImageHistoryItemDto[] }>(`/api/tags/${encodeURIComponent(mac)}/history?limit=${limit}`),

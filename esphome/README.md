@@ -53,6 +53,7 @@ esphome/
 ### 4. Image Pipeline (`image_pipeline.*`, `tag_types_table.h`)
 - [`StreamingQuantizer`](components/oepl_ap/image_pipeline.h) decodes/quantizes images strip-by-strip for the target display's dimensions, color mode (`BW`, `BWR`, `BWY`, `BWRY`), and framebuffer rotation (`tag_types_table.h`), outputting `RAW 1bpp`, `RAW 2bpp`, or 2D `G5`-compressed payloads.
 - The web UI also mirrors this quantizer and G5 encoder in the browser so `/rawupload` can push WYSIWYG pre-encoded bitmaps directly.
+- `/rawupload` also accepts **`DATATYPE_IMG_SELECTIVE_G5` (`0x32`)** multi-region masked delta payloads, checking that the target tag advertises **`CAP_SUPPORTS_SELECTIVE` (`0x20`)** and rejecting unsupported tags with HTTP `400`. `TagDB` records these transfers in the event log with the **`"Selective G5"`** label.
 
 ### 5. HTTP & WebSocket Server (`web_server.*`, `web_ui.html`)
 - [`WebServer`](components/oepl_ap/web_server.h) serves [`web_ui.html`](components/oepl_ap/web_ui.html) at `GET /` and exposes REST endpoints (`/ap_stats`, `/get_db`, `/get_ap_config`, `/tag_types`, `/events`, `/sysinfo`, `/permit_join`, `/save_apcfg`, `/save_cfg`, `/imgupload`, `/rawupload`, `/tag_cmd`, `/led_flash`, `/reboot`, `/tlsr_ota`, `/tag_ota`) plus `/ws` for live tag, event, AP-config, log, and `sys` broadcasts.

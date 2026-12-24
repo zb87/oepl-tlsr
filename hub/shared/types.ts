@@ -2,6 +2,8 @@ export type ColorVariant = 'bw' | 'bwr';
 export type ColorOverride = 'inherit' | 'bwr' | 'bw';
 export type LayoutColorModeOverride = ColorOverride;
 export type LayoutLutOverride = number;
+export type SelectiveRefreshMode = 'auto' | 'full_only';
+export type DisplayPushMode = 'full' | 'auto' | 'selective';
 export type Rotation = 0 | 1 | 2 | 3;
 
 export interface RenderingSettings {
@@ -548,6 +550,8 @@ export interface DisplayBindingDto {
   dither: DitherMode;
   invert: boolean;
   checkinIntervalSec: number;
+  selectiveMode: SelectiveRefreshMode;
+  selectiveFullInterval: number;
   livePushEnabled: boolean;
   livePushCooldownSec: number;
   pinnedApId: string | null;

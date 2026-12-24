@@ -188,6 +188,9 @@ static void ensure_cache_init(void) {
 static bool display_active_staged_image(bool commit_rec);
 
 bool epd_stage_try_cached(uint64_t data_ver, uint32_t data_size, uint8_t data_type, uint8_t lut) {
+    if (data_type == DATATYPE_IMG_SELECTIVE_G5) {
+        return false; // Never serve a selective delta payload from flash cache
+    }
     ensure_cache_init();
 
     uint32_t cached_addr = 0UL;
@@ -351,6 +354,42 @@ static void stream_g5_staged(const oepl_g5_header_t *hdr) {
 #endif
 }
 
+#if EPD_SUPPORTS_SELECTIVE_G5
+static void stream_g5_selective_staged(const oepl_g5_header_t *hdr) {
+    uint32_t p0_base = (uint32_t)sizeof(oepl_g5_header_t);
+    uint32_t p1_base = p0_base + hdr->p0_comp_size;
+    g5_flash_ctx_t fctx = { s_active_data_addr };
+    oepl_g5_dec_t *dec = (oepl_g5_dec_t *)shared_scratch_ram;
+
+    // Invert wire encoding so:
+    //   wire (0,0) HOLD  -> HW (1,1) = 0x21 LUTWW (0 V)
+    //   wire (1,0) WHITE -> HW (0,1) = 0x22 LUTBW (White)
+    //   wire (0,1) BLACK -> HW (1,0) = 0x23 LUTWB (Black)
+    //   wire (1,1) RED   -> HW (0,0) = 0x24 LUTBB (Red / 0 V)
+    epd_hw_start_bw_old();
+    bool init0 = oepl_g5_dec_init(dec, EPD_G5_WIDTH, EPD_G5_HEIGHT, p0_base, hdr->p0_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r0 = NULL;
+        bool ok0 = init0 && oepl_g5_dec_next_row(dec, &r0);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            EPD_WriteData(ok0 ? (uint8_t)(~r0[x]) : 0xFFU);
+        }
+    }
+
+    epd_hw_start_bw_new();
+    bool init1 = oepl_g5_dec_init(dec, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r1 = NULL;
+        bool ok1 = init1 && oepl_g5_dec_next_row(dec, &r1);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            EPD_WriteData(ok1 ? (uint8_t)(~r1[x]) : 0xFFU);
+        }
+    }
+}
+#endif
+
 static void stream_bw_white_plane(void) {
     for (uint32_t i = 0; i < EPD_PLANE_SIZE; i++) {
         if ((i & 0xFFU) == 0U) wd_clear();
@@ -439,9 +478,12 @@ static void set_refresh_wait_bounds(epd_refresh_mode_t mode) {
     if (mode == EPD_REFRESH_FULL_BWR) {
         s_refresh_min_ticks = 10UL * 32000UL;
         s_refresh_timeout_ticks = (uint32_t)EPD_REFRESH_TIMEOUT_S * 32000UL;
-    } else if (mode == EPD_REFRESH_FAST_BWR) {
+    } else if (mode == EPD_REFRESH_FAST_BWR || mode == EPD_REFRESH_SELECTIVE_BWR) {
         s_refresh_min_ticks = 6400UL; // 200 ms minimum before checking BUSY release
         s_refresh_timeout_ticks = (uint32_t)EPD_REFRESH_TIMEOUT_S * 32000UL;
+    } else if (mode == EPD_REFRESH_SELECTIVE_BW || mode == EPD_REFRESH_SELECTIVE_BW_FAST) {
+        s_refresh_min_ticks = 6400UL; // 200 ms minimum before checking BUSY release
+        s_refresh_timeout_ticks = 15UL * 32000UL;
     } else {
         s_refresh_min_ticks = 6400UL; // 200 ms minimum before checking BUSY release
 #if DEBUG_SWS_ENABLED
@@ -494,9 +536,50 @@ static bool display_active_staged_image(bool commit_rec) {
         epd_wait_finish();
     }
 
-    bool is_g5 = (s_pending_type == DATATYPE_IMG_G5);
+    bool is_selective_g5 = (s_pending_type == DATATYPE_IMG_SELECTIVE_G5);
+    bool is_g5 = (s_pending_type == DATATYPE_IMG_G5) || is_selective_g5;
     oepl_g5_header_t g5_hdr;
     bool has_color_plane = false;
+    if (is_selective_g5) {
+#if !EPD_SUPPORTS_SELECTIVE_G5
+        ext_flash_sleep();
+        return false;
+#else
+        stage_read(s_active_data_addr, sizeof(g5_hdr), (uint8_t *)&g5_hdr);
+        if (!oepl_g5_header_valid(&g5_hdr, s_pending_size, EPD_G5_WIDTH, EPD_G5_HEIGHT) ||
+            (g5_hdr.flags & OEPL_G5_FLAG_2BPP) == 0U) {
+            ext_flash_sleep();
+            return false;
+        }
+        epd_refresh_mode_t sel_mode = epd_select_selective_mode(g5_hdr.flags);
+        set_refresh_wait_bounds(sel_mode);
+        epd_update_state = 1;
+        s_refresh_start_32k = pm_get_32k_tick();
+#if DEBUG
+        led_on(LED_RED);
+#endif
+        DEBUG_LOG("EPD", "sel_g5 mode=%u flags=0x%02X temp=%u",
+                  (unsigned)sel_mode, (unsigned)g5_hdr.flags, (unsigned)epd_temperature);
+
+        EPD_init_pins();
+        EPD_POWER_ON();
+        epd_delay_ms(5);
+
+        epd_hw_init_panel(sel_mode, &epd_temperature);
+        stream_g5_selective_staged(&g5_hdr);
+        epd_hw_trigger_refresh(sel_mode, &epd_temperature);
+        ext_flash_sleep();
+
+        epd_update_state = 1;
+        s_refresh_start_32k = pm_get_32k_tick();
+        g_settings.current_ver = s_pending_ver;
+        g_settings.refresh_count++;
+        g_settings.fast_refresh_streak++;
+        settings_save();
+        s_prev_bw_valid = false;
+        return true;
+#endif
+    }
     if (is_g5) {
         stage_read(s_active_data_addr, sizeof(g5_hdr), (uint8_t *)&g5_hdr);
         if (!oepl_g5_header_valid(&g5_hdr, s_pending_size, EPD_G5_WIDTH, EPD_G5_HEIGHT)) {

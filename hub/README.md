@@ -76,7 +76,7 @@ Extensible, plugin-driven e-paper display hub and WYSIWYG Preview Studio for the
           ▼                                         ▼
      ImageStore                              OeplApClient
   data/images/<hh>/<hash>.bin             POST <OEPL_AP_URL>/rawupload
-  data/images/<hh>/<hash>.png             uploads G5 (0x31) or RAW (0x20/0x21)
+  data/images/<hh>/<hash>.png             uploads G5 (0x31), Selective G5 (0x32), or RAW (0x20/0x21)
   + image_blobs / display_image_history
 ```
 
@@ -97,8 +97,11 @@ hub/
 │       ├── App.tsx
 │       ├── api.ts
 │       ├── styles/app.css
+│       ├── utils/
+│       │   └── pushFormat.ts          # Payload size formatter & format badge classes
 │       └── components/
 │           ├── DisplaysView.tsx       # Bound screen previews, tag binding, per-tag settings
+│           ├── PushSplitButton.tsx    # Split button: full Push Now + Test Selective Refresh
 │           ├── LayoutsView.tsx        # Multi-tile layout library & version history
 │           ├── LayoutEditor.tsx       # Drag-and-split visual layout tree editor
 │           ├── LayoutTreeCanvas.tsx   # Interactive split-tree canvas preview
@@ -127,8 +130,8 @@ hub/
 │   │   ├── client.ts           # HTTP client for OEPL AP (`/get_db`, `/ap_stats`, `/rawupload`)
 │   │   ├── manager.ts          # Multi-AP registry sync, clock-safe freshest-AP routing & pin resolution
 │   │   ├── quantizer.ts        # TS port of OEPL StreamingQuantizer & panel buffer rotation
-│   │   ├── g5.ts               # 2D CCITT Group-4-like G5 compressor (0x31) + RAW fallback
-│   │   └── png.ts              # Zero-dependency upright RGB/RGBA PNG encoder for previews
+│   │   ├── g5.ts               # 2D G5 compressor (0x31), Selective G5 (0x32) delta encoder + RAW fallback
+│   │   └── png.ts              # Zero-dependency upright RGB/RGBA PNG encoder & decoder (for selective diffing)
 │   ├── plugins/
 │   │   ├── sdk.ts              # Plugin interfaces, font stacks, integer-snapped pixelText()
 │   │   ├── registry.ts         # Auto-discovery from server/plugins/* and PLUGINS_DIR/*
@@ -162,6 +165,20 @@ hub/
    - Every unique rendered framebuffer is stored once under `data/images/<first-2-hex>/<payloadHash>.bin` (exact bytes sent to `/rawupload`) alongside `.png` (upright WYSIWYG e-paper preview rendered with realistic ink tones).
    - `display_image_history` records every push event (`triggered_by`: `'schedule' | 'manual' | 'force' | 'tag_push'`) referencing `image_blobs(payload_hash)` without duplicating files on disk.
 
+### Multi-Region Selective G5 Refresh (`0x32`)
+
+When pushing to a tag that advertises `CAP_SUPPORTS_SELECTIVE` (`0x20`), `HubRunner` can send a **full-screen 2-bit masked delta** (`DATATYPE_IMG_SELECTIVE_G5 = 0x32`) instead of a full `0x31` G5 frame, updating arbitrarily many disjoint regions (e.g., clock stamp + sensor readouts) in a single tiny transfer:
+
+- **Preconditions for automatic selective push (`binding.selectiveMode === 'auto'`):**
+  - Tag reports `CAP_SUPPORTS_SELECTIVE` (`0x20`), `pending === 0`, and `ap_hash === prevBitmapHash`.
+  - Same layout, settings hash, and target AP as the last pushed preview, and consecutive selective pushes are below `binding.selectiveFullInterval` (default `10`; `0` = unlimited).
+- **Tile-clamped dilation & fallback:** `encodeSelectiveG5()` diffs the newly rendered upright preview against the tag's last synced preview PNG, applies a **2 px tile-clamped dirty-mask dilation** (preventing edge seams without bleeding across tile boundaries), and falls back to full `0x31` G5 whenever the dirty ratio exceeds **`65%`** or any precondition is not met.
+- **Automatic waveform tier & UI badges:**
+  - **`SelG5-BW-Fast`** (`0x32`, flag `0x04`): Pure B&W delta (`~3.54 s` on `endor0750`).
+  - **`SelG5-BW`** (`0x32`, no optional flag): Safe B&W delta when clearing prior Red pixels inside the dirty mask (`~4.93 s` on `endor0750`).
+  - **`SelG5-BWR`** (`0x32`, flag `0x02`): 4-state `Hold/W/B/R` delta when dirty pixels include new Red (`~14.65 s` on `endor0750`).
+  - **`G5`** (`0x31`): Standard full-screen refresh.
+
 ### Typography & Icon Pipeline for 1-Bit E-Paper
 
 `epaper-hub` renders all SVG `<text>` nodes through **`@zkl2333/freetype-wasm` (FreeType 2.14.3)** using `FT_LOAD_RENDER | FT_LOAD_TARGET_MONO | FT_LOAD_MONOCHROME` to produce crisp 1-bit monochrome text with zero anti-aliased gray pixels, using one unified composite typography rule (users configure **size** and **bold** only; legacy `family` keys in saved layouts are ignored):
@@ -185,7 +202,7 @@ hub/
 cd hub
 npm install
 
-# Run unit & Supertest integration tests (17 test files, 76 tests)
+# Run unit & Supertest integration tests (19 test files, 93 tests)
 npm test
 
 # Start dev mode (Express API on :18640 + Vite HMR client on :5175 proxying /api)
@@ -232,8 +249,9 @@ See `.env.example`:
 
 1. **Displays (`/` home view)**:
    - Displays a **Bound Displays — Active Screen Previews** gallery rendering the actual WYSIWYG `.png` pushed to every bound ESL tag, followed by the full table of tags synced across all enabled OEPL APs.
-   - Click any tag to bind/unbind a plugin instance and tune **Access Point Routing** (`Auto` freshest AP or pin to a specific AP), **Color Mode** (`auto` / `bwr` / `bw`), **Rotation** (`0°` / `90°` / `180°` / `270°`), **LUT** (`0`–`4`, where `4` is Fast BWR), **Dither** (`0` Nearest / `1` Floyd-Steinberg / `2` Pattern), and **Invert**.
-   - Click **History** on any tag to inspect all previously pushed images alongside their `.bin` wire size and `.png` preview.
+   - Click any tag to bind/unbind a plugin instance and tune **Access Point Routing** (`Auto` freshest AP or pin to a specific AP), **Color Mode** (`auto` / `bwr` / `bw`), **Rotation** (`0°` / `90°` / `180°` / `270°`), **LUT** (`0`–`4`, where `4` is Fast BWR), **Dither** (`0` Nearest / `1` Floyd-Steinberg / `2` Pattern), **Invert**, and **Selective Refresh** (`Auto` vs `Full Only`, plus **Full Refresh Interval** default `10`).
+   - Each display card shows a payload format badge (`SelG5-BW-Fast`, `SelG5-BW`, `SelG5-BWR`, or `G5`) and a **`PushSplitButton`** (`Push Now` for a full `0x31` refresh, plus the `▾` dropdown with **`Test Selective Refresh`** to push a `0x32` delta). The same split button is available in **Display Image History** and **Layout History** to re-push archived blobs directly.
+   - Click **History** on any tag to inspect all previously pushed images alongside their `.bin` wire size, format badge, and `.png` preview.
 2. **Access Points**:
    - Add, edit, test, enable/disable, sync, and delete any number of `oepl-tlsr` ESPHome Access Points.
    - Tags seen across multiple APs are automatically routed to whichever enabled AP heard them most recently (compensated for per-AP clock/uptime differences via `epoch - lastseen`, breaking ties within 15s by online status and RSSI/LQI).
@@ -291,8 +309,9 @@ cd hub
 | `POST /api/aps/:id/sync` / `POST /api/aps/test` | Sync a single AP on demand or probe `/ap_stats` before saving |
 | `GET /api/tags` | List tags synced across OEPL APs with active bindings & AP routing info (`?apId=` filter supported) |
 | `POST /api/tags/sync` | Poll `/get_db` across all enabled APs (or `{ apId }`) and update tag observations/routing |
-| `PUT /api/tags/:mac/binding` | Bind/unbind tag to an instance and update AP pin, color, rotation, LUT, or dither settings |
-| `POST /api/tags/:mac/push` | Force re-render and push to a single bound tag |
+| `PUT /api/tags/:mac/binding` | Bind/unbind tag to an instance and update AP pin, color, rotation, LUT, dither, `selectiveMode` (`'auto' \| 'full_only'`), or `selectiveFullInterval` (`0..200`) |
+| `POST /api/tags/:mac/push` | Push to a single bound tag (`{ mode: 'full' \| 'auto' \| 'selective' }`, or legacy `{ force }`) |
+| `POST /api/tags/:mac/push-blob` | Re-push an archived image blob (`{ payloadHash, mode: 'full' \| 'selective' }`) from Display or Layout History |
 | `GET /api/tags/:mac/preview` | Serve the latest pushed WYSIWYG PNG (or on-demand render if none pushed yet) |
 | `GET /api/tags/:mac/history` | List historical pushes (`image_blobs` metadata + image URLs) for a tag |
 | `POST /api/preview` | Render all-sizes × BW/BWR preview matrix (`{ pluginId, config, scenarioId }`) |

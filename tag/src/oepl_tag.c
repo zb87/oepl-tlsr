@@ -693,8 +693,9 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
 
     if (info.dataType == DATATYPE_IMG_RAW_1BPP ||
         info.dataType == DATATYPE_IMG_RAW_2BPP ||
-        info.dataType == DATATYPE_IMG_G5) {
-        if (info.dataVer != 0ULL && hal->image_cache_hit) {
+        info.dataType == DATATYPE_IMG_G5 ||
+        info.dataType == DATATYPE_IMG_SELECTIVE_G5) {
+        if (info.dataType != DATATYPE_IMG_SELECTIVE_G5 && info.dataVer != 0ULL && hal->image_cache_hit) {
             hal_rf_sleep(hal);
             bool hit = hal->image_cache_hit(info.dataVer, info.dataSize, info.dataType, info.dataTypeArgument);
             hal_rf_wake(hal);

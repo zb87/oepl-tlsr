@@ -1,5 +1,13 @@
 import { Router } from 'express';
-import type { ColorOverride, DitherMode, Rotation, ScheduleConfig, TagTriggerBindingDto } from '../../shared/types.js';
+import type {
+  ColorOverride,
+  DisplayPushMode,
+  DitherMode,
+  Rotation,
+  ScheduleConfig,
+  SelectiveRefreshMode,
+  TagTriggerBindingDto,
+} from '../../shared/types.js';
 import type { HubDatabase } from '../db.js';
 import type { HubRunner } from '../engine/runner.js';
 import type { TagScheduler } from '../engine/scheduler.js';
@@ -79,6 +87,16 @@ export function createTagsRouter(
           body.checkinIntervalSec !== undefined && body.checkinIntervalSec !== null
             ? Number(body.checkinIntervalSec)
             : undefined,
+        selectiveMode:
+          body.selectiveMode === 'auto' || body.selectiveMode === 'full_only'
+            ? (body.selectiveMode as SelectiveRefreshMode)
+            : undefined,
+        selectiveFullInterval:
+          body.selectiveFullInterval !== undefined &&
+          body.selectiveFullInterval !== null &&
+          Number.isFinite(Number(body.selectiveFullInterval))
+            ? Number(body.selectiveFullInterval)
+            : undefined,
         livePushEnabled: typeof body.livePushEnabled === 'boolean' ? body.livePushEnabled : undefined,
         livePushCooldownSec:
           body.livePushCooldownSec !== undefined && body.livePushCooldownSec !== null
@@ -120,8 +138,38 @@ export function createTagsRouter(
 
   router.post('/:mac/push', async (req, res) => {
     try {
+      const rawMode = req.body?.mode;
+      if (rawMode !== undefined) {
+        if (rawMode !== 'full' && rawMode !== 'auto' && rawMode !== 'selective') {
+          res.status(400).json({ error: `Invalid push mode: ${String(rawMode)}` });
+          return;
+        }
+        const detail = await runner.pushSingleDisplay(req.params.mac, { mode: rawMode as DisplayPushMode });
+        res.json({ detail });
+        return;
+      }
       const force = req.body?.force !== undefined ? Boolean(req.body.force) : true;
       const detail = await runner.pushSingleDisplay(req.params.mac, force);
+      res.json({ detail });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.post('/:mac/push-blob', async (req, res) => {
+    try {
+      const payloadHash = typeof req.body?.payloadHash === 'string' ? req.body.payloadHash.trim() : '';
+      if (!payloadHash) {
+        res.status(400).json({ error: 'payloadHash is required' });
+        return;
+      }
+      const rawMode = req.body?.mode ?? 'full';
+      if (rawMode !== 'full' && rawMode !== 'selective') {
+        res.status(400).json({ error: `Invalid push mode: ${String(rawMode)}` });
+        return;
+      }
+      const detail = await runner.pushArchivedBlobToTag(req.params.mac, payloadHash, rawMode);
       res.json({ detail });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
