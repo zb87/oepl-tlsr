@@ -10,7 +10,7 @@ Practical reference for tuning e-paper waveforms and driver register initializat
 | :--- | :--- | :--- | :--- | :--- |
 | `endor0750` | `BOARD_ENDOR_0750` | `IL0371`/`EK79655`-family 1-byte-CDI (`EPD_UC8179_LEGACY_1B_CDI=1`) | 7.5" 800×480 BWR (active-HIGH `DTM2` via 1-byte `0x50=0x87`) | [`epd_uc8179.c`](../src/epd/epd_uc8179.c): `kUc8179LegacyFull*` (`26.43 s @ 40 Hz`), `kUc8179Lut*Fast` (`5.08 s @ 50 Hz`), `kUc8179Lut*FastBwr` (`11.32 s @ 50 Hz`, readable B&W + R-as-B at `5.08 s`), `kUc8179Lut*Partial` |
 | `endor0750-nfc` | `BOARD_ENDOR_0750_NFC` | `UC8179` / `GD7965` (`EPD_UC8179_LEGACY_1B_CDI=0`) | 7.5" 800×480 BWR (active-HIGH `DTM2` via 2-byte `0x50=0x20,0x07`) | [`epd_uc8179.c`](../src/epd/epd_uc8179.c): `kUc8179Lut*Fast` (`5.08 s @ 50 Hz`), `kUc8179Lut*FastBwr` (`11.32 s @ 50 Hz`, readable B&W + R-as-B at `5.08 s`), `kUc8179Lut*Partial` |
-| `endor0420` | `BOARD_ENDOR_0420` | `SSD1683` | 4.2" 400×300 BWR | [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c): `kSsd1683LutFastBw` (~1.8 s), `kSsd1683LutFastBwr` (~5.8 s), `kSsd1683LutPartialBw` (~0.6 s) |
+| `endor0420` | `BOARD_ENDOR_0420` | `SSD1683` | 4.2" 400×300 BWR | [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c): `kSsd1683LutFastBw` (`3.60 s` nom / `~3.82 s @ 50 Hz`), `kSsd1683LutFastBwr` (`16.16 s` nom / `~16.39 s @ 50 Hz`, readable B&W + R-as-B at `2.00 s`), `kSsd1683LutPartialBw` (`1.60 s` nom / `~1.81 s @ 50 Hz`) |
 | `xl3na` | `BOARD_HANSHOW_E31PA` | `UC8176` | 4.2" 400×300 BWR | [`epd_uc8176.c`](../src/epd/epd_uc8176.c): `kUc8176Lut*Fast`, `kUc8176Lut*Partial` |
 | `xm3na` | `BOARD_HANSHOW_E31A` | `SSD1680` | 2.66" 296×152 BWR | [`epd_ssd1680.c`](../src/epd/epd_ssd1680.c): `kSsd1680LutFastBw`, `kSsd1680LutPartialBw` |
 | `m3na` | `BOARD_HANSHOW_E31HA` | `UC8151` | 2.13" 250×122 BWR | [`epd_uc8151.c`](../src/epd/epd_uc8151.c): `kUc8151Lut*Fast`, `kUc8151Lut*Partial` |
@@ -128,19 +128,73 @@ When colors look saturated immediately after refresh but visibly wash out over t
 
 ---
 
-## 5. SSD1683 (`endor0420`) Quick Reference
+## 5. SSD1683 (`endor0420`) Waveform Reference
 
-For the 4.2" `SSD1683` (`endor0420`), custom LUTs in [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c) use a 227-byte `0x32` waveform table plus 6 rail/VCOM bytes (`0x3F`, `0x03`, `0x04[3]`, `0x2C`):
+All findings below were verified directly on live `endor0420` (`420-debug`, `temp = 23.5 °C`, OTP `vcom = 0x50`) hardware using the wireless debug protocol (`op 0x10`/`0x11`) plus bench camera inspection (XiaoFang iSC5 & Pixel 3 12MP / 1080p@30fps):
 
-- **`kSsd1683LutFastBw` (233 B, ~1.8 s):** 2-stage global B&W clear (`+15 V` `VSH1` ↔ `-15 V` `VSL`) and settle with explicit rail overrides.
-- **`kSsd1683LutFastBwr` (227 B, ~5.8 s):** Runs Groups 0–1 to clear & settle B&W (parking Red pixels at `VSH1` Black first), then Group 2 runs `5×` (`6f VSL` negative kick → `50f VSH2`) while Black/White hold `0 V` (`VSS`). **Only `0x32` is written**, preserving OTP `0x3F/0x03/0x04/0x2C` so factory-calibrated `VSH2` drives Red accurately.
-- **`kSsd1683LutPartialBw` (233 B, ~0.6 s):** Differential partial update keeping `WW` and `BB` at `0 V`.
+### Register Modes & Byte Format (`0x32`, `227 B`)
+
+`SSD1683` selects between two mutually exclusive `0x32` LUT layouts via `0x22` Display Update Control 2:
+
+- **Native 3-color mode (`0x22 = 0xC7`, Datasheet Fig. 6-6):** **4 channels × 8 groups** (`Group 0..7`, `7 B` each = `224 B`) + `FR` (`1 B`) + `XON[0..3]` / `XON[4..7]` (`2 B`) = `227 B`:
+  - `0..55`: `LUTC` (VCOM) · `56..111`: `LUTR` (Red) · `112..167`: `LUTW` (White) · `168..223`: `LUTB` (Black)
+  - Verified on hardware: production pixel encoding `(0x26=1, 0x24=1)` for Red pixels (`epd_pixel_map.c`) hits `LUTR` normally in `0xC7` mode.
+- **B&W mode (`0x22 = 0xCF`, Datasheet Fig. 6-7):** **5 channels × 6 groups** (`Group 0..5`, `7 B` each = `210 B`) + `14 B` reserve + `FR` / `XON` (`3 B`) = `227 B`:
+  - `0..41`: `LUTC` (VCOM) · `42..83`: `LUT1` (`11`, `WW`: Old=W, New=W) · `84..125`: `LUT2` (`10`, `WB`: Old=W, New=B) · `126..167`: `LUT3` (`01`, `BW`: Old=B, New=W) · `168..209`: `LUT4` (`00`, `BB`: Old=B, New=B)
+  - Note: in `0x26`/`0x24` differential mode, `0x26` is **Old** (`0=B, 1=W`) and `0x24` is **New** (`0=B, 1=W`). Older comments swapping `LUT2`/`LUT3` were fixed in [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c).
+- **Per-group `7 B` layout:** `[RP, VS_A|TP_A, VS_B|TP_B, VS_C|TP_C, VS_D|TP_D, SR_AB, SR_CD]`.
+  - Voltage codes (`VS`, bits `[7:6]`): `00 = VSS (0 V / DCVCOM)`, `01 = VSH1 (+15 V Black)`, `10 = VSL (-15 V White)`, `11 = VSH2 (OTP Red)`.
+  - Frame rate (`FR`, byte `224`): `0x02 = 50 Hz`, `0x03 = 75 Hz`.
+  - **Pitfall:** `SR_AB = 0` silently skips phases A & B, and `SR_CD = 0` silently skips phases C & D—always set `SR_AB`/`SR_CD >= 1` whenever the corresponding `TP` is non-zero.
+
+### Critical Hard-Won Rules for `SSD1683` BWR Glass
+
+1. **Always preserve factory OTP voltages (`0x22 = 0xB1`, then write ONLY `0x32`):**
+   This `endor0420` panel's factory OTP readout (`op 0x11`) reports `temp = 23.5 °C`, `st = 0x01`, **`vcom = 0x50` (`-2.0 V`)**, `dm = 0000000000` (Display Mode 1). The old `kSsd1683LutFastBw` and `kSsd1683LutPartialBw` called `ssd1683_load_lut()` which overwrote `0x2C` with hardcoded `0x30` (`-1.2 V`)—a **`0.8 V` DC bias error** that caused severe pink `R→W` ghosting (`dRG = +14.4`) on Fast B&W and bright outlines around unchanged `B→B` text strokes inside new black backgrounds (`edge_p95 = +12.19`) on Partial B&W. All three register LUTs in [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c) now write only `0x32` so OTP-calibrated, temperature-compensated `0x3F/0x03/0x04/0x2C` remain active.
+2. **White-biased asymmetric AC unstick dissolves old BWR frames with near-zero flicker:**
+   Running `5× [2f VSH1 → 5f VSL]` (`35f = 0.70 s @ 50 Hz`) breaks settled Black and Red pigment without driving the white background black—old images dissolve gently straight into white paper (`W→W` luminance dip ~`1–19` vs `149.5` for factory `0xF7` and `79.9` for the old 2-flash LUT).
+3. **Pulsed `VSL` white polish—not `VSH2`—is what eliminates `R→W` ghosting:**
+   After Stage 1 clears to B&W, applying short periodic `VSL` pulses on White pixels clears stubborn residual Red/Black pigment completely without flickering White or disturbing Black/Red. That is why a `3.82 s` pure-B&W LUT matches or beats the `16.39 s` 3-color LUT on `R→W` ghosting (`dRG = +0.5 / +0.2`) with no need to force a red pull on 1bpp images.
+4. **Use `50 Hz` (`FR = 0x02`) rather than `75 Hz` (`FR = 0x03`) for Fast BWR:**
+   At `75 Hz`, the brief `VSL` kick in the red pull stage briefly washed Red pixels pale pink mid-refresh (`mid_red`), whereas `50 Hz` (`3f–6f VSL`) transitions smoothly from Black → deep burgundy → vivid crimson Red.
+5. **Same-polarity equalization eliminates `B→B` ghost outlines in differential Partial B&W:**
+   When flipping White-BG / Black-text to Black-BG / White-text, holding `BB` (`LUT4`) at `0 V` leaves previously-black strokes lighter than newly driven `W→B` solid black. Driving `BB` to `VSH1` (`20f`) and `WW` to `VSL` (`20f`) in a quiet final equalization phase erases all stroke halos completely while keeping unchanged regions completely flicker-free.
+6. **Refresh timeout budget (`epd.c`):**
+   `set_refresh_wait_bounds()` sets `EPD_REFRESH_FAST_BWR` timeout to `EPD_REFRESH_TIMEOUT_S` (`35 s`) instead of the old `15 s` cap so slow-red 3-color waveforms cannot time out prematurely.
+
+### Tuned `SSD1683` LUT Summary (`50 Hz`, OTP Voltages Preserved)
+
+| Array ([`epd_ssd1683.c`](../src/epd/epd_ssd1683.c)) | Mode (`0x22`) | Size | Timing (nom / meas) | Group Structure & Measured Quality |
+| :--- | :---: | :---: | :---: | :--- |
+| **`kSsd1683LutFastBwr`** | `0xC7` (3-color, 4ch×8g) | `227 B` | `808f` = `16.16 s` / `~16.39 s` (**Stage 1 `2.00 s`**) | **G0** `35f`: `5×[2f VSH1→5f VSL]` white-biased AC unstick; **G1** `25f`: `W` `25f VSL`, `B/R` `15f VSL + 10f 0V`; **G2** `40f`: `B/R` `40f VSH1` (jet-black B & R-as-B ready at `~1.6–2.0 s`), `W` `40f VSL`; **G3** `224f`: `R` `4×[6f VSL→50f VSH2]`, `W` `6f VSL` polish, `B` `0V`; **G4** `366f`: `R` `6×[3f VSL→58f VSH2]`, `W` `3f VSL` polish, `B` `0V`; **G5** `108f`: `R` `3×[32f VSH2→4f 0V]` red pack; **G6** `10f`: `B` `8f VSH1` snap-back, `W` `8f VSL`, `2f 0V` settle. Spotless across 5-refresh streaks (`R→W dRG ≈ 0`, zero black flash, vivid Red matching/exceeding OTP `0xF7`). |
+| **`kSsd1683LutFastBw`** | `0xCF` (B&W, 5ch×6g) | `227 B` | `180f` = `3.60 s` / `~3.82 s` (**B&W ready `2.00 s`**) | **G0** `35f`: `5×[2f VSH1→5f VSL]`; **G1** `25f`: `W` `25f VSL`, `B` `15f VSL + 10f 0V`; **G2** `40f`: `B` `40f VSH1`, `W` `40f VSL`; **G3** `70f`: `W` `5×[10f VSL→4f 0V]` pulsed white polish, `B` `0V`; **G4** `10f`: `B` `8f VSH1`, `W` `8f VSL`, `2f 0V`. `LUT1/LUT3` share White and `LUT2/LUT4` share Black (independent of `0x26` RAM). Erases heavy 3-color `Pattern A` `R→W` ghosting (`dRG: +14.4 → +0.5`, `+10.5 → +0.2`) in `3.82 s`. |
+| **`kSsd1683LutPartialBw`** | `0xCF` (B&W, 5ch×6g) | `227 B` | `80f` = `1.60 s` / `~1.81 s` | **G0** `16f`: AC unstick **only on changing pixels** (`WB`: `2×[4f VSL→4f VSH1]`, `BW`: `2×[4f VSH1→4f VSL]`), `WW/BB` `0V`; **G1** `30f`: `WB` `VSH1`, `BW` `VSL`, `WW/BB` `0V`; **G2** `20f`: same-polarity eq (`WB/BB` `VSH1`, `BW/WW` `VSL`); **G3** `14f`: `2×[5f VSL→2f 0V]` white polish on `BW/WW`. Eliminates `B→B` outlines in black BG (`edge_p95: +12.19 → -1.40`), holds static regions frozen with zero flicker across 8-refresh streaks (`ΔBB = 0.03`, `ΔWW = 0.45`). |
 
 ---
 
-## 6. Fast OTA A/B Testing Workflow
+## 6. Fast Iteration & OTA A/B Testing Workflow
 
-When iterating on LUTs against live hardware over the ESPHome OEPL AP (`esphome/`):
+### Wireless Zero-Reflash Loop (`DEBUG_PROTO=1`, recommended for `SSD1683` / `endor0420`)
+
+For boards compiled with `DEBUG_PROTO=1`, custom LUTs can be iterated wirelessly over the AP **without reflashing the tag or AP**—see [`docs/debug-protocol.md`](debug-protocol.md) for the full wire spec and `op 0x10` / `0x11` payload format:
+
+1. **Build cleanly** (`tag/Makefile` caches `.o` across `DEBUG_PROTO` toggles, so clear the build dir when switching `0 ↔ 1`):
+   ```bash
+   rm -rf tag/build/tlsr-oepl-endor0420 && make tag TARGET=endor0420 DEBUG_PROTO=1
+   ```
+2. **Flash once & enable fast-poll (`2 s`):**
+   ```bash
+   export OEPL_AP_URL=http://<AP_HOST>
+   export OEPL_TAG_MAC=<TAG_MAC>
+   python3 tools/tag_debug.py --json ota tag/bin/tlsr-oepl-endor0420.bin --wait 120
+   python3 tools/tag_debug.py --json poll --interval 2 --duration 900 --wait 30
+   ```
+3. **Read factory OTP metadata (`op 0x11`)** to confirm `VCOM` and Display Mode before designing LUTs, then send `240 B` test configs via **`op 0x10`** (supports `0xC7`/`0xCF`, optional OTP voltage override, differential partial `old_pat` → `pat`, and procedural stress/dashboard patterns `0..7`).
+4. **Restore normal sleep** when done: `python3 tools/tag_debug.py --json poll --interval 0 --duration 0 --wait 15`.
+
+### Legacy OTA A/B Testing Workflow
+
+When iterating on LUTs for boards without a custom debug opcode yet over the ESPHome OEPL AP (`esphome/`):
 
 1. **Speed up check-in cadence:** Temporarily set the test tag's `pullIntervalSec` to `5` s on the AP so OTA images and A/B test frames apply within seconds.
 2. **Multiplex candidates in one build:** Temporarily branch on `s_pending_lut` (using OEPL `lut` values such as `1`, `2`, `4`) so up to 3 LUT profiles can be compared back-to-back from a single firmware flash.

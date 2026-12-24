@@ -307,9 +307,9 @@ In `PKT_AVAIL_DATA_INFO`, `dataTypeArgument` carries the requested waveform mode
 | :--- | :--- | :--- |
 | `EPD_LUT_DEFAULT` | `0x00` | Standard full OTP waveform (~15–18 s for BWR, ~2–3 s for B/W) |
 | `EPD_LUT_NO_REPEATS` | `0x01` | Reduced clearing cycles for faster update |
-| `EPD_LUT_FAST_NO_REDS` | `0x02` | Fast B/W-only LUT (~1–2 s) skipping red voltage pulses |
-| `EPD_LUT_FAST` | `0x03` | Ultra-fast / partial differential update |
-| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`endor0420`: ~4.1 s, fast B&W + 3× Red flashes; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
+| `EPD_LUT_FAST_NO_REDS` | `0x02` | Fast B/W-only LUT (`endor0420`: `~3.8 s` OTP-voltage zero-flash clear with pulsed white polish; `~1.5–2.5 s` on other boards) skipping red voltage pulses |
+| `EPD_LUT_FAST` | `0x03` | Ultra-fast / partial differential update (`endor0420`: `~1.8 s` with AC unstick & same-polarity equalization; `~0.4–1.5 s` on other boards) |
+| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`endor0420` `SSD1683`: `~16.4 s`, readable B&W + R-as-B in `2.0 s`, zero black flash; `endor0750*` `UC8179`: `~11.3 s`, readable B&W + R-as-B at `5.08 s`; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
 
 For controllers that support register-loaded waveforms without OTP limitations, OEPL also defines `DATATYPE_CUSTOM_LUT_OTA` (`0xB0`) to push custom LUT tables over the air.
 
@@ -323,9 +323,12 @@ To support fast updates without giving up 3-color capability:
    - When `EPD_LUT_DEFAULT (0)`, `EPD_LUT_NO_REPEATS (1)`, or `EPD_LUT_FAST_BWR (4)` is selected, the AP quantizes against the full BWR palette (keeping the 2bpp Red plane when red pixels are present).
    - When `EPD_LUT_FAST_NO_REDS (2)` or `EPD_LUT_FAST (3)` is selected, the AP forces a 1bpp B&W palette (dropping red), sending `DATATYPE_IMG_RAW_1BPP` (`0x20`) or 1-plane `DATATYPE_IMG_G5` (`0x31`) and cutting radio transfer time in half.
 2. **Tag-Side Custom Waveform Dispatch (`epd.c`, `epd_drivers.h`, `epd_<ctrl>.c/.h`)**:
-   - `EPD_LUT_FAST_NO_REDS (2)` loads per-controller B&W-only register LUTs (`EPD_REFRESH_FAST_BW`, ~1.5–2.5 s global clear without red pulses; writes `0xFF` white to Old RAM and new B&W frame to New RAM).
-   - `EPD_LUT_FAST (3)` uses differential partial B&W LUTs (`EPD_REFRESH_PARTIAL_BW`, ~0.4–1.5 s) whenever the previous B&W frame is available in `epd_cache`: unchanged `WW`/`BB` pixels receive `0 V` (eliminating full-screen flash) while `Old` RAM (`0x26` / `0x10`) is streamed directly from flash and `New` RAM (`0x24` / `0x13`) receives the incoming frame. If no previous B&W frame is available, it promotes to `EPD_REFRESH_FAST_BW`.
-   - `EPD_LUT_FAST_BWR (4)` runs `EPD_REFRESH_FAST_BWR` on supported boards (`endor0420` `SSD1683`: Groups 0–1 fast B&W clear + settle followed by Group 2 `3 × (15f VSL → 30f VSH2)` on Red pixels while Black/White hold `0 V`). On 1bpp images without a color plane, it automatically falls back to `EPD_REFRESH_FAST_BW`; on boards without a Fast BWR LUT, 2bpp images fall back to `EPD_REFRESH_FULL_BWR`.
+   - `EPD_LUT_FAST_NO_REDS (2)` loads per-controller B&W-only register LUTs (`EPD_REFRESH_FAST_BW`: `endor0420` `SSD1683` runs a `~3.8 s` OTP-voltage zero-flash waveform with white-biased AC unstick and pulsed `VSL` white polish that clears prior BWR ghosting; other boards run `~1.5–2.5 s` global clear without red pulses, writing `0xFF` white to Old RAM and the new B&W frame to New RAM).
+   - `EPD_LUT_FAST (3)` uses differential partial B&W LUTs (`EPD_REFRESH_PARTIAL_BW`: `endor0420` `SSD1683` runs a `~1.8 s` OTP-voltage waveform with changing-pixel AC unstick and same-polarity `WW`/`BB` equalization to eliminate `B→B` outlines inside inverted black backgrounds; other boards run `~0.4–1.5 s` keeping unchanged `WW`/`BB` at `0 V`) whenever the previous B&W frame is available in `epd_cache`. `Old` RAM (`0x26` / `0x10`) is streamed directly from flash and `New` RAM (`0x24` / `0x13`) receives the incoming frame; if no previous B&W frame is available, it promotes to `EPD_REFRESH_FAST_BW`.
+   - `EPD_LUT_FAST_BWR (4)` runs `EPD_REFRESH_FAST_BWR` on supported boards:
+     - `endor0420` (`SSD1683`, native 3-color mode `0xC7`, `50 Hz`, OTP voltages): Stage 1 (`2.0 s`) clears prior content with white-biased AC unstick (no black flash) and renders both Black and Red as dark Black; Stage 2 (`14.2 s`, `~16.4 s` total) slowly pulls vivid Red while pulsing `VSL` polish on White and snapping Black back at the end.
+     - `endor0750` / `endor0750-nfc` (`UC8179` / `1-Byte-CDI`, `50 Hz`): `11.32 s` total with crisp B&W + dark R-as-B readable by `5.08 s` (see [epd-lut-tuning.md](epd-lut-tuning.md)).
+     - On 1bpp images without a color plane, it automatically falls back to `EPD_REFRESH_FAST_BW` (which on `endor0420` clears prior BWR ghosting in `~3.8 s`); on boards without a Fast BWR LUT, 2bpp images fall back to `EPD_REFRESH_FULL_BWR`.
    - Any 2bpp image requested with LUT `0`–`3` falls back to `EPD_REFRESH_FULL_BWR`.
    - On `UC8151` (`m3na`), register LUTs run full-screen (`PSR = 0xBF` without `PTIN 0x91`/`PTL 0x90`) to avoid the `BUSY` lockup documented in `tlsr-epaper-dual-stack/docs/epaper.md`.
 3. **Periodic Full-OTP Clearing & Fast Sleep**:

@@ -26,4 +26,10 @@ bool epd_stage_commit_and_display(void);
 // Display splash/info screen
 void epd_display_splash(const epd_splash_info_t *info);
 
+#if DEBUG_PROTO && defined(EPD_CTRL_SSD1683)
+// On-the-fly SSD1683 waveform tuning & OTP inspection helpers
+bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len);
+uint16_t epd_debug_ssd1683_read_otp(uint8_t *out, uint16_t max_len);
+#endif
+
 #endif // _EPD_H_

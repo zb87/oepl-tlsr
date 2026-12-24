@@ -58,31 +58,44 @@ Starter opcodes in `tag/src/debug_handler.c`:
 - `0x02`: Return telemetry (`hw`, `vbat`, `temp`, `busy`, `bank`, `refresh`).
 - `0x03`: Trigger EPD splash refresh (emits async `EPD done OK ms=...` log on completion).
 
+Board-specific EPD tuning opcodes (`EPD_CTRL_SSD1683` / `endor0420`, compiled only when `DEBUG_PROTO=1`):
+- `0x10`: On-the-fly SSD1683 waveform refresh test with a **240-byte config payload** (`epd_debug_ssd1683_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
+  - `[0]` `flags`: `0x01` = BW mode (`0xCF`, else `0xC7` 3-color), `0x02` = override voltages (`[234..239]`), `0x04` = OTP Full (`0xF7`), `0x08` = apply custom `0x3C` border (`[2]`), `0x10` = write Red pixels with `0x24=0,0x26=1`, `0x20` = run compiled `EPD_REFRESH_FAST_BWR`, `0x40` = differential partial B&W (`old_pat` → `0x26`, `pat` → `0x24`, forces `0xCF` and default border `0x80`).
+  - `[1]` `pat` (new procedural 400×300 pattern): `0` = all White, `1`/`2` = orthogonal 9-transition BWR stress patterns A/B, `3`/`4` = simulated weather dashboards A/B, `5` = partial B&W Light-Left / Static-Right, `6` = partial B&W Dark-Left / Static-Right, `7` = full-screen Dark Mode.
+  - `[2]` `border_val` (`0x3C`) · `[3]` `ctrl1_val` (`0x21` byte 0, e.g. `0x40` bypasses Red RAM to `0`) · `[4]` `timeout_s` (`0` = default `35 s`) · `[5]` `old_pat` (for `flags & 0x40`) · `[6]` reserved.
+  - `[7..233]` `lut[227]` (`0x32` register payload).
+  - `[234..239]` optional voltage overrides: `0x3F (EOPT)`, `0x03 (VGH)`, `0x04 (VSH1, VSH2, VSL)`, `0x2C (VCOM)`.
+  - Emits `"ssd1683_started flags=... pat=... temp=..."` immediately and an async `"EPD done OK ms=... busy=0"` log when `BUSY` releases.
+- `0x11`: Read SSD1683 OTP metadata (`0x1B` temp, `0x2F` status/chip ID, `0x2D` display options incl. factory `vcom` & display mode, `0x2E` user ID) after `0x22=0xB1` (`epd_debug_ssd1683_read_otp()`).
+
 > Note: On TLSR8258 (`-nostdlib`), `mini_vsnprintf` supports `%s`, `%c`, `%d`, `%u`, `%ld`, `%lu`, `%x`, `%X`, `%lx`, `%lX` (avoid `%llx` and `%zu`).
 
 ---
 
 ## Agent Looping Workflow (`tools/tag_debug.py`)
 
+> Note: `--json` is a **top-level flag** and must be placed before the subcommand. Also, `tag/Makefile` does not automatically rebuild cached `.o` files when toggling `DEBUG_PROTO=0/1`, so clear `tag/build/tlsr-oepl-<target>` before switching build modes.
+
 ```bash
 export OEPL_AP_URL=http://oepl-ap.local
 export OEPL_TAG_MAC=AABBCCFEFF010203
 
-# 1. Edit tag/src/debug_handler.c, then build ONLY the tag with DEBUG_PROTO=1
+# 1. Edit tag/src/debug_handler.c, then clean-build ONLY the tag with DEBUG_PROTO=1
+rm -rf tag/build/tlsr-oepl-endor0420
 make tag TARGET=endor0420 DEBUG_PROTO=1
 
 # 2. Push tag firmware over OTA (AP stays untouched)
-python3 tools/tag_debug.py ota tag/bin/tlsr-oepl-endor0420.bin --wait 120 --json
+python3 tools/tag_debug.py --json ota tag/bin/tlsr-oepl-endor0420.bin --wait 120
 
 # 3. Enable fast-poll (every 2 s for 180 s)
-python3 tools/tag_debug.py poll --interval 2 --duration 180 --wait 45 --json
+python3 tools/tag_debug.py --json poll --interval 2 --duration 180 --wait 45
 
 # 4. Run experiment and wait for response + async EPD completion log
-python3 tools/tag_debug.py send --op 0x03 --wait 15 --until "EPD done" --json
+python3 tools/tag_debug.py --json send --op 0x03 --wait 15 --until "EPD done"
 
-# 5. Send large binary payload (e.g., custom LUT or partial bitmap, <=64 KB)
-python3 tools/tag_debug.py send --op 0x10 --file ./lut_test.bin --wait 20 --json
+# 5. Send binary payload (e.g., 240 B SSD1683 tuning cfg or <=64 KB custom stream)
+python3 tools/tag_debug.py --json send --op 0x10 --file ./lut_test.bin --wait 25 --until "EPD done"
 
 # 6. Restore normal sleep when done
-python3 tools/tag_debug.py poll --interval 0 --duration 0 --wait 10 --json
+python3 tools/tag_debug.py --json poll --interval 0 --duration 0 --wait 15
 ```

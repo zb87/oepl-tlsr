@@ -75,6 +75,53 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
 #endif
             break;
 
+        case 0x10:
+            // On-the-fly SSD1683 waveform test (240-byte cfg payload)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 240U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else if (epd_debug_ssd1683_refresh(data, len)) {
+                debug_proto_send_resp_fmt(ver, "ssd1683_started flags=0x%02X pat=%u temp=%d",
+                                          (unsigned)data[0], (unsigned)data[1], (int)epd_get_temp());
+            } else {
+                debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
+            }
+#else
+            debug_proto_send_resp_fmt(ver, "ERR:not_ssd1683");
+#endif
+            break;
+
+        case 0x11:
+            // Read SSD1683 OTP metadata (0x1B temp, 0x2F status, 0x2D opt, 0x2E user ID)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else {
+                uint8_t otp[24];
+                uint16_t n = epd_debug_ssd1683_read_otp(otp, sizeof(otp));
+                if (n < 24U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:otp_read_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "otp temp=%u.%u st=0x%02X vsel=0x%02X vcom=0x%02X "
+                        "dm=%02X%02X%02X%02X%02X wv=%02X%02X%02X%02X",
+                        (unsigned)otp[0], (unsigned)(otp[1] ? 5U : 0U),
+                        (unsigned)otp[2],
+                        (unsigned)otp[3], (unsigned)otp[4],
+                        (unsigned)otp[5], (unsigned)otp[6], (unsigned)otp[7],
+                        (unsigned)otp[8], (unsigned)otp[9],
+                        (unsigned)otp[10], (unsigned)otp[11], (unsigned)otp[12],
+                        (unsigned)otp[13]);
+                }
+            }
+#else
+            debug_proto_send_resp_fmt(ver, "ERR:not_ssd1683");
+#endif
+            break;
+
         default:
             debug_proto_send_resp_fmt(ver, "ERR:unhandled_op=0x%02X len=%u",
                                       (unsigned)opcode, (unsigned)len);

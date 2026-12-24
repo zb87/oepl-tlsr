@@ -16,6 +16,7 @@
 #include "settings.h"
 #include "platform/chip_8258/clock.h"
 #include "platform/chip_8258/pm.h"
+#include "platform/chip_8258/timer.h"
 #include "platform/chip_8258/watchdog.h"
 
 RAM uint8_t epd_update_state = 0;
@@ -440,11 +441,7 @@ static void set_refresh_wait_bounds(epd_refresh_mode_t mode) {
         s_refresh_timeout_ticks = (uint32_t)EPD_REFRESH_TIMEOUT_S * 32000UL;
     } else if (mode == EPD_REFRESH_FAST_BWR) {
         s_refresh_min_ticks = 6400UL; // 200 ms minimum before checking BUSY release
-#if DEBUG_SWS_ENABLED
-        s_refresh_timeout_ticks = 25UL * 32000UL;
-#else
-        s_refresh_timeout_ticks = 15UL * 32000UL;
-#endif
+        s_refresh_timeout_ticks = (uint32_t)EPD_REFRESH_TIMEOUT_S * 32000UL;
     } else {
         s_refresh_min_ticks = 6400UL; // 200 ms minimum before checking BUSY release
 #if DEBUG_SWS_ENABLED
@@ -657,3 +654,499 @@ void epd_display_splash(const epd_splash_info_t *info) {
     g_settings.refresh_count++;
     settings_save();
 }
+
+#if DEBUG_PROTO && defined(EPD_CTRL_SSD1683)
+// Color encoding: 0=White, 1=Black, 2=Red
+static uint8_t dbg_pat_pixel(uint8_t pat, uint16_t x, uint16_t y) {
+    switch (pat) {
+        case 0:
+            return 0U;
+
+        case 1: {
+            // 9-Transition Stress Pattern A
+            if (y <= 43U) {
+                if (x >= 20U && x < 140U && y >= 10U && y <= 33U) return 0U; // White block on Black
+                if (x >= 160U && x < 280U && y >= 10U && y <= 33U) return 2U; // Red block on Black
+                if (x >= 300U && x < 380U && y >= 10U && y <= 33U) {
+                    return (((x - 300U) >> 3) & 1U) ? 2U : 0U;
+                }
+                return 1U;
+            }
+            if (y >= 48U && y <= 143U) {
+                uint8_t bg;
+                uint16_t lx;
+                if (x < 134U) { bg = 0U; lx = x; }
+                else if (x < 267U) { bg = 1U; lx = (uint16_t)(x - 134U); }
+                else { bg = 2U; lx = (uint16_t)(x - 267U); }
+                if (y >= 72U && y <= 83U && lx >= 20U && lx < 110U) {
+                    return (bg == 0U) ? 1U : 0U;
+                }
+                if (y >= 96U && y <= 107U && lx >= 20U && lx < 110U) {
+                    return (bg == 2U) ? 1U : 2U;
+                }
+                return bg;
+            }
+            if (y >= 148U && y <= 243U && x >= 20U && x < 380U) {
+                // 3x3 matrix filled BY ROW: Row 0=W, Row 1=B, Row 2=R
+                uint16_t ry = (uint16_t)(y - 148U);
+                if (ry < 32U) return 0U;
+                if (ry < 64U) return 1U;
+                return 2U;
+            }
+            if (y >= 248U) {
+                if (x < 100U) return ((x >> 1) & 1U) ? 1U : 0U;       // 2px BW vertical
+                if (x < 200U) return ((x >> 2) & 1U) ? 1U : 0U;       // 4px BW vertical
+                if (x < 300U) return ((x >> 1) & 1U) ? 2U : 0U;       // 2px RW vertical
+                return ((y >> 2) & 1U) ? 2U : 0U;                     // 4px RW horizontal
+            }
+            return 0U;
+        }
+
+        case 2: {
+            // 9-Transition Stress Pattern B (orthogonal counterpart to A)
+            if (y <= 43U) {
+                if (x >= 20U && x < 140U && y >= 10U && y <= 33U) return 1U; // Black block on White
+                if (x >= 160U && x < 280U && y >= 10U && y <= 33U) return 2U; // Red block on White
+                if (x >= 300U && x < 380U && y >= 10U && y <= 33U) {
+                    return (((x - 300U) >> 3) & 1U) ? 1U : 2U;
+                }
+                return 0U;
+            }
+            if (y >= 48U && y <= 143U) {
+                uint8_t bg;
+                uint16_t lx;
+                if (x < 134U) { bg = 2U; lx = x; }      // Red (was White)
+                else if (x < 267U) { bg = 0U; lx = (uint16_t)(x - 134U); } // White (was Black)
+                else { bg = 1U; lx = (uint16_t)(x - 267U); }               // Black (was Red)
+                if (y >= 72U && y <= 83U && lx >= 20U && lx < 110U) {
+                    return (bg == 1U) ? 0U : 1U;
+                }
+                if (y >= 96U && y <= 107U && lx >= 20U && lx < 110U) {
+                    return (bg == 0U) ? 2U : 0U;
+                }
+                return bg;
+            }
+            if (y >= 148U && y <= 243U && x >= 20U && x < 380U) {
+                // 3x3 matrix filled BY COLUMN: Col 0=W, Col 1=B, Col 2=R
+                uint16_t rx = (uint16_t)(x - 20U);
+                if (rx < 120U) return 0U;
+                if (rx < 240U) return 1U;
+                return 2U;
+            }
+            if (y >= 248U) {
+                if (x < 100U) return (((x >> 1) + 1U) & 1U) ? 1U : 0U;
+                if (x < 200U) return (((x >> 2) + 1U) & 1U) ? 2U : 0U;
+                if (x < 300U) return (((x >> 1) + 1U) & 1U) ? 2U : 0U;
+                return (((y >> 2) + 1U) & 1U) ? 1U : 0U;
+            }
+            return 0U;
+        }
+
+        case 3: {
+            // Simulated Real Dashboard A (mostly-white weather-like layout)
+            if (y < 36U) {
+                if (x >= 16U && x < 180U && y >= 10U && y < 26U) return 0U;
+                if (x >= 300U && x < 384U && y >= 10U && y < 26U) return 0U;
+                return 1U;
+            }
+            // Big black temp digit blocks (left)
+            if (y >= 62U && y < 142U) {
+                if (x >= 30U && x < 54U) return 1U;
+                if (x >= 68U && x < 112U && (y < 82U || (y >= 94U && y < 112U) || y >= 122U)) return 1U;
+                if (x >= 132U && x < 156U) return 1U;
+            }
+            // Red badge pill (middle-top)
+            if (y >= 56U && y < 88U && x >= 190U && x < 292U) {
+                if (y >= 66U && y < 78U && x >= 210U && x < 272U) return 0U;
+                return 2U;
+            }
+            // Right forecast thin grid + small black/red icons
+            if (x == 304U && y >= 42U && y < 156U) return 1U;
+            if ((y == 74U || y == 104U || y == 134U) && x >= 312U && x < 390U) return 1U;
+            if (x >= 320U && x < 372U) {
+                if (y >= 52U && y < 66U) return 1U;
+                if (y >= 82U && y < 96U) return 2U;
+                if (y >= 112U && y < 126U) return 1U;
+            }
+            // Thin horizontal grid lines (bottom chart)
+            if (y == 168U || y == 204U || y == 240U || y == 276U) return 1U;
+            if (x == 16U || x == 384U) {
+                if (y >= 168U && y <= 276U) return 1U;
+            }
+            // Red chart curve A
+            if (x >= 20U && x < 380U && y >= 168U && y < 276U) {
+                uint16_t tx = (uint16_t)(x - 20U);
+                int16_t cy;
+                if (tx < 120U) cy = (int16_t)(250 - (int16_t)(tx / 3U));
+                else if (tx < 240U) cy = (int16_t)(210 - (int16_t)((tx - 120U) / 4U));
+                else cy = (int16_t)(180 + (int16_t)((tx - 240U) / 3U));
+                if ((int16_t)y >= cy - 2 && (int16_t)y <= cy + 2) return 2U;
+            }
+            // Bottom black baseline bars
+            if (y >= 262U && y < 276U && x >= 40U && x < 180U && (((x - 40U) % 24U) < 10U)) return 1U;
+            return 0U;
+        }
+
+        case 4: {
+            // Simulated Real Dashboard B (shifted elements on white background)
+            if (y < 36U) {
+                if (x >= 24U && x < 210U && y >= 10U && y < 26U) return 0U;
+                if (x >= 280U && x < 376U && y >= 10U && y < 26U) return 0U;
+                return 1U;
+            }
+            // Shifted big black digits
+            if (y >= 62U && y < 142U) {
+                if (x >= 50U && x < 98U && (y < 82U || y >= 122U || x < 68U || x >= 80U)) return 1U;
+                if (x >= 116U && x < 164U && (y < 82U || (y >= 94U && y < 112U) || x >= 146U)) return 1U;
+            }
+            // Moved Red badge pill (lower-mid)
+            if (y >= 102U && y < 134U && x >= 194U && x < 296U) {
+                if (y >= 112U && y < 124U && x >= 216U && x < 274U) return 0U;
+                return 2U;
+            }
+            // Right forecast thin grid + swapped icons
+            if (x == 304U && y >= 42U && y < 156U) return 1U;
+            if ((y == 74U || y == 104U || y == 134U) && x >= 312U && x < 390U) return 1U;
+            if (x >= 324U && x < 380U) {
+                if (y >= 52U && y < 66U) return 2U;
+                if (y >= 82U && y < 96U) return 1U;
+                if (y >= 112U && y < 126U) return 2U;
+            }
+            // Thin horizontal grid lines
+            if (y == 168U || y == 204U || y == 240U || y == 276U) return 1U;
+            if (x == 16U || x == 384U) {
+                if (y >= 168U && y <= 276U) return 1U;
+            }
+            // Red chart curve B (inverted slope vs A)
+            if (x >= 20U && x < 380U && y >= 168U && y < 276U) {
+                uint16_t tx = (uint16_t)(x - 20U);
+                int16_t cy;
+                if (tx < 140U) cy = (int16_t)(190 + (int16_t)(tx / 3U));
+                else if (tx < 260U) cy = (int16_t)(236 - (int16_t)((tx - 140U) / 3U));
+                else cy = (int16_t)(196 + (int16_t)((tx - 260U) / 4U));
+                if ((int16_t)y >= cy - 2 && (int16_t)y <= cy + 2) return 2U;
+            }
+            // Bottom black baseline bars (shifted right)
+            if (y >= 254U && y < 276U && x >= 210U && x < 360U && (((x - 210U) % 24U) < 12U)) return 1U;
+            return 0U;
+        }
+
+        case 5: {
+            // Partial BW stress: Light-Left (White BG + Black bars/text-like strokes) / Static-Right
+            if (x < 200U) {
+                if (y >= 16U && y < 44U && x >= 16U && x < 184U) return 1U; // Bold title bar
+                // 3 rows of 6px-thick horizontal strokes + vertical bars simulating text
+                if (y >= 72U && y < 84U && x >= 24U && x < 176U && (((x - 24U) % 24U) < 16U)) return 1U;
+                if (y >= 110U && y < 120U && x >= 24U && x < 168U && (((x - 24U) % 16U) < 10U)) return 1U;
+                if (y >= 146U && y < 152U && x >= 24U && x < 180U && (((x - 24U) % 12U) < 7U)) return 1U;
+                // Solid black block + 2px/4px fine lines
+                if (y >= 180U && y < 224U && x >= 24U && x < 108U) return 1U;
+                if (y >= 184U && y < 220U && x >= 122U && x < 184U && (((x - 122U) & 7U) < 3U)) return 1U;
+                if (y >= 252U && y < 268U && x >= 24U && x < 164U) return 1U;
+                return 0U;
+            }
+            // Static right half (identical in pat=5 and pat=6)
+            if (y >= 16U && y < 44U && x >= 216U && x < 384U) return 1U;
+            if (y >= 76U && y < 116U && x >= 224U && x < 324U) return 1U;
+            if (y >= 140U && y < 152U && x >= 224U && x < 376U) return 1U;
+            if (y >= 180U && y < 228U && x >= 224U && x < 376U && (((x - 224U) % 32U) < 16U)) return 1U;
+            if (y >= 252U && y < 268U && x >= 224U && x < 364U) return 1U;
+            return 0U;
+        }
+
+        case 6: {
+            // Partial BW stress: Dark-Left (Solid Black BG + White bars/strokes) / Static-Right
+            if (x < 200U) {
+                if (y >= 16U && y < 44U && x >= 16U && x < 184U) return 0U; // White title block on Black
+                // Shifted White text-like bars inside solid Black BG (old Black strokes become B->B!)
+                if (y >= 88U && y < 98U && x >= 24U && x < 176U && (((x - 24U) % 24U) < 16U)) return 0U;
+                if (y >= 128U && y < 136U && x >= 24U && x < 168U && (((x - 24U) % 16U) < 10U)) return 0U;
+                if (y >= 160U && y < 166U && x >= 24U && x < 180U && (((x - 24U) % 12U) < 7U)) return 0U;
+                if (y >= 228U && y < 244U && x >= 24U && x < 164U) return 0U;
+                return 1U;
+            }
+            // Static right half (100% identical to pat=5)
+            if (y >= 16U && y < 44U && x >= 216U && x < 384U) return 1U;
+            if (y >= 76U && y < 116U && x >= 224U && x < 324U) return 1U;
+            if (y >= 140U && y < 152U && x >= 224U && x < 376U) return 1U;
+            if (y >= 180U && y < 228U && x >= 224U && x < 376U && (((x - 224U) % 32U) < 16U)) return 1U;
+            if (y >= 252U && y < 268U && x >= 224U && x < 364U) return 1U;
+            return 0U;
+        }
+
+        case 7: {
+            // Partial BW stress: Full-screen Dark Mode (worst-case global polarity flip)
+            if (y >= 16U && y < 44U && x >= 24U && x < 376U) return 0U;
+            if (y >= 88U && y < 98U && x >= 24U && x < 376U && (((x - 24U) % 24U) < 16U)) return 0U;
+            if (y >= 128U && y < 136U && x >= 24U && x < 376U && (((x - 24U) % 16U) < 10U)) return 0U;
+            if (y >= 160U && y < 166U && x >= 24U && x < 376U && (((x - 24U) % 12U) < 7U)) return 0U;
+            if (y >= 228U && y < 244U && x >= 24U && x < 364U) return 0U;
+            return 1U;
+        }
+
+        default:
+            return 0U;
+    }
+}
+
+static uint8_t ssd1683_dbg_spi_read_byte(void) {
+    uint8_t value = 0U;
+    for (uint8_t i = 0; i < 8U; i++) {
+        gpio_write(GPIO_EPD_CLK, 0);
+        gpio_write(GPIO_EPD_CLK, 1);
+        value = (uint8_t)((value << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+    }
+    return value;
+}
+
+static void ssd1683_dbg_read_cmd(uint8_t cmd, uint8_t *buf, uint16_t len) {
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(cmd);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    for (uint16_t i = 0; i < len; i++) {
+        buf[i] = ssd1683_dbg_spi_read_byte();
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+}
+
+static void dbg_stream_pattern(uint8_t pat, uint8_t plane, bool red_bw_bit_zero) {
+    if (plane == 0U) {
+        epd_hw_start_dtm1();
+    } else {
+        epd_hw_start_dtm2();
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                uint8_t v;
+                if (plane == 0U) {
+                    // 0x24: Black=0, White=1, Red=(red_bw_bit_zero ? 0 : 1)
+                    if (c == 1U) v = 0U;
+                    else if (c == 2U) v = red_bw_bit_zero ? 0U : 1U;
+                    else v = 1U;
+                } else {
+                    // 0x26: Red=1, Non-red=0
+                    v = (c == 2U) ? 1U : 0U;
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void dbg_stream_pattern_bw(uint8_t pat, bool is_old_plane) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old();
+    } else {
+        epd_hw_start_bw_new();
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                // B&W RAM: 0=Black, 1=White
+                uint8_t v = (c == 1U) ? 0U : 1U;
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
+    if (!cfg || len < 240U || epd_is_busy()) {
+        return false;
+    }
+
+    uint8_t flags      = cfg[0];
+    uint8_t pat        = cfg[1];
+    uint8_t border_val = cfg[2];
+    uint8_t ctrl1_val  = cfg[3];
+    uint8_t timeout_s  = cfg[4] ? cfg[4] : (uint8_t)EPD_REFRESH_TIMEOUT_S;
+    uint8_t old_pat    = cfg[5];
+    if (timeout_s < 5U) timeout_s = 5U;
+    if (timeout_s > 60U) timeout_s = 60U;
+
+    bool bw_mode          = (flags & 0x01U) != 0U;
+    bool override_volt    = (flags & 0x02U) != 0U;
+    bool use_otp_full     = (flags & 0x04U) != 0U;
+    bool set_border       = (flags & 0x08U) != 0U;
+    bool red_bw_bit_zero  = (flags & 0x10U) != 0U;
+    bool use_compiled     = (flags & 0x20U) != 0U;
+    bool partial_diff     = (flags & 0x40U) != 0U;
+
+    s_refresh_min_ticks = use_otp_full ? (10UL * 32000UL) : 6400UL;
+    s_refresh_timeout_ticks = (uint32_t)timeout_s * 32000UL;
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    if (use_compiled) {
+        epd_hw_init_panel(EPD_REFRESH_FAST_BWR, &epd_temperature);
+    } else if (use_otp_full) {
+        epd_hw_init_panel(EPD_REFRESH_FULL_BWR, &epd_temperature);
+        if (set_border) {
+            EPD_WriteCmd(0x3C);
+            EPD_WriteData(border_val);
+        }
+        if (ctrl1_val != 0U) {
+            EPD_WriteCmd(0x21);
+            EPD_WriteData(ctrl1_val);
+            EPD_WriteData(0x80);
+        }
+    } else {
+        // Initialize SSD1683 identically to epd_hw_init_panel(), loading OTP voltages first
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(200);
+
+        EPD_WriteCmd(0x12);
+        EPD_CheckStatus(200);
+
+        EPD_WriteCmd(0x01);
+        EPD_WriteData(0x2B);
+        EPD_WriteData(0x01);
+        EPD_WriteData(0x00);
+
+        EPD_WriteCmd(0x11);
+        EPD_WriteData(0x03);
+
+        EPD_WriteCmd(0x44);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x31);
+
+        EPD_WriteCmd(0x45);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x2B);
+        EPD_WriteData(0x01);
+
+        EPD_WriteCmd(0x3C);
+        EPD_WriteData(set_border ? border_val : (partial_diff ? 0x80 : 0x05));
+
+        EPD_WriteCmd(0x21);
+        EPD_WriteData(ctrl1_val);
+        EPD_WriteData(0x80);
+
+        EPD_WriteCmd(0x18);
+        EPD_WriteData(0x80);
+
+        EPD_WriteCmd(0x22);
+        EPD_WriteData(0xB1);
+        EPD_WriteCmd(0x20);
+        EPD_CheckStatus(200);
+
+        EPD_WriteCmd(0x1B);
+        uint8_t raw_temp = EPD_SPI_read();
+        EPD_SPI_read();
+        if (raw_temp > 0 && raw_temp <= 80) {
+            epd_temperature = raw_temp;
+        }
+
+        // Write custom 227-byte waveform LUT
+        EPD_WriteCmdBuf(0x32, &cfg[7], 227);
+        if (override_volt) {
+            EPD_WriteCmd(0x3F);
+            EPD_WriteData(cfg[234]);
+            EPD_WriteCmd(0x03);
+            EPD_WriteData(cfg[235]);
+            EPD_WriteCmd(0x04);
+            EPD_WriteData(cfg[236]);
+            EPD_WriteData(cfg[237]);
+            EPD_WriteData(cfg[238]);
+            EPD_WriteCmd(0x2C);
+            EPD_WriteData(cfg[239]);
+        }
+    }
+
+    if (partial_diff) {
+        dbg_stream_pattern_bw(old_pat, true);
+        dbg_stream_pattern_bw(pat, false);
+    } else {
+        dbg_stream_pattern(pat, 0U, red_bw_bit_zero);
+        dbg_stream_pattern(pat, 1U, red_bw_bit_zero);
+    }
+
+    if (use_compiled) {
+        epd_hw_trigger_refresh(EPD_REFRESH_FAST_BWR, &epd_temperature);
+    } else if (use_otp_full) {
+        epd_hw_trigger_refresh(EPD_REFRESH_FULL_BWR, &epd_temperature);
+    } else {
+        EPD_WriteCmd(0x22);
+        EPD_WriteData((bw_mode || partial_diff) ? 0xCF : 0xC7);
+        EPD_WriteCmd(0x20);
+        uint32_t t0 = (uint32_t)clock_time();
+        while (!EPD_IS_BUSY() && !clock_time_exceed(t0, 100000UL)) {
+            epd_delay_ms(1);
+        }
+    }
+
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+    s_prev_bw_valid = false;
+    return true;
+}
+
+uint16_t epd_debug_ssd1683_read_otp(uint8_t *out, uint16_t max_len) {
+    if (!out || max_len < 24U || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(200);
+
+    EPD_WriteCmd(0x12);
+    EPD_CheckStatus(200);
+
+    EPD_WriteCmd(0x18);
+    EPD_WriteData(0x80);
+
+    EPD_WriteCmd(0x22);
+    EPD_WriteData(0xB1);
+    EPD_WriteCmd(0x20);
+    EPD_CheckStatus(200);
+
+    // [0..1]   0x1B temperature (2B)
+    // [2]      0x2F status (1B)
+    // [3..13]  0x2D OTP display option (11B)
+    // [14..23] 0x2E User ID (10B)
+    ssd1683_dbg_read_cmd(0x1B, &out[0], 2U);
+    ssd1683_dbg_read_cmd(0x2F, &out[2], 1U);
+    ssd1683_dbg_read_cmd(0x2D, &out[3], 11U);
+    ssd1683_dbg_read_cmd(0x2E, &out[14], 10U);
+
+    if (out[0] > 0 && out[0] <= 80) {
+        epd_temperature = out[0];
+    }
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return 24U;
+}
+#endif // DEBUG_PROTO && defined(EPD_CTRL_SSD1683)
