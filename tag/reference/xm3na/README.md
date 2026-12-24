@@ -9,6 +9,7 @@ This document provides a technical reverse engineering, flash dump verification,
   * [`pcb-front-closeup.jpg`](./pcb-front-closeup.jpg) — Close-up component-side PCB view (`HS_EL5102_6M_61_02 2034`, `TLSR8359F512ET32`, `FM11NC08I`, `TXD`/`RXD` vias, RGB LED, boost circuit, 24-pin FPC)
   * [`pcb-front-1.jpg`](./pcb-front-1.jpg), [`pcb-front-2.jpg`](./pcb-front-2.jpg) — Full PCB front views
   * [`pcb-back.jpg`](./pcb-back.jpg) — Battery compartment back cover showing exposed 2×4 test pads (`SWS`, `RXD`, `VCC`, `TXD`, `NRST`, `GND`) and NFC coil trace
+  * [`two-variants.jpg`](./two-variants.jpg) — Side-by-side comparison of the two 2.66" `SSD1680` display variants (`YS4266JS064` / FPC `60105-00474` on top vs `DEPG0266RWS800F1HPH0` on bottom)
 * **Dump File Size:** `524,288 bytes` (`0x080000` — Exact 512 KB internal SPI NOR flash capacity)
 * **Target Hardware:** **Hanshow Stellar-XM3N@ (`E31A`)** (`tag/Makefile` target: `xm3na`, board macro: `BOARD_HANSHOW_E31A`, `DEV_NAME`: `TLSR-OEPL-XM3Na`; 2.66" BWR; model decoding: `XM` = 2.66", `3` = 3-color BWR, `N` = NFC / TLSR8359, `@` = RGB LED, `E31` = platform, `A` = no reed switch; PCB marking **`HS_EL5102_6M_61_02 2034`**)
 * **Silicon Platform:** Telink **`TLSR8359F512ET32`** (QFN32, marking `TLSR8359 / F512ET32 / ZHN2023 / EEA055`; 32-bit TC32 RISC Core @ 16 MHz / 24 MHz, 64 KB SRAM, 512 KB Internal SPI NOR Flash, 2.4 GHz RF Transceiver)
@@ -235,6 +236,21 @@ A notable architectural feature of this Hanshow firmware is that **the entire EP
   * `0x3F450` / `0x3F478`: `[7, 8, 0xFF]` & `[9, 10, 0xFF]` (Set RAM counters `0x4E = 0x01`, `0x4F = 0x0127` [`295`], stream `5,624` bytes from `0x84E800` to `0x24` [B/W] and `0x26` [Red])
   * `0x3F4A0`: `[11, 5, 12, 13, 16, 14, 15, 0xFF]` (Display Update Control `0x22 -> 0xC7` + Master Activation `0x20`, wait `100 ms` + `PA1` BUSY, Deep Sleep `0x10 -> 0x01`, float EPD GPIOs for sleep).
 
+#### 6.1.1 Two Display Panel Variants (`DEPG0266RWS800F1HPH0` vs `YS4266JS064`) & Noise Fix
+
+Two 2.66" 296×152 BWR display variants exist on the `HS_EL5102_6M_61_02` PCB (shown side-by-side in [`two-variants.jpg`](./two-variants.jpg)). Both use the **same Solomon Systech `SSD1680` controller**, GPIO pinout, `PA1` Active-HIGH `BUSY`, and `PB7` Active-LOW power gate, but differ in factory OTP programming:
+
+| Property | Variant 1 — Majority (bottom in [`two-variants.jpg`](./two-variants.jpg)) | Variant 2 — Top in [`two-variants.jpg`](./two-variants.jpg) |
+| :--- | :--- | :--- |
+| **Panel Marking / Visuals** | `DEPG0266RWS800F1HPH0` (DKE) | `YS4266JS064` (`SPPOTM1`), FPC silkscreen `60105-00474`, circular `+` glass fiducials, black CoG overcoat |
+| **Stock Overlay Panel ID (`0x3F005` / `0x3F001`)** | `0x44054A40` / `0x41` (`stock.bin`) | `0x44054A80` / `0x43` (`variant2_partial_dump.bin`) |
+| **Controller / Bus / Polarity** | `SSD1680`, `PA1` Active-HIGH `BUSY`, `PB7` Active-LOW `PWR_EN` | `SSD1680`, `PA1` Active-HIGH `BUSY`, `PB7` Active-LOW `PWR_EN` |
+| **OTP Defaults (`0x01`, `0x44`, `0x45`)** | Programmed in OTP (`X = 0x01..0x13`, `Y = 0x0127..0x0000`) | **`0x01` & `0x44` not programmed in OTP** (`0x44` remains at POR `0x00..0x15`, 22 B/row) |
+| **Stock Overlay `vt[6]` (`0x3D9A0`)** | Omits `0x01`, `0x11`, `0x44`, `0x45`; relies on OTP | Explicitly sends `0x01` (`0x27, 0x01, 0x00` — MUX = 296), `0x11` (`0x01`), `0x44` (`0x01, 0x13` — 19 B/row), `0x45` (`0x27, 0x01, 0x00, 0x00`), and `0x18` (`0x80`) |
+
+* **Why Variant 2 rendered random noise:** Previously, [`epd_ssd1680.c`](../../src/epd/epd_ssd1680.c) only wrote `0x11` and `0x45` and omitted `0x01` and `0x44`. On `YS4266JS064`, leaving `0x44` at its `SSD1680` power-on default (`0x00..0x15` = 22 bytes/row = 176 px instead of 19 bytes/row = 152 px) caused 5,624-byte (`296 × 19`) frame writes to shear every row by 24 pixels and leave the tail of RAM filled with uninitialized power-on SRAM noise.
+* **Unified fix:** [`epd_ssd1680.c`](../../src/epd/epd_ssd1680.c) now explicitly writes `0x01` (`0x27, 0x01, 0x00`), `0x11` (`0x03`), `0x44` (`0x01, 0x13`), and `0x45` (`0x00, 0x00, 0x27, 0x01`) after OTP load (`0x22 0xB1` + `0x20`), so a single `xm3na` firmware build drives both variants cleanly with identical orientation.
+
 ### 6.2 `FM11NC08I` Dual-Interface NFC Tag (`0x1BF4C` – `0x1C850`)
 
 Unlike BLOZI (`200 kHz` HW I2C), Hanshow drives `FM11NC08I` via **software bit-banged I2C** on `GPIO_PC0` (`SDA`) and `GPIO_PC1` (`SCL`) while gating `GPIO_PC6` (`NFC_CS`) LOW (`0x1C2B4`) and monitoring `GPIO_PC4` (`NFC_IRQ`) as a deep-sleep wake source (`0x1C230`–`0x1C288`):
@@ -259,7 +275,7 @@ Unlike BLOZI (`200 kHz` HW I2C), Hanshow drives `FM11NC08I` via **software bit-b
 ### 8.1 Porting Considerations for Hanshow Stellar-XM3N@ (`E31A`) (`HS_EL5102_6M_61_02`)
 
 1. **Pre-Flash MAC & Crystal Calibration Required:** Because **`0x76000` and `0x77000` are blank (`0xFF`)** in this dump, you must write a 6-byte MAC at **`0x76000`** (for example, derived from the tag's `40 4A A5 54` RF ID or a Telink `A4:C1:38:xx:xx:xx` address) before or alongside flashing `oepl-tlsr` (`xm3na`).
-2. **Display Selection & Power Gate:** [`../../src/board_config.h`](../../src/board_config.h) configures `BOARD_HANSHOW_E31A` (`xm3na`) for a **$296 \times 152$ (`2.66"`) BWR `SSD1680`** panel (`PA1` BUSY active HIGH, **`PB7` active-LOW EPD power gate** verified via overlay `vt[0]/vt[14]` at `0x3D32C`/`0x3D35C` and hardware testing, `PD4` RST, `PD7` DC, `PB4` CS, `PB5` CLK, `PB6` MOSI).
+2. **Display Selection & Power Gate:** [`../../src/board_config.h`](../../src/board_config.h) configures `BOARD_HANSHOW_E31A` (`xm3na`) for a **$296 \times 152$ (`2.66"`) BWR `SSD1680`** panel (`PA1` BUSY active HIGH, **`PB7` active-LOW EPD power gate** verified via overlay `vt[0]/vt[14]` at `0x3D32C`/`0x3D35C` and hardware testing, `PD4` RST, `PD7` DC, `PB4` CS, `PB5` CLK, `PB6` MOSI). [`../../src/epd/epd_ssd1680.c`](../../src/epd/epd_ssd1680.c) explicitly writes `0x01`/`0x44`/`0x45` after OTP load so both `DEPG0266RWS800F1HPH0` and `YS4266JS064` panel variants work with the same `xm3na` target.
 3. **`SWS` / `LED_B` Conflict (`GPIO_PA7`):** Avoid driving `GPIO_PA7` permanently LOW early in `main()`, as keeping `PA7` pushed LOW can interfere with SWire recovery without a clean reset pulse (`NRST` or power cycle).
 
 ### 8.2 Verified Board Definition (`BOARD_HANSHOW_E31A` — see [`../../src/board_config.h`](../../src/board_config.h))

@@ -10,18 +10,20 @@ This document provides a comprehensive technical reverse engineering, flash dump
   * [`pcb-2-boost-fpc.jpg`](./pcb-2-boost-fpc.jpg) — Bottom EPD boost converter (`L3`, `Q1`, `R47`, `D2`/`D3`/`D6`) & 24-pin ZIF FPC connector close-up
   * [`pcb-3-p6-nfc-flash.jpg`](./pcb-3-p6-nfc-flash.jpg) — `P6` 2×4 programming header (`GND`, `SWS`, `3V3`), `U1` (`FM11NC08I`), and `U5` (`GD25Q16EQ`)
   * [`pcb-4-soc-rf-flash.jpg`](./pcb-4-soc-rf-flash.jpg) — `U2` (`TLSR8359F512ET32`), `Y2` (`24.000 MHz`), RF matching network, and `U5` (`GD25Q16EQ`)
-* **Related Datasheets:** [`GDEW075Z08.pdf`](../GDEW075Z08.pdf), [`GDEY075Z08.pdf`](../GDEY075Z08.pdf)
+* **Related Datasheets:**
+  * [`GDEY075Z08.pdf`](./GDEY075Z08.pdf) — Good Display `GDEY075Z08` (`UC8179`, Rev 1.0, 2020-08-10) — **`Endor-0750-NFC`** variant
+  * [`GDEW075Z08.pdf`](./GDEW075Z08.pdf) — Good Display `GDEW075Z08` (`GD7965`, Rev 2.1, 2019-08-08) — **`Endor-0750`** (non-NFC) variant
 * **Dump File Size:** `524,288 bytes` (`0x080000` — Exact 512 KB internal SPI NOR flash capacity)
 * **Target Hardware:** **BLOZI Endor 7.5" (`Endor-0750` / `Endor-0750-NFC`)** (`tag/Makefile` targets: `endor0750` [`BOARD_ENDOR_0750`, `DEV_NAME`: `TLSR-OEPL-Endor0750`] and `endor0750-nfc` [`BOARD_ENDOR_0750_NFC`, `DEV_NAME`: `TLSR-OEPL-Endor0750-NFC`]; Commercial S/N series `BZ4542110750RA...`; PCB silkscreen `Endor Telink0750 2021-0816 change:D9`)
 
 > [!NOTE]
 > **Hardware Variant Distinction (`Endor-0750` vs `Endor-0750-NFC`):**
-> This `stock.bin` dump and PCB photo set are from the NFC-populated **`Endor-0750-NFC`** variant (`U1 = FM11NC08I` populated, `UC8179` / `GD7965` controller using 2-byte CDI `0x50 -> 0x20, 0x07`). The non-NFC **`Endor-0750`** variant shares the same PCB/GPIO pinout and `GD25Q16EQ` external flash, but uses an `IL0371`/`EK79655`-family controller revision with 1-byte CDI (`0x50 -> 0x87`). See [`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md) for controller differences and LUT tuning.
+> This `stock.bin` dump and PCB photo set are from the NFC-populated **`Endor-0750-NFC`** variant (`U1 = FM11NC08I` populated), which uses the **`GDEY075Z08`** panel ([`GDEY075Z08.pdf`](./GDEY075Z08.pdf), `UC8179` controller with 2-byte CDI `0x50 -> 0x20, 0x07`, 4-bit `0x30` PLL, and 60-byte KWR LUTs). The non-NFC **`Endor-0750`** variant shares the same PCB/GPIO pinout and `GD25Q16EQ` external flash and uses the **`GDEW075Z08`**-series panel ([`GDEW075Z08.pdf`](./GDEW075Z08.pdf), `GD7965` datasheet). Note that while `GDEW075Z08.pdf` (Rev 2.1) documents the 2-byte CDI register interface, live `0x70` (`REV = FF FF 13 00 00 00 00`) and `0xA2` (`ROTP`) dumps from tested non-NFC `Endor-0750` hardware show an `IL0371`/`EK79655`-family 1-byte-CDI controller revision (`0x50 -> 0x87`, `M/N` `0x30` PLL, `42 B` `0x23`/`0x24` LUTs, and a `0x02` `POF` washout quirk). See [`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md) for controller differences and LUT tuning.
 
 * **Silicon Platform (`U2`):** Telink **`TLSR8359F512ET32`** (QFN32 $5 \times 5\,\text{mm}$, marking `TLSR8359 / F512ET32 / ZHAG2105 / EFN956`; 32-bit TC32 RISC Core @ 24 MHz, 64 KB SRAM, 512 KB Internal SPI NOR Flash, 2.4 GHz RF Transceiver)
 * **External Storage (`U5`):** GigaDevice **`GD25Q16EQ`** (USON8, **16 Mbit / 2 MB** external SPI NOR flash over Hardware SPI `PB5`/`PB6`/`PB7`/`PD7`)
 * **NFC Subsystem (`U1`):** Fudan Micro **`FM11NC08I`** (QFN16, ISO/IEC 14443-A dual-interface NFC tag / I2C FIFO transceiver @ `0x57` / `0xAE`, default NDEF URI `"http://www.huawei.com"` for Huawei CloudCampus / AP ESL ecosystem)
-* **Display Panel:** **7.5" $800 \times 480$ Black/White/Red (BWR)** E-Paper Display (`FPC-C001 20.08.20 HB`, **`UC8179`** / `GD7965`-class controller with `0.47 Ω` `RESE` resistor `R47`)
+* **Display Panel:** **7.5" $800 \times 480$ Black/White/Red (BWR)** E-Paper Display — **`GDEY075Z08`** (`UC8179`, `FPC-C001 20.08.20 HB`) on `Endor-0750-NFC`; **`GDEW075Z08`**-series on non-NFC `Endor-0750` (`0.47 Ω` `RESE` resistor `R47`)
 * **Factory Telink IEEE MAC Address:** **`A4:C1:38:D8:B4:DC`** (OUI `A4:C1:38`: Telink Semiconductor, stored at `0x076000`)
 * **BLOZI Provisioned ESL Device ID:** **`0083902548`** (`83902548` / `0x050040D4`, stored as 5-byte BCD at `0x07F000`: `48 25 90 83 00`)
 * **Stock Wireless Protocol:** Proprietary Telink **2.4 GHz GFSK Private Mode** (`250 kbps` control/discovery & `500 kbps` data transfer, sync word `"SxVT"`, 10×4 hopping channels across `2402.0–2480.0 MHz`)
@@ -199,7 +201,7 @@ Inspecting the four high-resolution PCB photographs establishes the complete boa
 | **`P6`** | 2×4 SMD Test Pads | `1`, `2`, `7`, `8` (Pin 1 square) | Unpopulated programming/debug array: Pin 1 = **`GND`**, Pin 3 = **`SWS`** (`PA7`), Pin 5 = **`3V3`** |
 | **`F16`–`F20`** | Circular Test Pads | `F16`, `F17`, `F19` (near `U2`); `F18`, `F20` (near `L3`) | Factory test points |
 | **`PWR1`, `PWR3`** | 2-Pin Horizontal JST | `+` / `-` polarity silkscreen, `C8` | Dual parallel 3.0 V primary lithium battery pack headers |
-| **`FPC` Conn.** | 24-Pin ZIF Flip-Lock | Flex: `FPC-C001` / `20.08.20` / `HB` | 0.5 mm pitch bottom-contact ZIF connector for 7.5" $800 \times 480$ BWR `UC8179` EPD |
+| **`FPC` Conn.** | 24-Pin ZIF Flip-Lock | Flex: `FPC-C001` / `20.08.20` / `HB` | 0.5 mm pitch bottom-contact ZIF connector for 7.5" $800 \times 480$ BWR EPD (`GDEY075Z08` / `UC8179` on NFC variant; `GDEW075Z08`-series on non-NFC variant) |
 | **`L3`, `Q1`, `R47`** | Boost Converter | `L3` inductor, `Q1` (`K30...` SOT-23 NMOS), `R47` (`0.47 Ω`), `01E`/`310` | `UC8179` external inductive boost switch stage (`RESE = 0.47 Ω` current sense; `R6`, `R4`, `C43`, `C46` DNP) |
 | **`D2`, `D3`, `D6`** | SOD-323 / SOD-523 | `053N` (× 3) | Three `MBR0530`-class Schottky barrier diodes forming `UC8179` charge-pump high-voltage rails (`VGH`/`VGL`/`PREVGH`/`PREVGL`) with MLCCs `C13`, `C36`–`C41`, `C44`, `C45`, `C64` |
 | **RGB LED + `R3/R5/R10`** | Reverse/Back-side LED | `R3`, `R5`, `R10` (below `P6`) | Common-anode RGB status LED driven through three series current-limiting resistors |
@@ -247,7 +249,7 @@ Every GPIO pin below was extracted directly from the `stock.bin` register/driver
 
 ### 6.1 `UC8179` 7.5" $800 \times 480$ BWR EPD Driver (`0x5DF4` – `0x652E`)
 
-Unlike Hanshow `Stellar` tags that use hardware SPI for the EPD, **`Endor Telink0750` reserves the hardware SPI peripheral for `GD25Q16EQ` (`U5`) and drives the `UC8179` EPD via a dedicated bit-banged SPI routine** (`0x5E1C` for commands, `0x5ED4` for data):
+Unlike Hanshow `Stellar` tags that use hardware SPI for the EPD, **`Endor Telink0750` reserves the hardware SPI peripheral for `GD25Q16EQ` (`U5`) and drives the `UC8179` EPD via a dedicated bit-banged SPI routine** (`0x5E1C` for commands, `0x5ED4` for data). The disassembled `stock.bin` driver below targets the NFC variant's **`GDEY075Z08`** (`UC8179`) panel; see [`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md) for the non-NFC **`GDEW075Z08`**-series 1-byte-CDI controller differences:
 * **Display Initialization & Refresh Sequence (`0x5F4C`, `0x5F6C`, `0x5FAC`, `0x64E8`):**
   1. Hardware Reset (`GPIO_PC5` LOW 10 ms $\rightarrow$ HIGH 10 ms via `0x5EA4`).
   2. Panel Setting (`0x00` $\rightarrow$ `0x0F`): Enables LUT from OTP, $800 \times 480$ BWR 3-color mode (`0x5F4C`).
@@ -347,7 +349,7 @@ Before entering deep sleep with 32 KB retention (`0x6BA4`), the firmware shuts d
 /**********************************************************************
  * Board Configuration: BLOZI Endor 7.5" ESL (Endor Telink0750 D9)
  * Silicon Platform:    Telink TLSR8359F512ET32 (QFN32, 512 KB Flash)
- * Display Panel:       7.5" 800x480 BWR (FPC-C001 / UC8179)
+ * Display Panel:       7.5" 800x480 BWR (GDEY075Z08 / UC8179 on NFC; GDEW075Z08-series on non-NFC)
  **********************************************************************/
 #ifndef BOARD_ENDOR_0750_H_
 #define BOARD_ENDOR_0750_H_

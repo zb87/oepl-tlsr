@@ -139,6 +139,7 @@ Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel ma
 ## Tips & Troubleshooting
 
 - **`endor0750` vs `endor0750-nfc`:** Both target the 7.5" 800×480 UC8179 display (`hwType 0x36`), but differ in `EPD_UC8179_LEGACY_1B_CDI` (non-NFC legacy 1-byte CDI vs NFC 2-byte CDI). If colors appear inverted or washed out, try the other variant.
+- **`xm3na` display variants (`DEPG0266RWS800F1HPH0` vs `YS4266JS064`):** Both 2.66" panels use `SSD1680`, but `YS4266JS064` leaves `0x01` (MUX) and `0x44` (RAM X window) unprogrammed in OTP and renders random noise if they are omitted. `src/epd/epd_ssd1680.c` explicitly writes both registers so a single `xm3na` build drives both variants; see [`reference/xm3na/README.md`](reference/xm3na/README.md).
 - **Blue LED shares `PA7` (SWS) on Hanshow boards:** Leave `PA7` in `AS_SWIRE` default mode when not flashing; avoid holding the programmer connected during normal low-power measurements.
 - **`DEBUG=1` on Endor boards:** `PB1` drives `EPD_CLK` on `endor0420` and `endor0750*`, so `DEBUG=1` automatically routes logs over **1-wire SWS Printf** instead of UART TX.
 - **Keep factory calibration sectors:** Never run a full-chip erase without backing up `0x76000`–`0x77FFF`. Missing XTAL trim can shift the 2.4 GHz carrier off-channel and prevent AP check-ins.

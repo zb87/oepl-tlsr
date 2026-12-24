@@ -55,9 +55,9 @@ static const uint8_t kSsd1680LutPartialBw[159] = {
 };
 
 static void ssd1680_set_cursor_origin(void) {
-    // Stock HS_EL5102_6M_61_02 OTP uses X window 0x01..0x13 and Y window 0x0127..0x0000
-    // (Y decrement), which mirrors the 296-pixel axis left-right. epd_hw_init_panel()
-    // overrides 0x11/0x45 to Y increment (0..295), so reset cursor to (1, 0).
+    // epd_hw_init_panel() explicitly configures 0x01/0x11/0x44/0x45 (X=0x01..0x13,
+    // Y=0..295, Y-increment) for both DEPG0266RWS800F1HPH0 and YS4266JS064 variants,
+    // overriding the stock Y-decrement OTP window, so reset cursor to (0x01, 0x0000).
     EPD_WriteCmd(0x4E);
     EPD_WriteData(0x01);
     EPD_WriteCmd(0x4F);
@@ -100,9 +100,21 @@ void epd_hw_init_panel(epd_refresh_mode_t mode, uint8_t *temp_out) {
     EPD_WriteCmd(0x20);
     EPD_CheckStatus(200);
 
-    // Override OTP Y-decrement (295..0) to Y-increment (0..295) to fix left-right mirroring
+    // Explicitly configure MUX (0x01) and RAM X/Y windows (0x44/0x45) with Y-increment (0..295):
+    // - Variant 1 (DEPG0266RWS800F1HPH0) burns 0x01/0x44/0x45 (Y-decrement) in OTP.
+    // - Variant 2 (YS4266JS064, FPC 60105-00474) leaves 0x01/0x44 unprogrammed in OTP
+    //   (POR 0x44 = 0x00..0x15, 22 B/row), causing 19 B/row writes to shear into noise.
+    EPD_WriteCmd(0x01);
+    EPD_WriteData(0x27);
+    EPD_WriteData(0x01);
+    EPD_WriteData(0x00);
+
     EPD_WriteCmd(0x11);
     EPD_WriteData(0x03);
+
+    EPD_WriteCmd(0x44);
+    EPD_WriteData(0x01);
+    EPD_WriteData(0x13);
 
     EPD_WriteCmd(0x45);
     EPD_WriteData(0x00);
