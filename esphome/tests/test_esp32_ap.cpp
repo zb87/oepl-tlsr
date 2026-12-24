@@ -1532,6 +1532,227 @@ static void test_auto_channel_selection() {
     printf("PASS: test_auto_channel_selection\n");
 }
 
+static void test_debug_protocol_and_tag_return() {
+    assert(std::system("mkdir -p /tmp/oepl_test_dbg && rm -f /tmp/oepl_test_dbg/*") == 0);
+    g_esp_to_tlsr.clear();
+    g_tlsr_to_esp.clear();
+    g_rf_air_tx.clear();
+    g_sim_ms = 3000;
+    g_tlsr_baud = V2_HANDSHAKE_BAUD;
+    g_esp_baud = V2_HANDSHAKE_BAUD;
+
+    const uint8_t self_mac[8] = {0x01, 0x02, 0x03, 0xFE, 0xFF, 0xDD, 0xBB, 0x01};
+    const uint8_t tag_mac[8]  = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33};
+    oepl_mac_init(self_mac, 27, 10);
+
+    oepl_ap::TagDB db("/tmp/oepl_test_dbg");
+    {
+        auto c = db.get_config();
+        c.channel = 27;
+        db.set_config(c);
+    }
+    struct oepl_avail_data_req adr{};
+    adr.hwType = 0x63;
+    adr.batteryMv = 3050;
+    assert(db.upsert_from_checkin(tag_mac, adr, -62, 120, 1700000000, false, nullptr));
+
+    uint8_t fake_md5[16] = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF};
+    assert(db.queue_pending_file(tag_mac, 0x0102030405060708ULL, fake_md5, 100,
+                                 DATATYPE_IMG_G5, 1, 10, "/tmp/oepl_test_dbg/img.raw", "{}"));
+    assert(db.mark_xfer_complete(tag_mac, 0x0102030405060708ULL, 1700000010));
+    oepl_ap::TagRecord before;
+    assert(db.get_tag(tag_mac, &before));
+    assert(before.update_count == 1 && before.update_last == 1700000010);
+
+    std::vector<std::string> ws_returns;
+    oepl_ap::V2HostHal hal;
+    hal.uart_write = [](const uint8_t *d, size_t n) {
+        for (size_t i = 0; i < n; i++) g_esp_to_tlsr.push_back({d[i], g_esp_baud});
+    };
+    hal.uart_read = [](uint8_t *out, size_t max_len) -> size_t {
+        size_t n = 0;
+        while (n < max_len && !g_tlsr_to_esp.empty() && g_tlsr_to_esp.front().second == g_esp_baud) {
+            out[n++] = g_tlsr_to_esp.front().first;
+            g_tlsr_to_esp.pop_front();
+        }
+        return n;
+    };
+    hal.uart_set_baud = [](uint32_t b) { g_esp_baud = b; };
+    hal.uart_flush_rx = []() { g_tlsr_to_esp.clear(); };
+    hal.set_radio_power = [](bool) {};
+    hal.millis = []() -> uint32_t { return g_sim_ms; };
+    hal.epoch_sec = []() -> uint32_t { return 1700000000u + (g_sim_ms / 1000u); };
+    hal.on_tag_return_json = [&](const std::string &j) { ws_returns.push_back(j); };
+
+    oepl_ap::V2Transport esp(db, hal);
+    esp.start();
+    pump_loopback(esp, 40, 2);
+    assert(esp.is_online());
+    esp.allow_add(tag_mac);
+    pump_loopback(esp, 20, 2);
+
+    auto send_adr_tag = [&]() {
+        uint8_t pkt[sizeof(struct oepl_mac_frame_bcast) + 1 + sizeof(struct oepl_avail_data_req)]{};
+        auto *bh = reinterpret_cast<struct oepl_mac_frame_bcast *>(pkt);
+        bh->fcs.frameType = OEPL_FRAME_TYPE_DATA;
+        bh->fcs.destAddrType = OEPL_ADDR_MODE_SHORT;
+        bh->fcs.srcAddrType = OEPL_ADDR_MODE_LONG;
+        bh->dstPan = 0xFFFF;
+        bh->dstAddr = 0xFFFF;
+        bh->srcPan = OEPL_PROTO_PAN_ID;
+        std::memcpy(bh->src, tag_mac, 8);
+        pkt[sizeof(*bh)] = PKT_AVAIL_DATA_REQ;
+        auto *a = reinterpret_cast<struct oepl_avail_data_req *>(pkt + sizeof(*bh) + 1);
+        a->hwType = 0x63;
+        oepl_add_crc(a, sizeof(*a));
+        oepl_mac_on_rf_rx(pkt, sizeof(pkt), -60, 130);
+    };
+    auto send_xfc_tag = [&]() {
+        uint8_t xfc[sizeof(struct oepl_mac_frame_normal) + 1]{};
+        auto *nh = reinterpret_cast<struct oepl_mac_frame_normal *>(xfc);
+        nh->fcs.frameType = OEPL_FRAME_TYPE_DATA;
+        nh->fcs.panIdCompressed = 1;
+        nh->fcs.destAddrType = OEPL_ADDR_MODE_LONG;
+        nh->fcs.srcAddrType = OEPL_ADDR_MODE_LONG;
+        nh->pan = OEPL_PROTO_PAN_ID;
+        std::memcpy(nh->dst, self_mac, 8);
+        std::memcpy(nh->src, tag_mac, 8);
+        xfc[sizeof(*nh)] = PKT_XFER_COMPLETE;
+        oepl_mac_on_rf_rx(xfc, sizeof(xfc), -60, 130);
+    };
+    auto send_trd = [&](uint64_t ver, uint8_t part_id, uint8_t dtype, const uint8_t *data, size_t dlen) {
+        uint8_t pkt[sizeof(struct oepl_mac_frame_bcast) + 1 + sizeof(struct oepl_tag_return_data)]{};
+        auto *bh = reinterpret_cast<struct oepl_mac_frame_bcast *>(pkt);
+        bh->fcs.frameType = OEPL_FRAME_TYPE_DATA;
+        bh->fcs.destAddrType = OEPL_ADDR_MODE_SHORT;
+        bh->fcs.srcAddrType = OEPL_ADDR_MODE_LONG;
+        bh->dstPan = 0xFFFF;
+        bh->dstAddr = 0xFFFF;
+        bh->srcPan = OEPL_PROTO_PAN_ID;
+        std::memcpy(bh->src, tag_mac, 8);
+        pkt[sizeof(*bh)] = PKT_TAG_RETURN_DATA;
+        auto *trd = reinterpret_cast<struct oepl_tag_return_data *>(pkt + sizeof(*bh) + 1);
+        trd->partId = part_id;
+        trd->dataVer = ver;
+        trd->dataType = dtype;
+        if (dlen > 0) std::memcpy(trd->data, data, dlen);
+        const size_t trd_len = OEPL_TAG_RETURN_HDR_SIZE + dlen;
+        oepl_add_crc(trd, trd_len);
+        oepl_mac_on_rf_rx(pkt, static_cast<uint8_t>(sizeof(*bh) + 1 + trd_len), -57, 145);
+    };
+
+    // 1. 0-byte debug command (PING) with 2s nextCheckIn override
+    uint64_t ver0 = 0;
+    assert(db.queue_pending_debug(tag_mac, DEBUG_OP_PING, 0, 5, 0x8002, nullptr, 0, nullptr, "", &ver0));
+    assert(ver0 != 0);
+    pump_loopback(esp, 20, 2);
+    g_rf_air_tx.clear();
+    send_adr_tag();
+    assert(g_rf_air_tx.size() == 1);
+    const auto *info0 = reinterpret_cast<const struct oepl_avail_data_info *>(
+        g_rf_air_tx[0].data() + sizeof(struct oepl_mac_frame_normal) + 1);
+    assert(info0->dataType == DATATYPE_DEBUG_DATA && info0->dataTypeArgument == DEBUG_OP_PING);
+    assert(info0->dataSize == 0 && info0->nextCheckIn == 0x8002 && info0->dataVer == ver0);
+    send_xfc_tag();
+    pump_loopback(esp, 20, 2);
+
+    // 2. 500-byte inline debug command
+    std::vector<uint8_t> inline500(500, 0x5A);
+    uint64_t ver1 = 0;
+    assert(db.queue_pending_debug(tag_mac, 0x01, 0, 5, 0, inline500.data(), inline500.size(), nullptr, "", &ver1));
+    pump_loopback(esp, 40, 2);
+    g_rf_air_tx.clear();
+    send_adr_tag();
+    assert(g_rf_air_tx.size() == 1);
+    const auto *info1 = reinterpret_cast<const struct oepl_avail_data_info *>(
+        g_rf_air_tx[0].data() + sizeof(struct oepl_mac_frame_normal) + 1);
+    assert(info1->dataType == DATATYPE_DEBUG_DATA && info1->dataSize == 500 && info1->dataVer == ver1);
+    send_xfc_tag();
+    pump_loopback(esp, 20, 2);
+
+    // 3. 9000-byte PSRAM-backed debug command
+    auto big_buf = std::make_shared<oepl_ap::PsramBuffer>();
+    std::vector<uint8_t> big9000(9000, 0xA5);
+    assert(big_buf->assign(big9000.data(), big9000.size(), true));
+    uint64_t ver2 = 0;
+    assert(db.queue_pending_debug(tag_mac, 0x10, 0, 5, 0x8002, nullptr, big9000.size(), big_buf, "", &ver2));
+    pump_loopback(esp, 80, 2);
+    g_rf_air_tx.clear();
+    send_adr_tag();
+    assert(g_rf_air_tx.size() == 1);
+    const auto *info2 = reinterpret_cast<const struct oepl_avail_data_info *>(
+        g_rf_air_tx[0].data() + sizeof(struct oepl_mac_frame_normal) + 1);
+    assert(info2->dataType == DATATYPE_DEBUG_DATA && info2->dataSize == 9000 && info2->nextCheckIn == 0x8002);
+    send_xfc_tag();
+    pump_loopback(esp, 20, 2);
+
+    // Verify image metadata (md5, update_count, update_last, image_datatype) stayed untouched
+    oepl_ap::TagRecord after;
+    assert(db.get_tag(tag_mac, &after));
+    assert(std::memcmp(after.md5, fake_md5, 16) == 0);
+    assert(after.update_count == 1 && after.update_last == 1700000010);
+    assert(after.image_datatype == DATATYPE_IMG_G5);
+
+    // 4. Multi-chunk PKT_TAG_RETURN_DATA (0x00, 0x01, 0x82) -> ap-radio -> V2Transport -> TagDB
+    const char *c0 = "chunk0-";
+    const char *c1 = "chunk1-";
+    const char *c2 = "end";
+    send_trd(ver1, 0x00, TAG_RET_DEBUG_RESP, reinterpret_cast<const uint8_t *>(c0), std::strlen(c0));
+    pump_loopback(esp, 10, 2);
+    send_trd(ver1, 0x01, TAG_RET_DEBUG_RESP, reinterpret_cast<const uint8_t *>(c1), std::strlen(c1));
+    pump_loopback(esp, 10, 2);
+    send_trd(ver1, static_cast<uint8_t>(0x02 | TAG_RET_PART_FINAL), TAG_RET_DEBUG_RESP,
+             reinterpret_cast<const uint8_t *>(c2), std::strlen(c2));
+    pump_loopback(esp, 10, 2);
+
+    assert(ws_returns.size() == 3);
+    std::string logs_json = db.build_debug_logs_json(tag_mac, 0, 64);
+    cJSON *lroot = cJSON_Parse(logs_json.c_str());
+    assert(lroot != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(lroot, "ok")));
+    assert(cJSON_GetObjectItem(lroot, "latest_id")->valueint == 3);
+    cJSON *larr = cJSON_GetObjectItem(lroot, "logs");
+    assert(cJSON_GetArraySize(larr) == 3);
+    cJSON *m2 = cJSON_GetArrayItem(larr, 2);
+    assert(cJSON_GetObjectItem(m2, "part")->valueint == 2);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(m2, "final")));
+    assert(std::string(cJSON_GetObjectItem(m2, "text")->valuestring) == "end");
+    assert(std::string(cJSON_GetObjectItem(m2, "hex")->valuestring) == "656E64");
+    assert(cJSON_GetObjectItem(m2, "rssi")->valueint == -57);
+    assert(cJSON_GetObjectItem(m2, "lqi")->valueint == 145);
+    cJSON_Delete(lroot);
+
+    // since_id filtering
+    std::string filtered = db.build_debug_logs_json(tag_mac, 2, 64);
+    cJSON *froot = cJSON_Parse(filtered.c_str());
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(froot, "logs")) == 1);
+    cJSON_Delete(froot);
+
+    // Events recorded debug_queued / debug_success
+    std::string evs = db.build_events_json(10);
+    assert(evs.find("debug_success") != std::string::npos);
+    assert(evs.find("debug_queued") != std::string::npos);
+
+    // 5. Ring buffer eviction (>128 entries) & clear_debug_logs(mac)
+    for (int i = 0; i < 140; i++) {
+        db.record_tag_return(tag_mac, -60, 120, 0x100 + i, TAG_RET_DEBUG_LOG,
+                             TAG_RET_PART_FINAL, reinterpret_cast<const uint8_t *>("log"), 3,
+                             1700000100 + i, 5000 + i, nullptr);
+    }
+    std::string evicted = db.build_debug_logs_json(tag_mac, 0, 128);
+    cJSON *eroot = cJSON_Parse(evicted.c_str());
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(eroot, "logs")) == 128);
+    assert(cJSON_GetObjectItem(eroot, "latest_id")->valueint == 143);
+    cJSON_Delete(eroot);
+
+    db.clear_debug_logs(tag_mac);
+    std::string cleared = db.build_debug_logs_json(tag_mac, 0, 64);
+    cJSON *croot = cJSON_Parse(cleared.c_str());
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(croot, "logs")) == 0);
+    cJSON_Delete(croot);
+
+    printf("PASS: test_debug_protocol_and_tag_return\n");
+}
+
 int main() {
     test_tag_db_and_json();
     test_deferred_persistence_and_orphan_cleanup();
@@ -1544,6 +1765,7 @@ int main() {
     test_deferred_checkin_preserves_cache();
     test_permit_join_and_allow_list();
     test_auto_channel_selection();
+    test_debug_protocol_and_tag_return();
     printf("ALL ESP32 AP COMPONENT UNIT TESTS PASSED!\n");
     return 0;
 }

@@ -387,7 +387,7 @@ bool WebServer::start(uint16_t port, const std::string &ap_mac_str) {
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = port;
-    cfg.max_uri_handlers = 28;
+    cfg.max_uri_handlers = 32;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
@@ -412,6 +412,9 @@ bool WebServer::start(uint16_t port, const std::string &ap_mac_str) {
     REG_URI(server_, "/rawupload", HTTP_POST, handle_rawupload);
     REG_URI(server_, "/tag_cmd", HTTP_POST, handle_tag_cmd);
     REG_URI(server_, "/led_flash", HTTP_GET, handle_led_flash);
+    REG_URI(server_, "/debug_cmd", HTTP_POST, handle_debug_cmd);
+    REG_URI(server_, "/debug_logs", HTTP_GET, handle_debug_logs);
+    REG_URI(server_, "/debug_logs/clear", HTTP_POST, handle_debug_logs_clear);
     REG_URI(server_, "/save_cfg", HTTP_POST, handle_save_cfg);
     REG_URI(server_, "/reboot", HTTP_POST, handle_reboot);
     REG_URI(server_, "/reboot_radio", HTTP_POST, handle_reboot_radio);
@@ -1048,6 +1051,302 @@ esp_err_t WebServer::handle_led_flash(httpd_req_t *req) {
     return httpd_resp_send(req, "OK", HTTPD_RESP_USE_STRLEN);
 }
 
+namespace {
+
+esp_err_t send_json_status(httpd_req_t *req, const char *status, const std::string &json) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, json.c_str(), json.size());
+}
+
+esp_err_t send_json_err(httpd_req_t *req, const char *status, const std::string &err) {
+    cJSON *doc = cJSON_CreateObject();
+    cJSON_AddBoolToObject(doc, "ok", false);
+    cJSON_AddStringToObject(doc, "error", err.c_str());
+    char *s = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    std::string out = s ? std::string(s) : "{\"ok\":false}";
+    if (s) cJSON_free(s);
+    return send_json_status(req, status, out);
+}
+
+bool parse_u8_num(const std::string &s, uint8_t *out) {
+    if (s.empty() || !out) return false;
+    char *end = nullptr;
+    unsigned long v = std::strtoul(s.c_str(), &end, 0);
+    if (end == s.c_str() || *end != '\0' || v > 255UL) return false;
+    *out = static_cast<uint8_t>(v);
+    return true;
+}
+
+bool parse_u64_hex(const std::string &s, uint64_t *out) {
+    if (s.empty() || !out) return false;
+    const char *p = s.c_str();
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    if (*p == '\0') return false;
+    char *end = nullptr;
+    unsigned long long v = std::strtoull(p, &end, 16);
+    if (end == p || *end != '\0') return false;
+    *out = static_cast<uint64_t>(v);
+    return true;
+}
+
+bool decode_hex_bytes(const std::string &hex, std::vector<uint8_t> *out) {
+    if (!out) return false;
+    std::string clean;
+    clean.reserve(hex.size());
+    for (char c : hex) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ':' || c == '-') continue;
+        clean.push_back(c);
+    }
+    if ((clean.size() % 2) != 0) return false;
+    out->clear();
+    out->reserve(clean.size() / 2);
+    for (size_t i = 0; i < clean.size(); i += 2) {
+        unsigned int v = 0;
+        if (std::sscanf(clean.c_str() + i, "%02x", &v) != 1) return false;
+        out->push_back(static_cast<uint8_t>(v));
+    }
+    return true;
+}
+
+uint16_t parse_next_checkin_override(int sec) {
+    if (sec <= 0) return 0;
+    if (sec > 3600) sec = 3600;
+    return static_cast<uint16_t>(0x8000u | static_cast<uint16_t>(sec));
+}
+
+}  // namespace
+
+esp_err_t WebServer::handle_debug_cmd(httpd_req_t *req) {
+    auto qs = parse_kv_pairs(read_query_string(req));
+    char ct_buf[96]{};
+    httpd_req_get_hdr_value_str(req, "Content-Type", ct_buf, sizeof(ct_buf));
+    std::string ct(ct_buf);
+    const bool is_json = (ct.find("application/json") != std::string::npos);
+    const bool is_form = (ct.find("application/x-www-form-urlencoded") != std::string::npos);
+
+    if (static_cast<size_t>(req->content_len) > OEPL_DEBUG_MAX_PAYLOAD_SIZE) {
+        return send_json_err(req, "400 Bad Request", "Payload size exceeds 64 KB limit");
+    }
+
+    std::string mac_str = qs.count("mac") ? qs["mac"] : "";
+    std::string op_str = qs.count("op") ? qs["op"] : "";
+    std::string ver_str = qs.count("ver") ? qs["ver"] : "";
+    uint16_t ttl = qs.count("ttl") ? static_cast<uint16_t>(std::atoi(qs["ttl"].c_str())) : 10;
+    uint16_t next_ci = qs.count("next_checkin")
+                           ? parse_next_checkin_override(std::atoi(qs["next_checkin"].c_str()))
+                           : 0;
+
+    std::vector<uint8_t> inline_payload;
+    std::shared_ptr<PsramBuffer> ram_buf;
+    std::string tmp_file;
+    size_t payload_len = 0;
+
+    if (is_json || is_form) {
+        if (req->content_len > 16384) {
+            return send_json_err(req, "400 Bad Request", "JSON/form body exceeds 16 KB limit (use octet-stream for larger payloads)");
+        }
+        std::string body = (req->content_len > 0) ? read_body_small(req, 16384) : "";
+        if (is_json) {
+            cJSON *root = cJSON_Parse(body.c_str());
+            if (!root) {
+                return send_json_err(req, "400 Bad Request", "Invalid JSON body");
+            }
+            const cJSON *j_mac = cJSON_GetObjectItemCaseSensitive(root, "mac");
+            if (cJSON_IsString(j_mac) && j_mac->valuestring) mac_str = j_mac->valuestring;
+            const cJSON *j_op = cJSON_GetObjectItemCaseSensitive(root, "op");
+            if (cJSON_IsNumber(j_op) && j_op->valueint >= 0 && j_op->valueint <= 255) {
+                op_str = std::to_string(j_op->valueint);
+            } else if (cJSON_IsString(j_op) && j_op->valuestring) {
+                op_str = j_op->valuestring;
+            }
+            const cJSON *j_ver = cJSON_GetObjectItemCaseSensitive(root, "ver");
+            if (cJSON_IsString(j_ver) && j_ver->valuestring) ver_str = j_ver->valuestring;
+            const cJSON *j_ttl = cJSON_GetObjectItemCaseSensitive(root, "ttl");
+            if (cJSON_IsNumber(j_ttl) && j_ttl->valueint > 0) {
+                ttl = static_cast<uint16_t>(j_ttl->valueint);
+            }
+            const cJSON *j_nci = cJSON_GetObjectItemCaseSensitive(root, "next_checkin");
+            if (cJSON_IsNumber(j_nci)) {
+                next_ci = parse_next_checkin_override(j_nci->valueint);
+            }
+            const cJSON *j_hex = cJSON_GetObjectItemCaseSensitive(root, "hex");
+            const cJSON *j_txt = cJSON_GetObjectItemCaseSensitive(root, "text");
+            if (cJSON_IsString(j_hex) && j_hex->valuestring && j_hex->valuestring[0] != '\0') {
+                if (!decode_hex_bytes(j_hex->valuestring, &inline_payload)) {
+                    cJSON_Delete(root);
+                    return send_json_err(req, "400 Bad Request", "Invalid hex payload");
+                }
+            } else if (cJSON_IsString(j_txt) && j_txt->valuestring) {
+                const char *s = j_txt->valuestring;
+                const size_t n = std::strlen(s);
+                inline_payload.assign(reinterpret_cast<const uint8_t *>(s),
+                                      reinterpret_cast<const uint8_t *>(s) + n);
+            }
+            cJSON_Delete(root);
+        } else {
+            auto params = parse_kv_pairs(body);
+            if (params.count("mac")) mac_str = params["mac"];
+            if (params.count("op")) op_str = params["op"];
+            if (params.count("ver")) ver_str = params["ver"];
+            if (params.count("ttl")) ttl = static_cast<uint16_t>(std::atoi(params["ttl"].c_str()));
+            if (params.count("next_checkin")) {
+                next_ci = parse_next_checkin_override(std::atoi(params["next_checkin"].c_str()));
+            }
+            if (params.count("hex") && !params["hex"].empty()) {
+                if (!decode_hex_bytes(params["hex"], &inline_payload)) {
+                    return send_json_err(req, "400 Bad Request", "Invalid hex payload");
+                }
+            } else if (params.count("text")) {
+                const std::string &s = params["text"];
+                inline_payload.assign(s.begin(), s.end());
+            }
+        }
+        payload_len = inline_payload.size();
+    } else if (req->content_len > 0) {
+        payload_len = static_cast<size_t>(req->content_len);
+    }
+
+    uint8_t mac[8]{};
+    if (!hex_to_mac(mac_str, mac)) {
+        return send_json_err(req, "400 Bad Request", "Invalid or missing mac");
+    }
+    uint8_t opcode = 0;
+    if (!parse_u8_num(op_str, &opcode)) {
+        return send_json_err(req, "400 Bad Request", "Invalid or missing op (0..255 or 0x00..0xFF)");
+    }
+    uint64_t req_ver = 0;
+    if (!ver_str.empty() && !parse_u64_hex(ver_str, &req_ver)) {
+        return send_json_err(req, "400 Bad Request", "Invalid ver (expected hex uint64)");
+    }
+    TagRecord rec;
+    if (!db_.get_tag(mac, &rec)) {
+        return send_json_err(req, "404 Not Found", "Tag MAC not found");
+    }
+
+    if (!is_json && !is_form && payload_len > 0) {
+        if (payload_len <= OEPL_BLOCK_DATA_SIZE) {
+            inline_payload.resize(payload_len);
+            size_t recvd = 0;
+            while (recvd < payload_len) {
+                int r = httpd_req_recv(req, reinterpret_cast<char *>(inline_payload.data() + recvd),
+                                       payload_len - recvd);
+                if (r <= 0) {
+                    if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+                    return send_json_err(req, "400 Bad Request", "Upload receive error");
+                }
+                recvd += static_cast<size_t>(r);
+            }
+        } else {
+            const bool use_psram = psram_has_headroom(payload_len) &&
+                                   (db_.psram_pending_bytes() + payload_len) <= kMaxPsramPendingBytes;
+            if (use_psram) {
+                ram_buf = std::make_shared<PsramBuffer>();
+            } else {
+                tmp_file = db_.allocate_pending_filepath(mac);
+            }
+            const char *http_st = "400 Bad Request";
+            std::string rerr;
+            if (!receive_body_to_target(req, ram_buf.get(), tmp_file, &http_st, &rerr)) {
+                return send_json_err(req, http_st, rerr);
+            }
+        }
+    } else if (payload_len > OEPL_BLOCK_DATA_SIZE) {
+        // Large JSON/form payload: promote to PSRAM/file buffer
+        const bool use_psram = psram_has_headroom(payload_len) &&
+                               (db_.psram_pending_bytes() + payload_len) <= kMaxPsramPendingBytes;
+        if (use_psram) {
+            ram_buf = std::make_shared<PsramBuffer>();
+            if (!ram_buf->assign(inline_payload.data(), inline_payload.size(), true)) {
+                return send_json_err(req, "500 Internal Server Error", "PSRAM alloc failed");
+            }
+            inline_payload.clear();
+        } else {
+            tmp_file = db_.allocate_pending_filepath(mac);
+            FILE *fp = std::fopen(tmp_file.c_str(), "wb");
+            if (!fp || std::fwrite(inline_payload.data(), 1, inline_payload.size(), fp) != inline_payload.size()) {
+                if (fp) std::fclose(fp);
+                std::remove(tmp_file.c_str());
+                return send_json_err(req, "500 Internal Server Error", "SPIFFS write failed");
+            }
+            std::fclose(fp);
+            inline_payload.clear();
+        }
+    }
+
+    uint64_t assigned_ver = 0;
+    if (!db_.queue_pending_debug(mac, opcode, req_ver, ttl > 0 ? ttl : 10, next_ci,
+                                 inline_payload.empty() ? nullptr : inline_payload.data(),
+                                 payload_len, std::move(ram_buf), tmp_file, &assigned_ver)) {
+        if (!tmp_file.empty()) std::remove(tmp_file.c_str());
+        return send_json_err(req, "500 Internal Server Error", "Failed to queue debug command");
+    }
+    ws_send_tag(mac);
+
+    cJSON *doc = cJSON_CreateObject();
+    cJSON_AddBoolToObject(doc, "ok", true);
+    cJSON_AddStringToObject(doc, "mac", mac_to_str(mac).c_str());
+    cJSON_AddNumberToObject(doc, "op", opcode);
+    char ver_hex[17];
+    std::snprintf(ver_hex, sizeof(ver_hex), "%016llx", static_cast<unsigned long long>(assigned_ver));
+    cJSON_AddStringToObject(doc, "ver", ver_hex);
+    cJSON_AddNumberToObject(doc, "bytes", static_cast<double>(payload_len));
+    cJSON_AddNumberToObject(doc, "ttl", ttl > 0 ? ttl : 10);
+    char *s = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    std::string out = s ? std::string(s) : "{\"ok\":true}";
+    if (s) cJSON_free(s);
+    return send_json_status(req, "200 OK", out);
+}
+
+esp_err_t WebServer::handle_debug_logs(httpd_req_t *req) {
+    auto qs = parse_kv_pairs(read_query_string(req));
+    uint8_t mac[8]{};
+    const uint8_t *filter = nullptr;
+    if (qs.count("mac") && !qs["mac"].empty()) {
+        if (!hex_to_mac(qs["mac"], mac)) {
+            return send_json_err(req, "400 Bad Request", "Invalid mac");
+        }
+        filter = mac;
+    }
+    const uint32_t since_id = qs.count("since") ? static_cast<uint32_t>(std::strtoul(qs["since"].c_str(), nullptr, 10)) : 0u;
+    size_t limit = qs.count("limit") ? static_cast<size_t>(std::atoi(qs["limit"].c_str())) : 64u;
+    if (limit == 0) limit = 64u;
+    if (limit > 128u) limit = 128u;
+    std::string json = db_.build_debug_logs_json(filter, since_id, limit);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return send_json_status(req, "200 OK", json);
+}
+
+esp_err_t WebServer::handle_debug_logs_clear(httpd_req_t *req) {
+    auto qs = parse_kv_pairs(read_query_string(req));
+    std::string mac_str = qs.count("mac") ? qs["mac"] : "";
+    if (mac_str.empty() && req->content_len > 0 && req->content_len <= 512) {
+        std::string body = read_body_small(req, 512);
+        auto params = parse_kv_pairs(body);
+        if (params.count("mac")) mac_str = params["mac"];
+        else if (body.find('{') != std::string::npos) {
+            cJSON *root = cJSON_Parse(body.c_str());
+            if (root) {
+                const cJSON *j_mac = cJSON_GetObjectItemCaseSensitive(root, "mac");
+                if (cJSON_IsString(j_mac) && j_mac->valuestring) mac_str = j_mac->valuestring;
+                cJSON_Delete(root);
+            }
+        }
+    }
+    uint8_t mac[8]{};
+    const uint8_t *filter = nullptr;
+    if (!mac_str.empty()) {
+        if (!hex_to_mac(mac_str, mac)) {
+            return send_json_err(req, "400 Bad Request", "Invalid mac");
+        }
+        filter = mac;
+    }
+    db_.clear_debug_logs(filter);
+    return send_json_status(req, "200 OK", "{\"ok\":true}");
+}
+
 esp_err_t WebServer::handle_save_cfg(httpd_req_t *req) {
     auto params = parse_kv_pairs(read_body_small(req));
     uint8_t mac[8];
@@ -1116,27 +1415,6 @@ esp_err_t WebServer::handle_reboot(httpd_req_t *req) {
     if (on_reboot_) on_reboot_();
     return ESP_OK;
 }
-
-namespace {
-
-esp_err_t send_json_status(httpd_req_t *req, const char *status, const std::string &json) {
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, json.c_str(), json.size());
-}
-
-esp_err_t send_json_err(httpd_req_t *req, const char *status, const std::string &err) {
-    cJSON *doc = cJSON_CreateObject();
-    cJSON_AddBoolToObject(doc, "ok", false);
-    cJSON_AddStringToObject(doc, "error", err.c_str());
-    char *s = cJSON_PrintUnformatted(doc);
-    cJSON_Delete(doc);
-    std::string out = s ? std::string(s) : "{\"ok\":false}";
-    if (s) cJSON_free(s);
-    return send_json_status(req, status, out);
-}
-
-}  // namespace
 
 esp_err_t WebServer::handle_reboot_radio(httpd_req_t *req) {
     if (transport_.is_ota_transfer_active() || ap_ota_active_.load()) {

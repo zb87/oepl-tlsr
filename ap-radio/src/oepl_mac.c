@@ -73,7 +73,14 @@ static uint8_t s_allow_list[OEPL_MAX_ALLOW_LIST][8];
 static uint16_t s_allow_count = 0;
 
 static uint8_t s_last_ack_mac[8];
-static uint8_t s_last_tag_return[8];
+struct last_tag_return_key {
+    bool valid;
+    uint8_t mac[8];
+    uint64_t data_ver;
+    uint8_t part_id;
+    uint8_t data_type;
+};
+static struct last_tag_return_key s_last_tag_return;
 static uint32_t s_last_block_req_ms = 0;
 static uint8_t s_last_block_mac[8];
 static bool s_has_block_mac = false;
@@ -814,7 +821,7 @@ static void process_xfer_complete(const uint8_t *mpdu, uint8_t len) {
 }
 
 static void process_tag_return_data(const uint8_t *mpdu, uint8_t len, int8_t rssi, uint8_t lqi) {
-    if (len <= sizeof(struct oepl_mac_frame_bcast) + 1 + 10) {
+    if (len < sizeof(struct oepl_mac_frame_bcast) + 1 + OEPL_TAG_RETURN_HDR_SIZE) {
         return;
     }
     const struct oepl_mac_frame_bcast *rx_hdr = (const struct oepl_mac_frame_bcast *)mpdu;
@@ -827,10 +834,18 @@ static void process_tag_return_data(const uint8_t *mpdu, uint8_t len, int8_t rss
                     rx_hdr->srcPan ? rx_hdr->srcPan : OEPL_PROTO_PAN_ID);
 
     const struct oepl_tag_return_data *trd = (const struct oepl_tag_return_data *)trd_bytes;
-    if (memcmp(&trd->dataVer, s_last_tag_return, 8) == 0) {
+    if (s_last_tag_return.valid &&
+        memcmp(s_last_tag_return.mac, rx_hdr->src, 8) == 0 &&
+        s_last_tag_return.data_ver == trd->dataVer &&
+        s_last_tag_return.part_id == trd->partId &&
+        s_last_tag_return.data_type == trd->dataType) {
         return;
     }
-    memcpy(s_last_tag_return, &trd->dataVer, 8);
+    s_last_tag_return.valid = true;
+    memcpy(s_last_tag_return.mac, rx_hdr->src, 8);
+    s_last_tag_return.data_ver = trd->dataVer;
+    s_last_tag_return.part_id = trd->partId;
+    s_last_tag_return.data_type = trd->dataType;
 
     if (trd_len > sizeof(struct oepl_tag_return_data)) {
         trd_len = sizeof(struct oepl_tag_return_data);
@@ -1124,7 +1139,7 @@ void oepl_mac_init(const uint8_t self_mac[8], uint8_t default_channel, int8_t de
     memset(s_allow_list, 0, sizeof(s_allow_list));
     s_allow_count = 0;
     memset(s_last_ack_mac, 0, sizeof(s_last_ack_mac));
-    memset(s_last_tag_return, 0, sizeof(s_last_tag_return));
+    memset(&s_last_tag_return, 0, sizeof(s_last_tag_return));
     memset(s_last_block_mac, 0, sizeof(s_last_block_mac));
     s_has_block_mac = false;
     s_defer_idx = 0;

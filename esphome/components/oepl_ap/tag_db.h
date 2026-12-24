@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -89,10 +90,26 @@ struct TagRecord {
     uint8_t pending_datatype{0};
     uint8_t pending_lut{0};
     uint16_t pending_ttl_min{10};
+    uint16_t pending_next_checkin_override{0};
     std::string pending_file;
     std::shared_ptr<const PsramBuffer> pending_ram_data;  // for PSRAM-backed image/OTA payloads
-    std::vector<uint8_t> pending_inline_data;             // for small commands (DATATYPE_COMMAND_DATA)
+    std::vector<uint8_t> pending_inline_data;             // for small commands/debug (DATATYPE_COMMAND_DATA / DATATYPE_DEBUG_DATA)
     bool needs_radio_sync{false};
+};
+
+struct TagReturnMsg {
+    uint32_t id{0};
+    uint32_t timestamp{0};
+    uint32_t timestamp_ms{0};
+    std::string mac;
+    std::string alias;
+    int8_t rssi{0};
+    uint8_t lqi{0};
+    uint64_t data_ver{0};
+    uint8_t data_type{0};
+    uint8_t part_id{0};
+    bool is_final{false};
+    std::vector<uint8_t> payload;
 };
 
 struct TagEvent {
@@ -156,6 +173,20 @@ class TagDB {
                               const std::string &mode_cfg_json);
     bool queue_pending_command(const uint8_t mac[8], uint8_t cmd_arg,
                                const uint8_t *extra, size_t extra_len);
+    bool queue_pending_debug(const uint8_t mac[8], uint8_t opcode, uint64_t ver,
+                             uint16_t ttl_min, uint16_t next_checkin_override,
+                             const uint8_t *payload, size_t payload_len,
+                             std::shared_ptr<const PsramBuffer> ram_data = nullptr,
+                             const std::string &filepath = "",
+                             uint64_t *assigned_ver_out = nullptr);
+    uint32_t record_tag_return(const uint8_t mac[8], int8_t rssi, uint8_t lqi,
+                               uint64_t data_ver, uint8_t data_type, uint8_t part_id,
+                               const uint8_t *data, size_t len,
+                               uint32_t now_epoch, uint32_t now_ms,
+                               std::string *ws_json_out = nullptr);
+    std::string build_debug_logs_json(const uint8_t *filter_mac, uint32_t since_id,
+                                      size_t limit = 64) const;
+    void clear_debug_logs(const uint8_t *filter_mac = nullptr);
     bool clear_pending(const uint8_t mac[8]);
     void record_block_served(const uint8_t mac[8], uint64_t ver, uint8_t block_id,
                              uint8_t parts_requested, uint8_t frames_sent);
@@ -209,8 +240,10 @@ class TagDB {
     ApConfig config_;
     std::vector<TagRecord> tags_;
     std::vector<TagEvent> events_;
+    std::deque<TagReturnMsg> debug_logs_;
     std::vector<std::string> pending_deletes_;
     uint32_t next_event_id_{0};
+    uint32_t next_debug_log_id_{0};
     std::atomic<uint32_t> file_seq_{0};
     bool db_dirty_{false};
     bool config_dirty_{false};

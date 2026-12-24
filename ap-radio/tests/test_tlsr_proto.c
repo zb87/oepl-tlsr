@@ -150,7 +150,7 @@ static void test_ascii_v2_handshake_and_config(void) {
     s_uart_tx_len = 0;
     oepl_mac_on_uart_bytes((const uint8_t *)"NFO?", 4);
     s_uart_tx[s_uart_tx_len] = '\0';
-    assert(strstr((char *)s_uart_tx, "ACK>TYP>F8VER>0028") != NULL);
+    assert(strstr((char *)s_uart_tx, "ACK>TYP>F8VER>0029") != NULL);
     assert(strstr((char *)s_uart_tx, "CAP>00CB") != NULL);
 
     s_uart_tx_len = 0;
@@ -893,6 +893,109 @@ static void test_auto_channel_scan(void) {
     printf("PASS: test_auto_channel_scan\n");
 }
 
+static void inject_tag_return_data(const uint8_t tag_mac[8], uint64_t ver, uint8_t part_id,
+                                   uint8_t data_type, const uint8_t *payload, size_t payload_len) {
+    assert(payload_len <= OEPL_TAG_RETURN_DATA_SIZE);
+    uint8_t pkt[sizeof(struct oepl_mac_frame_bcast) + 1 + sizeof(struct oepl_tag_return_data)];
+    struct oepl_mac_frame_bcast *bh = (struct oepl_mac_frame_bcast *)pkt;
+    memset(bh, 0, sizeof(*bh));
+    bh->fcs.frameType = OEPL_FRAME_TYPE_DATA;
+    bh->fcs.destAddrType = OEPL_ADDR_MODE_SHORT;
+    bh->fcs.srcAddrType = OEPL_ADDR_MODE_LONG;
+    bh->dstPan = 0xFFFF;
+    bh->dstAddr = 0xFFFF;
+    bh->srcPan = OEPL_PROTO_PAN_ID;
+    memcpy(bh->src, tag_mac, 8);
+    pkt[sizeof(*bh)] = PKT_TAG_RETURN_DATA;
+    struct oepl_tag_return_data *trd = (struct oepl_tag_return_data *)(pkt + sizeof(*bh) + 1);
+    trd->partId = part_id;
+    trd->dataVer = ver;
+    trd->dataType = data_type;
+    if (payload_len > 0) {
+        memcpy(trd->data, payload, payload_len);
+    }
+    const size_t trd_len = OEPL_TAG_RETURN_HDR_SIZE + payload_len;
+    oepl_add_crc(trd, trd_len);
+    oepl_mac_on_rf_rx(pkt, (uint8_t)(sizeof(*bh) + 1 + trd_len), -58, 170);
+}
+
+static void test_tag_return_data_multipart_and_dedup(void) {
+    reset_mocks();
+    const uint8_t self_mac[8] = {0x10, 0x20, 0x30, 0xFE, 0xFF, 0xAA, 0xBB, 0x01};
+    const uint8_t tag_a[8]    = {0xAA, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x01};
+    const uint8_t tag_b[8]    = {0xAA, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x02};
+    uint8_t raw[V2_MAX_FRAME_RAW];
+    struct v2Hello hello = {.protoMajor = V2_PROTO_MAJOR, .protoMinor = V2_PROTO_MINOR, .wantedCaps = 0xFFFF};
+
+    oepl_mac_init(self_mac, 27, 10);
+    oepl_mac_on_uart_bytes((const uint8_t *)"FRM1", 4);
+    send_v2_req(V2_HELLO, 1, &hello, sizeof(hello), raw);
+
+    uint8_t ev_type = 0, ev_pld[V2_MAX_PAYLOAD];
+    size_t ev_len = 0;
+    const uint64_t ver = 0xDB60000100000042ULL;
+    const uint8_t p0[4] = {'p', 'a', 'r', '0'};
+    const uint8_t p1[5] = {'p', 'a', 'r', 't', '1'};
+    const uint8_t p2[3] = {'e', 'n', 'd'};
+
+    // 1. 3-part uplink with identical dataVer and distinct partId -> all 3 forwarded & ACKed
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_a, ver, 0x00, TAG_RET_DEBUG_RESP, p0, sizeof(p0));
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    ack_next_event(&ev_type, ev_pld, &ev_len);
+    assert(ev_type == V2_TAG_RETURN_DATA);
+    assert(ev_len == sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE + sizeof(p0));
+    const struct oepl_tag_return_data *r0 =
+        (const struct oepl_tag_return_data *)(ev_pld + sizeof(struct v2TagReturnData));
+    assert(r0->partId == 0x00 && r0->dataVer == ver && memcmp(r0->data, p0, sizeof(p0)) == 0);
+
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_a, ver, 0x01, TAG_RET_DEBUG_RESP, p1, sizeof(p1));
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    ack_next_event(&ev_type, ev_pld, &ev_len);
+    assert(ev_type == V2_TAG_RETURN_DATA);
+    assert(ev_len == sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE + sizeof(p1));
+
+    // 2. Duplicate retry of part 0x01 from same tag -> ACKed over RF, NOT forwarded again over UART
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_a, ver, 0x01, TAG_RET_DEBUG_RESP, p1, sizeof(p1));
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    oepl_mac_poll();
+    assert(s_uart_tx_len == 0);
+
+    // 3. Final chunk 0x82 from tag_a -> forwarded cleanly
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_a, ver, (uint8_t)(0x02 | TAG_RET_PART_FINAL), TAG_RET_DEBUG_RESP, p2, sizeof(p2));
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    ack_next_event(&ev_type, ev_pld, &ev_len);
+    assert(ev_type == V2_TAG_RETURN_DATA);
+    assert(ev_len == sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE + sizeof(p2));
+
+    // 4. Distinct tag_b with identical (dataVer, partId, dataType) -> NOT suppressed
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_b, ver, (uint8_t)(0x02 | TAG_RET_PART_FINAL), TAG_RET_DEBUG_RESP, p2, sizeof(p2));
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    ack_next_event(&ev_type, ev_pld, &ev_len);
+    assert(ev_type == V2_TAG_RETURN_DATA);
+    assert(memcmp(((const struct v2TagReturnData *)ev_pld)->mac, tag_b, 8) == 0);
+
+    // 5. Zero-byte payload (trd_len == OEPL_TAG_RETURN_HDR_SIZE == 11) -> forwarded cleanly
+    s_rf_tx_cnt = 0;
+    s_uart_tx_len = 0;
+    inject_tag_return_data(tag_b, ver + 1, TAG_RET_PART_FINAL, TAG_RET_DEBUG_BIN, NULL, 0);
+    assert(s_rf_tx_cnt == 1 && s_rf_tx[0].data[sizeof(struct oepl_mac_frame_normal)] == PKT_TAG_RETURN_DATA_ACK);
+    ack_next_event(&ev_type, ev_pld, &ev_len);
+    assert(ev_type == V2_TAG_RETURN_DATA);
+    assert(ev_len == sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE);
+
+    printf("PASS: test_tag_return_data_multipart_and_dedup\n");
+}
+
 int main(void) {
     test_cobs_and_crc();
     test_ascii_v2_handshake_and_config();
@@ -900,6 +1003,7 @@ int main(void) {
     test_dual_bank_uart_ota();
     test_concurrent_xfer_deferral();
     test_auto_channel_scan();
+    test_tag_return_data_multipart_and_dedup();
     printf("ALL TLSR PROTOCOL UNIT TESTS PASSED!\n");
     return 0;
 }

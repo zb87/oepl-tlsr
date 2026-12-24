@@ -6,4 +6,4 @@
 
 #define MANUFACTURER_CODE_TELINK    0x1141
 #define IMAGE_TYPE                  0x02F8
-#define FILE_VERSION                0x00280001
+#define FILE_VERSION                0x00290001

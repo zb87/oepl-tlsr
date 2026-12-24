@@ -112,7 +112,7 @@ make test
 # Build all 6 tag binaries + AP radio coprocessor binary
 make all
 
-# Build a single tag target (optional DEBUG=1: PB1 UART on Hanshow, SWS Printf on Endor)
+# Build a single tag target (optional DEBUG=1: PB1 UART on Hanshow, SWS Printf on Endor; DEBUG_PROTO=1: custom wireless debug commands & return logs, see tag/docs/debug-protocol.md)
 make tag TARGET=m3na
 
 # Build only the AP radio coprocessor

@@ -133,6 +133,7 @@ Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel ma
 - [`docs/checkin-recovery.md`](docs/checkin-recovery.md) — Check-in retry and multi-channel AP scan recovery protocol
 - [`docs/flash-wear-and-compression.md`](docs/flash-wear-and-compression.md) — Rotating cache slots, flash wear-leveling, and G5 compression
 - [`docs/epd-lut-tuning.md`](docs/epd-lut-tuning.md) — E-paper waveform and LUT tuning guide
+- [`docs/debug-protocol.md`](docs/debug-protocol.md) — Bidirectional custom debug protocol (`DEBUG_PROTO=1`), async Retention-RAM logs, and [`tools/tag_debug.py`](../tools/tag_debug.py) agent-loop CLI
 
 ---
 

@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "board_config.h"
+#include "debug_proto.h"
 #include "debug_uart.h"
 #include "epd_cache.h"
 #include "epd_drivers.h"
@@ -101,6 +102,12 @@ uint8_t epd_state_handler(void) {
                       timed_out ? "TIMEOUT" : "OK",
                       (unsigned long)ms,
                       EPD_IS_BUSY() ? 1U : 0U);
+#if DEBUG_PROTO
+            debug_proto_queue_log("EPD done %s ms=%lu busy=%u",
+                                  timed_out ? "TIMEOUT" : "OK",
+                                  (unsigned long)ms,
+                                  EPD_IS_BUSY() ? 1U : 0U);
+#endif
             epd_set_sleep();
         }
     }

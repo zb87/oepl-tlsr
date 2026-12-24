@@ -1,5 +1,6 @@
 TARGET ?= m3na
 DEBUG ?= 0
+DEBUG_PROTO ?= 0
 SERIAL_PORT ?= /dev/ttyUSB0
 TLSRPGM ?= TlsrPgm.py
 
@@ -55,7 +56,7 @@ MEM_INFO    := make/TlsrMemInfo.py
 OUT_DIR := build/$(PROJECT_NAME)
 BIN_DIR := bin
 
-MCU_FLAGS := -DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DCHIP_TYPE=CHIP_TYPE_8258 -DBOARD=$(BOARD) -DDEBUG=$(DEBUG)
+MCU_FLAGS := -DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DCHIP_TYPE=CHIP_TYPE_8258 -DBOARD=$(BOARD) -DDEBUG=$(DEBUG) -DDEBUG_PROTO=$(DEBUG_PROTO)
 
 INCLUDES := \
 	-Isrc \
@@ -102,6 +103,8 @@ LOCAL_C_SRCS := \
 	src/ext_flash.c \
 	src/nfc_wake.c \
 	src/debug_uart.c \
+	src/debug_proto.c \
+	src/debug_handler.c \
 	src/libc_mini.c \
 	src/epd/epd.c \
 	src/epd/epd_cache.c \
@@ -191,10 +194,12 @@ TEST_BIN := build/test_oepl_tag
 
 test:
 	@mkdir -p build
-	gcc -Wall -Wextra -Werror -std=gnu11 -O2 -DHOST_TEST=1 \
+	gcc -Wall -Wextra -Werror -std=gnu11 -O2 -DHOST_TEST=1 -DDEBUG_PROTO=1 \
 		-Isrc -Isrc/epd -I$(SHARED_PATH) -I$(AP_SRC) \
 		tests/test_oepl_tag.c \
 		src/oepl_tag.c \
+		src/debug_proto.c \
+		src/debug_handler.c \
 		src/led_pattern.c \
 		src/ota_flash.c \
 		src/epd/epd_cache.c \

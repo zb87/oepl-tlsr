@@ -9,6 +9,7 @@
 #define BLOCK_PART_GAP_MS      40UL
 #define BLOCK_BURST_CAP_MS     380UL
 #define XFER_ACK_WAIT_MS       50UL
+#define TAG_RET_ACK_WAIT_MS    50UL
 
 static const uint8_t k_scan_channels[OEPL_NUM_CHANNELS] = {27, 11, 15, 20, 25, 26};
 
@@ -375,6 +376,74 @@ static bool send_xfer_complete(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal) {
     return false;
 }
 
+bool oepl_tag_send_return_data(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
+                               uint64_t data_ver, uint8_t data_type,
+                               const uint8_t *data, size_t len) {
+    if (!ctx || !hal) return false;
+    if (len > (size_t)OEPL_TAG_RETURN_DATA_SIZE * 128U) {
+        len = (size_t)OEPL_TAG_RETURN_DATA_SIZE * 128U;
+    }
+
+    size_t num_chunks = (len == 0U) ? 1U : ((len + OEPL_TAG_RETURN_DATA_SIZE - 1U) / OEPL_TAG_RETURN_DATA_SIZE);
+    if (num_chunks > 128U) num_chunks = 128U;
+
+    uint8_t mpdu[sizeof(struct oepl_mac_frame_bcast) + 1 + sizeof(struct oepl_tag_return_data)];
+    uint8_t rx[OEPL_RADIO_MAX_PKT_LEN];
+    const int8_t base_dbm = clamp_tx_dbm(ctx->baseline_tx_dbm);
+
+    for (size_t c = 0; c < num_chunks; c++) {
+        size_t off = c * OEPL_TAG_RETURN_DATA_SIZE;
+        size_t chunk_len = (len > off) ? (len - off) : 0U;
+        if (chunk_len > OEPL_TAG_RETURN_DATA_SIZE) chunk_len = OEPL_TAG_RETURN_DATA_SIZE;
+        bool is_last = (c + 1U == num_chunks);
+        uint8_t part_id = (uint8_t)((c & TAG_RET_PART_MASK) | (is_last ? TAG_RET_PART_FINAL : 0U));
+
+        bool acked = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            hal->rf_set_channel(ctx->channel);
+            hal->rf_set_tx_power((attempt == 0) ? base_dbm : OEPL_TX_POWER_MAX_DBM);
+            while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
+
+            build_bcast_hdr((struct oepl_mac_frame_bcast *)mpdu, ctx->seq++, ctx->self_mac);
+            mpdu[sizeof(struct oepl_mac_frame_bcast)] = PKT_TAG_RETURN_DATA;
+            struct oepl_tag_return_data *trd =
+                (struct oepl_tag_return_data *)(mpdu + sizeof(struct oepl_mac_frame_bcast) + 1);
+            trd->partId = part_id;
+            trd->dataVer = data_ver;
+            trd->dataType = data_type;
+            if (chunk_len > 0U && data) {
+                memcpy(trd->data, data + off, chunk_len);
+            }
+            size_t trd_len = OEPL_TAG_RETURN_HDR_SIZE + chunk_len;
+            oepl_add_crc(trd, trd_len);
+
+            send_and_wait_tx(hal, mpdu, (uint8_t)(sizeof(struct oepl_mac_frame_bcast) + 1U + trd_len));
+
+            uint32_t t0 = hal->millis();
+            while ((hal->millis() - t0) < TAG_RET_ACK_WAIT_MS) {
+                if (hal->watchdog_clear) hal->watchdog_clear();
+                uint8_t rlen = hal->rf_rx(rx, sizeof(rx), NULL, NULL);
+                if (rlen == 0) continue;
+                uint8_t pkt_type = 0;
+                const uint8_t *src = NULL;
+                const uint8_t *pld = NULL;
+                size_t pld_len = 0;
+                if (is_unicast_for_me(rx, rlen, ctx->self_mac, &pkt_type, &src, &pld, &pld_len) &&
+                    pkt_type == PKT_TAG_RETURN_DATA_ACK) {
+                    acked = true;
+                    break;
+                }
+            }
+            tx_stats_record(ctx, acked);
+            if (acked) break;
+        }
+        if (!acked) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool download_one_block(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
                                const struct oepl_avail_data_info *info, uint8_t block_id,
                                uint16_t expected_payload_len, uint8_t *block_buf_4158) {
@@ -615,6 +684,9 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
     res.checked_in = true;
 
     if (info.dataType == DATATYPE_NOUPDATE) {
+        if (hal->on_flush_return_data) {
+            hal->on_flush_return_data(ctx, hal);
+        }
         res.next_checkin_sec = resolve_next_checkin_sec(ctx, info.nextCheckIn);
         return res;
     }
@@ -628,6 +700,7 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
             hal_rf_wake(hal);
             if (hit) {
                 send_xfer_complete(ctx, hal);
+                if (hal->on_flush_return_data) hal->on_flush_return_data(ctx, hal);
                 hal_rf_sleep(hal);
                 ctx->current_ver = info.dataVer;
                 res.image_updated = true;
@@ -637,12 +710,15 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
         }
         if (download_to_storage(ctx, hal, &info, OEPL_STAGE_IMAGE, block_buf_4158)) {
             send_xfer_complete(ctx, hal);
+            if (hal->on_flush_return_data) hal->on_flush_return_data(ctx, hal);
             hal_rf_sleep(hal);
             ctx->current_ver = info.dataVer;
             if (hal->image_stage_commit) {
                 hal->image_stage_commit();
             }
             res.image_updated = true;
+        } else {
+            if (hal->on_flush_return_data) hal->on_flush_return_data(ctx, hal);
         }
         hal_rf_sleep(hal);
         res.next_checkin_sec = resolve_next_checkin_sec(ctx, info.nextCheckIn);
@@ -666,6 +742,82 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
         return res;
     }
 
+    if (info.dataType == DATATYPE_DEBUG_DATA) {
+        bool ok = true;
+        if (info.dataSize == 0UL) {
+            send_xfer_complete(ctx, hal);
+            hal_rf_sleep(hal);
+            if (hal->on_debug_cmd) {
+                hal->on_debug_cmd(info.dataTypeArgument, info.dataVer, NULL, 0U);
+            }
+            hal_rf_wake(hal);
+        } else if (info.dataSize <= OEPL_BLOCK_DATA_SIZE) {
+            ok = download_one_block(ctx, hal, &info, 0U, (uint16_t)info.dataSize, block_buf_4158);
+            if (ok) {
+                const struct oepl_block_data *bd = (const struct oepl_block_data *)block_buf_4158;
+                uint16_t pld_len = bd->size;
+                send_xfer_complete(ctx, hal);
+                hal_rf_sleep(hal);
+                if (hal->on_debug_cmd) {
+                    hal->on_debug_cmd(info.dataTypeArgument, info.dataVer, bd->data, pld_len);
+                }
+                hal_rf_wake(hal);
+            }
+        } else if (info.dataSize <= OEPL_DEBUG_MAX_PAYLOAD_SIZE &&
+                   hal->on_debug_stream_begin && hal->on_debug_stream_block) {
+            uint32_t remaining = info.dataSize;
+            uint32_t num_blocks = (remaining + OEPL_BLOCK_DATA_SIZE - 1UL) / OEPL_BLOCK_DATA_SIZE;
+            hal_rf_sleep(hal);
+            ok = hal->on_debug_stream_begin(info.dataTypeArgument, info.dataVer, info.dataSize);
+            hal_rf_wake(hal);
+            for (uint32_t b = 0; ok && b < num_blocks; b++) {
+                uint16_t blk_len = (remaining > OEPL_BLOCK_DATA_SIZE)
+                                       ? (uint16_t)OEPL_BLOCK_DATA_SIZE
+                                       : (uint16_t)remaining;
+                ok = download_one_block(ctx, hal, &info, (uint8_t)b, blk_len, block_buf_4158);
+                if (!ok) break;
+                const struct oepl_block_data *bd = (const struct oepl_block_data *)block_buf_4158;
+                hal_rf_sleep(hal);
+                ok = hal->on_debug_stream_block(info.dataTypeArgument, info.dataVer, (uint8_t)b, bd->data, blk_len);
+                hal_rf_wake(hal);
+                remaining -= blk_len;
+            }
+            if (ok) {
+                send_xfer_complete(ctx, hal);
+                hal_rf_sleep(hal);
+                if (hal->on_debug_stream_commit) {
+                    hal->on_debug_stream_commit(info.dataTypeArgument, info.dataVer, info.dataSize);
+                }
+                hal_rf_wake(hal);
+            }
+        } else {
+            send_xfer_complete(ctx, hal);
+            hal_rf_sleep(hal);
+            if (hal->on_debug_cmd) {
+                hal->on_debug_cmd(info.dataTypeArgument, info.dataVer, NULL, 0U);
+            }
+            hal_rf_wake(hal);
+        }
+
+        if (hal->on_flush_return_data) {
+            hal->on_flush_return_data(ctx, hal);
+        }
+        hal_rf_sleep(hal);
+        res.debug_handled = ok;
+
+        // Honor explicit fast nextCheckIn (1..4 s) for DATATYPE_DEBUG_DATA without clamping to 5 s
+        if ((info.nextCheckIn & 0x8000U) != 0U) {
+            uint32_t raw_sec = (uint32_t)(info.nextCheckIn & 0x7FFFU);
+            if (raw_sec >= 1UL && raw_sec < OEPL_RETRY_MIN_INTERVAL_SEC) {
+                ctx->last_checkin_sec = raw_sec;
+                res.next_checkin_sec = raw_sec;
+                return res;
+            }
+        }
+        res.next_checkin_sec = resolve_next_checkin_sec(ctx, info.nextCheckIn);
+        return res;
+    }
+
     if (info.dataType == DATATYPE_COMMAND_DATA) {
         uint8_t cmd_buf[64];
         size_t cmd_len = 0;
@@ -677,6 +829,7 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
             }
         }
         send_xfer_complete(ctx, hal);
+        if (hal->on_flush_return_data) hal->on_flush_return_data(ctx, hal);
         hal_rf_sleep(hal);
 
         switch (info.dataTypeArgument) {

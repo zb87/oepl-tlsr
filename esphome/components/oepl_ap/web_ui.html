@@ -966,6 +966,7 @@
       <button type="button" role="tab" id="tabTagCfgBtn" aria-selected="false" aria-controls="panelTagCfg" tabindex="-1">Tag Settings</button>
       <button type="button" role="tab" id="tabApCfgBtn" aria-selected="false" aria-controls="panelApCfg" tabindex="-1">AP Settings</button>
       <button type="button" role="tab" id="tabEventsBtn" aria-selected="false" aria-controls="panelEvents" tabindex="-1">Events (<span id="evtCountBadge">0</span>)</button>
+      <button type="button" role="tab" id="tabDebugBtn" aria-selected="false" aria-controls="panelDebug" tabindex="-1">Debug (<span id="dbgCountBadge">0</span>)</button>
     </div>
 
     <div id="panelTags" role="tabpanel" aria-labelledby="tabTagsBtn">
@@ -1406,6 +1407,91 @@
         </section>
       </div>
     </div>
+
+    <div id="panelDebug" role="tabpanel" aria-labelledby="tabDebugBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="dbg-cmd-heading">
+          <div class="section-head">
+            <h2 id="dbg-cmd-heading">Send Debug Command</h2>
+            <span class="muted">DATATYPE_DEBUG_DATA (0xD0) · Custom opcodes 0x00–0xEF, built-ins 0xF0–0xF2</span>
+          </div>
+          <form id="dbgForm" class="form-grid" style="display:grid;gap:0.7rem">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.65rem">
+              <label>Target Tag
+                <select id="dbgMac"></select>
+              </label>
+              <label>Opcode (hex or dec)
+                <input id="dbgOp" type="text" value="0xF0" placeholder="0x01 or 1" required>
+              </label>
+              <label>Payload Mode
+                <select id="dbgMode">
+                  <option value="text">UTF-8 Text</option>
+                  <option value="hex">Hex Bytes</option>
+                  <option value="file">Binary File (≤64 KB)</option>
+                </select>
+              </label>
+              <label>Next Check-in (s, opt)
+                <input id="dbgNextCheckin" type="number" min="0" max="3600" placeholder="default">
+              </label>
+              <label>TTL (min)
+                <input id="dbgTtl" type="number" min="1" max="1440" value="10">
+              </label>
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap;gap:0.4rem">
+              <button type="button" class="sm" data-dbg-preset="ping">Ping 0xF0</button>
+              <button type="button" class="sm" data-dbg-preset="echo">Echo 0x01</button>
+              <button type="button" class="sm" data-dbg-preset="status">Status 0x02</button>
+              <button type="button" class="sm" data-dbg-preset="poll_fast">Fast Poll 2s / 120s</button>
+              <button type="button" class="sm" data-dbg-preset="poll_stop">Stop Fast Poll</button>
+            </div>
+            <div id="dbgTextWrap">
+              <label>Payload (Text / Hex)
+                <textarea id="dbgPayload" rows="2" placeholder="Optional payload..."></textarea>
+              </label>
+            </div>
+            <div id="dbgFileWrap" hidden>
+              <label>Binary File (≤64 KB)
+                <input id="dbgFile" type="file">
+              </label>
+            </div>
+            <div class="btn-row">
+              <button type="submit" id="dbgSendBtn">Send Command</button>
+              <span id="dbgSendMsg" class="muted" style="font-size:0.82rem"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="tab-section" aria-labelledby="dbg-logs-heading">
+          <div class="section-head">
+            <h2 id="dbg-logs-heading">Tag Return Logs</h2>
+            <div class="btn-row" style="gap:0.5rem;align-items:center">
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.82rem;margin:0">
+                <input id="dbgFilterSelected" type="checkbox"> Selected tag only
+              </label>
+              <button type="button" id="dbgRefreshBtn" class="sm">Refresh</button>
+              <button type="button" id="dbgClearBtn" class="sm danger">Clear Logs</button>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="dbg-logs-heading" class="table-wrapper">
+            <table class="evt-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID / Time</th>
+                  <th scope="col">Tag</th>
+                  <th scope="col">Type / Part</th>
+                  <th scope="col">Ver</th>
+                  <th scope="col">RF</th>
+                  <th scope="col">Payload</th>
+                </tr>
+              </thead>
+              <tbody id="dbgLogsBody">
+                <tr><td colspan="6" class="muted">No tag return logs yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
 
   <!-- Confirmation Dialog for destructive actions -->
@@ -1437,6 +1523,7 @@
       const state = {
         tags: [],
         events: [],
+        debugLogs: [],
         tagTypes: {},
         selectedMac: '',
         loadedImage: null,
@@ -1467,7 +1554,7 @@
       };
 
       const DT_NAMES = {
-        0x03: 'Firmware', 0x20: 'RAW 1bpp', 0x21: 'RAW 2bpp', 0x30: 'ZLIB', 0x31: 'G5', 0xAF: 'Cmd'
+        0x03: 'Firmware', 0x20: 'RAW 1bpp', 0x21: 'RAW 2bpp', 0x30: 'ZLIB', 0x31: 'G5', 0xAF: 'Cmd', 0xD0: 'Debug'
       };
 
       function fmtBytes(n) {
@@ -2183,13 +2270,17 @@
         body.innerHTML = '';
         const nextMac = populateTagSelect($('targetMac'), prevMac);
         populateTagSelect($('cfgMac'), nextMac);
+        if ($('dbgMac')) populateTagSelect($('dbgMac'), $('dbgMac').value || nextMac);
 
         const actionBtns = [
           'pushBtn', 'tagCfgSaveBtn', 'tagOtaSaveBtn',
           'actFlashLedBtn', 'actResendBtn',
-          'actRebootBtn', 'actScanBtn', 'actDelBtn'
+          'actRebootBtn', 'actScanBtn', 'actDelBtn', 'dbgSendBtn'
         ];
-        for (const id of actionBtns) $(id).disabled = !hadTags;
+        for (const id of actionBtns) {
+          const el = $(id);
+          if (el) el.disabled = !hadTags;
+        }
 
         if (!hadTags) {
           const tr = document.createElement('tr');
@@ -3346,6 +3437,15 @@
               else state.events.unshift(msg.event);
               if (state.events.length > 50) state.events.length = 50;
               renderEvents();
+            } else if (msg.tagReturn) {
+              const tr = msg.tagReturn;
+              if (!state.debugLogs.some((x) => x.id === tr.id)) {
+                state.debugLogs.push(tr);
+                if (state.debugLogs.length > 128) {
+                  state.debugLogs.splice(0, state.debugLogs.length - 128);
+                }
+                renderDebugLogs();
+              }
             } else if (msg.sys) {
               applySysFromWs(msg.sys);
             } else if (msg.apitem) {
@@ -3374,6 +3474,7 @@
         { tab: $('tabTagCfgBtn'), panel: $('panelTagCfg') },
         { tab: $('tabApCfgBtn'), panel: $('panelApCfg') },
         { tab: $('tabEventsBtn'), panel: $('panelEvents') },
+        { tab: $('tabDebugBtn'), panel: $('panelDebug') },
       ];
       function selectTab(targetTab, focusTab = false) {
         for (const p of tabPairs) {
@@ -3384,6 +3485,8 @@
         }
         if (targetTab === $('tabApCfgBtn')) {
           loadApOtaStatus();
+        } else if (targetTab === $('tabDebugBtn')) {
+          loadDebugLogs();
         }
         targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         if (focusTab) targetTab.focus();
@@ -3485,12 +3588,190 @@
         });
       }
 
+      // Debug Protocol UI
+      const DBG_DT_NAMES = { 0xD0: 'LOG', 0xD1: 'BIN', 0xD2: 'RESP' };
+
+      function renderDebugLogs() {
+        const badge = $('dbgCountBadge');
+        if (badge) badge.textContent = String(state.debugLogs.length);
+        const body = $('dbgLogsBody');
+        if (!body) return;
+        const onlySel = $('dbgFilterSelected') && $('dbgFilterSelected').checked;
+        const selMac = $('dbgMac') ? $('dbgMac').value : '';
+        const items = state.debugLogs
+          .filter((m) => !onlySel || !selMac || m.mac === selMac)
+          .slice()
+          .reverse();
+        body.innerHTML = '';
+        if (!items.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No tag return logs yet.';
+          tr.appendChild(td);
+          body.appendChild(tr);
+          return;
+        }
+        for (const m of items) {
+          const tr = document.createElement('tr');
+          const tdId = document.createElement('td');
+          tdId.className = 'mono';
+          tdId.textContent = `#${m.id} ${m.ts ? fmtRel(m.ts) : ''}`;
+          const tdTag = document.createElement('td');
+          tdTag.textContent = m.alias ? `${m.alias} (${m.mac.slice(-4)})` : m.mac;
+          const tdType = document.createElement('td');
+          const tName = DBG_DT_NAMES[m.datatype] || `0x${Number(m.datatype || 0).toString(16).toUpperCase()}`;
+          tdType.textContent = `${tName} p${m.part}${m.final ? '*' : ''}`;
+          const tdVer = document.createElement('td');
+          tdVer.className = 'mono';
+          tdVer.textContent = String(m.ver || '').slice(-8);
+          const tdRf = document.createElement('td');
+          tdRf.className = 'mono';
+          tdRf.textContent = `${m.rssi}/${m.lqi}`;
+          const tdPld = document.createElement('td');
+          tdPld.className = 'mono';
+          tdPld.style.whiteSpace = 'pre-wrap';
+          tdPld.style.wordBreak = 'break-all';
+          tdPld.textContent = m.text ? m.text : (m.hex || '(empty)');
+          tr.append(tdId, tdTag, tdType, tdVer, tdRf, tdPld);
+          body.appendChild(tr);
+        }
+      }
+
+      async function loadDebugLogs() {
+        try {
+          const r = await fetch('/debug_logs?limit=128', { cache: 'no-store' });
+          if (!r.ok) return;
+          const j = await r.json();
+          if (Array.isArray(j.logs)) {
+            state.debugLogs = j.logs;
+            renderDebugLogs();
+          }
+        } catch (_) {}
+      }
+
+      if ($('dbgMode')) {
+        $('dbgMode').addEventListener('change', () => {
+          const isFile = $('dbgMode').value === 'file';
+          $('dbgTextWrap').hidden = isFile;
+          $('dbgFileWrap').hidden = !isFile;
+        });
+      }
+      if ($('dbgFilterSelected')) $('dbgFilterSelected').addEventListener('change', renderDebugLogs);
+      if ($('dbgMac')) $('dbgMac').addEventListener('change', renderDebugLogs);
+      if ($('dbgRefreshBtn')) $('dbgRefreshBtn').addEventListener('click', loadDebugLogs);
+      if ($('dbgClearBtn')) {
+        $('dbgClearBtn').addEventListener('click', async () => {
+          try {
+            const onlySel = $('dbgFilterSelected') && $('dbgFilterSelected').checked;
+            const mac = (onlySel && $('dbgMac')) ? $('dbgMac').value : '';
+            const qs = mac ? `?mac=${encodeURIComponent(mac)}` : '';
+            const r = await fetch(`/debug_logs/clear${qs}`, { method: 'POST' });
+            if (r.ok) {
+              state.debugLogs = mac ? state.debugLogs.filter((x) => x.mac !== mac) : [];
+              renderDebugLogs();
+            }
+          } catch (e) {
+            setBanner(`Clear debug logs failed: ${e}`, 'error');
+          }
+        });
+      }
+      document.querySelectorAll('button[data-dbg-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.dataset.dbgPreset;
+          if (p === 'ping') {
+            $('dbgOp').value = '0xF0';
+            $('dbgMode').value = 'text';
+            $('dbgPayload').value = 'hi';
+            $('dbgNextCheckin').value = '';
+          } else if (p === 'echo') {
+            $('dbgOp').value = '0x01';
+            $('dbgMode').value = 'text';
+            $('dbgPayload').value = 'hello-debug';
+            $('dbgNextCheckin').value = '';
+          } else if (p === 'status') {
+            $('dbgOp').value = '0x02';
+            $('dbgMode').value = 'text';
+            $('dbgPayload').value = '';
+            $('dbgNextCheckin').value = '';
+          } else if (p === 'poll_fast') {
+            $('dbgOp').value = '0xF1';
+            $('dbgMode').value = 'hex';
+            $('dbgPayload').value = '02007800';
+            $('dbgNextCheckin').value = '2';
+          } else if (p === 'poll_stop') {
+            $('dbgOp').value = '0xF1';
+            $('dbgMode').value = 'hex';
+            $('dbgPayload').value = '00000000';
+            $('dbgNextCheckin').value = '';
+          }
+          $('dbgTextWrap').hidden = false;
+          $('dbgFileWrap').hidden = true;
+        });
+      });
+      if ($('dbgForm')) {
+        $('dbgForm').addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const mac = $('dbgMac').value;
+          const op = $('dbgOp').value.trim();
+          const mode = $('dbgMode').value;
+          const ttl = $('dbgTtl').value || '10';
+          const nci = $('dbgNextCheckin').value.trim();
+          const btn = $('dbgSendBtn');
+          const msg = $('dbgSendMsg');
+          btn.disabled = true;
+          msg.textContent = 'Sending...';
+          try {
+            let r;
+            if (mode === 'file') {
+              const fi = $('dbgFile').files[0];
+              if (!fi) {
+                msg.textContent = 'Select a file first.';
+                return;
+              }
+              const qs = new URLSearchParams({ mac, op, ttl });
+              if (nci) qs.set('next_checkin', nci);
+              r = await fetch(`/debug_cmd?${qs.toString()}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: fi,
+              });
+            } else {
+              const payload = { mac, op, ttl: Number(ttl) || 10 };
+              if (nci) payload.next_checkin = Number(nci);
+              const val = $('dbgPayload').value;
+              if (mode === 'hex') payload.hex = val;
+              else payload.text = val;
+              r = await fetch('/debug_cmd', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              });
+            }
+            const j = await r.json().catch(() => ({}));
+            if (r.ok && j.ok) {
+              msg.textContent = `Queued op=0x${Number(j.op).toString(16).toUpperCase().padStart(2, '0')} ver=${j.ver} (${j.bytes} B)`;
+              setBanner(`Debug command queued for ${mac}.`, 'ok');
+            } else {
+              msg.textContent = `Error: ${j.error || r.status}`;
+              setBanner(`Debug command failed: ${j.error || r.status}`, 'error');
+            }
+          } catch (e) {
+            msg.textContent = `Error: ${e}`;
+          } finally {
+            btn.disabled = !state.tags.length;
+          }
+        });
+      }
+
       $('refreshBtn').addEventListener('click', () => {
         loadStats();
         loadTags();
         loadApConfig();
         loadApOtaStatus();
         loadEvents();
+        loadDebugLogs();
       });
       $('refreshEventsBtn').addEventListener('click', loadEvents);
 
@@ -3499,13 +3780,14 @@
           loadStats();
           loadTags();
           loadEvents();
+          loadDebugLogs();
         }
       });
 
       // Boot sequence
       (async () => {
         await loadTagTypes();
-        await Promise.all([loadStats(), loadTags(), loadApConfig(), loadApOtaStatus(), loadEvents()]);
+        await Promise.all([loadStats(), loadTags(), loadApConfig(), loadApOtaStatus(), loadEvents(), loadDebugLogs()]);
         drawStudioPreview();
         connectWs();
         setInterval(updateTimeTicks, 1000);

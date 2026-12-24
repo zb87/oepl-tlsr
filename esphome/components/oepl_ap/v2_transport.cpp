@@ -417,7 +417,9 @@ void V2Transport::send_pending(const TagRecord &rec) {
     sp.dataSize = rec.pending_size;
     sp.dataType = rec.pending_datatype;
     sp.dataTypeArg = rec.pending_lut;
-    sp.nextCheckin = encode_next_checkin_word(rec, db_.get_config().max_sleep);
+    sp.nextCheckin = rec.pending_next_checkin_override
+                         ? rec.pending_next_checkin_override
+                         : encode_next_checkin_word(rec, db_.get_config().max_sleep);
     sp.ttlMin = rec.pending_ttl_min > 0 ? rec.pending_ttl_min : 10;
 
     const size_t total_cache_blocks = info_.cache_kb / 4u;
@@ -734,6 +736,23 @@ void V2Transport::handle_radio_event(const struct v2Header *h, const uint8_t *pl
             db_.mark_xfer_timeout(xe->mac, xe->dataVer);
             sync_post_xfer(xe->mac);
             if (hal_.on_tag_updated) hal_.on_tag_updated(xe->mac);
+            break;
+        }
+        case V2_TAG_RETURN_DATA: {
+            if (len < sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE) break;
+            const auto *ev = reinterpret_cast<const struct v2TagReturnData *>(pld);
+            const auto *trd = reinterpret_cast<const struct oepl_tag_return_data *>(ev->data);
+            size_t data_len = len - sizeof(struct v2TagReturnData) - OEPL_TAG_RETURN_HDR_SIZE;
+            if (data_len > OEPL_TAG_RETURN_DATA_SIZE) data_len = OEPL_TAG_RETURN_DATA_SIZE;
+            const uint32_t now_ms = hal_.millis ? hal_.millis() : 0u;
+            const uint32_t now_epoch = hal_.epoch_sec ? hal_.epoch_sec() : (now_ms / 1000u);
+            std::string ws_json;
+            db_.record_tag_return(ev->mac, ev->rssi, ev->lqi, trd->dataVer, trd->dataType,
+                                  trd->partId, trd->data, data_len, now_epoch, now_ms,
+                                  hal_.on_tag_return_json ? &ws_json : nullptr);
+            if (hal_.on_tag_return_json && !ws_json.empty()) {
+                hal_.on_tag_return_json(ws_json);
+            }
             break;
         }
         default:

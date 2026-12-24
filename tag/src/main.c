@@ -2,6 +2,7 @@
 
 #include "board_config.h"
 #include "battery.h"
+#include "debug_proto.h"
 #include "debug_uart.h"
 #include "epd/epd.h"
 #include "epd/epd_spi.h"
@@ -28,6 +29,7 @@ RAM static uint32_t       s_ret_magic = 0;
 RAM static uint32_t       s_ret_fw_ver = 0;
 RAM static oepl_tag_ctx_t s_tag_ctx;
 RAM static uint32_t s_sleep_remaining_s = 0;
+RAM static uint32_t s_last_sleep_s = 0;
 RAM static bool     s_indefinite_sleep = false;
 RAM static bool     s_pending_splash = false;
 
@@ -169,6 +171,11 @@ static const oepl_tag_hal_t s_hal = {
     .on_cmd_deepsleep        = hal_cmd_deepsleep,
     .on_cmd_led_flash        = hal_cmd_led_flash,
     .on_cmd_set_tx_power     = hal_cmd_set_tx_power,
+    .on_debug_cmd            = debug_proto_handle_cmd,
+    .on_debug_stream_begin   = debug_proto_handle_stream_begin,
+    .on_debug_stream_block   = debug_proto_handle_stream_block,
+    .on_debug_stream_commit  = debug_proto_handle_stream_commit,
+    .on_flush_return_data    = debug_proto_flush,
 };
 
 _attribute_ram_code_ void irq_handler(void) {
@@ -318,10 +325,12 @@ int main(void) {
         led_blink(LED_GREEN, 60);
         wakeup_reason = had_cfg ? WAKEUP_REASON_BOOT : WAKEUP_REASON_FIRSTBOOT;
         s_sleep_remaining_s = 0;
+        s_last_sleep_s = 0;
         s_indefinite_sleep = false;
         s_pending_splash = true;
         s_ret_magic = RET_LAYOUT_MAGIC;
         s_ret_fw_ver = FILE_VERSION;
+        debug_proto_init();
     } else {
         debug_uart_init();
         led_restore_retention();
@@ -357,6 +366,7 @@ int main(void) {
         }
 
         // Active RF check-in cycle
+        debug_proto_set_context(&s_tag_ctx, &s_hal);
         radio_hw_init(s_tag_ctx.channel, s_tag_ctx.baseline_tx_dbm);
         irq_enable();
 
@@ -380,17 +390,22 @@ int main(void) {
         if (res.deepsleep_requested) {
             s_indefinite_sleep = true;
             s_sleep_remaining_s = 0;
+            s_last_sleep_s = 0;
             enter_retention_sleep(MAX_SLEEP_CHUNK_S);
             continue;
         }
 
         if (epd_is_busy()) {
-            s_sleep_remaining_s = oepl_post_refresh_sleep_sec(res.image_updated, res.next_checkin_sec);
+            uint32_t next_s = oepl_post_refresh_sleep_sec(res.image_updated || res.debug_handled,
+                                                          res.next_checkin_sec);
+            s_sleep_remaining_s = debug_proto_apply_sleep_override(next_s, s_last_sleep_s);
+            s_last_sleep_s = 0;
             enter_retention_sleep(0UL);
             continue;
         }
 
-        uint32_t total_s = res.next_checkin_sec;
+        uint32_t total_s = debug_proto_apply_sleep_override(res.next_checkin_sec, s_last_sleep_s);
+        s_last_sleep_s = total_s;
         uint32_t first_chunk_s = (total_s > MAX_SLEEP_CHUNK_S) ? MAX_SLEEP_CHUNK_S : total_s;
         s_sleep_remaining_s = total_s - first_chunk_s;
         enter_retention_sleep(first_chunk_s);

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "debug_proto.h"
 #include "epd_cache.h"
 #include "epd_pixel_map.h"
 #include "led_pattern.h"
@@ -56,6 +57,18 @@ static uint8_t  s_ap_last_tx_pwr_enc = 0;
 static uint8_t  s_ap_last_tx_ok_enc = 0;
 static int8_t   s_tag_tx_power_history[8];
 static int      s_tag_tx_power_hist_len = 0;
+
+struct captured_tag_ret {
+    uint8_t mac[8];
+    uint64_t data_ver;
+    uint8_t data_type;
+    uint8_t part_id;
+    uint8_t len;
+    uint8_t data[OEPL_TAG_RETURN_DATA_SIZE];
+};
+#define MAX_CAP_TAG_RET 32
+static struct captured_tag_ret s_ap_tag_rets[MAX_CAP_TAG_RET];
+static int s_ap_tag_ret_cnt = 0;
 
 // Tag staging & OTA mock storage
 static uint8_t  s_img_flash[128 * 1024];
@@ -147,9 +160,9 @@ static void drain_ap_v2_rx(void) {
 }
 
 static void handle_ap_v2_tx(const uint8_t *raw, size_t raw_len) {
-    (void)raw_len;
     const struct v2Header *h = (const struct v2Header *)raw;
     const uint8_t *pld = raw + sizeof(struct v2Header);
+    const size_t len = (raw_len >= sizeof(struct v2Header) + 2) ? (raw_len - sizeof(struct v2Header) - 2) : 0;
     if (h->flags & V2_FLAG_RESPONSE) return;
 
     // Queue ACK to be delivered asynchronously after v2_poll() returns
@@ -174,6 +187,20 @@ static void handle_ap_v2_tx(const uint8_t *raw, size_t raw_len) {
         const struct v2XferEnd *xe = (const struct v2XferEnd *)pld;
         s_ap_xfer_completes++;
         s_ap_last_xfer_ver = xe->dataVer;
+    } else if (h->type == V2_TAG_RETURN_DATA && len >= sizeof(struct v2TagReturnData) + OEPL_TAG_RETURN_HDR_SIZE) {
+        const struct v2TagReturnData *ev = (const struct v2TagReturnData *)pld;
+        const struct oepl_tag_return_data *trd = (const struct oepl_tag_return_data *)ev->data;
+        size_t dlen = len - sizeof(struct v2TagReturnData) - OEPL_TAG_RETURN_HDR_SIZE;
+        if (dlen > OEPL_TAG_RETURN_DATA_SIZE) dlen = OEPL_TAG_RETURN_DATA_SIZE;
+        if (s_ap_tag_ret_cnt < MAX_CAP_TAG_RET) {
+            struct captured_tag_ret *slot = &s_ap_tag_rets[s_ap_tag_ret_cnt++];
+            memcpy(slot->mac, ev->mac, 8);
+            slot->data_ver = trd->dataVer;
+            slot->data_type = trd->dataType;
+            slot->part_id = trd->partId;
+            slot->len = (uint8_t)dlen;
+            if (dlen > 0) memcpy(slot->data, trd->data, dlen);
+        }
     }
 }
 
@@ -1610,6 +1637,156 @@ static void test_post_refresh_and_led_pattern(void) {
     printf("PASS: test_post_refresh_and_led_pattern\n");
 }
 
+static void test_debug_protocol_rf_loopback(void) {
+    reset_sim(27);
+    s_ap_tag_ret_cnt = 0;
+    memset(s_ap_tag_rets, 0, sizeof(s_ap_tag_rets));
+    debug_proto_init();
+
+    oepl_tag_hal_t hal = make_hal();
+    hal.on_debug_cmd = debug_proto_handle_cmd;
+    hal.on_debug_stream_begin = debug_proto_handle_stream_begin;
+    hal.on_debug_stream_block = debug_proto_handle_stream_block;
+    hal.on_debug_stream_commit = debug_proto_handle_stream_commit;
+    hal.on_flush_return_data = debug_proto_flush;
+
+    oepl_tag_ctx_t ctx;
+    uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    static const uint8_t tag_mac[8] = {0xAA, 0xBB, 0xCC, 0xFE, 0xFF, 0x01, 0x02, 0xD0};
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0108, CAP_SUPPORTS_COMPRESSION, 27, NULL, 0ULL);
+    debug_proto_set_context(&ctx, &hal);
+
+    // 1. 0-byte DEBUG_OP_PING with fast nextCheckIn (2s -> NOT clamped to 5s)
+    const uint64_t ver_ping = 0xDB6000F000000001ULL;
+    s_ap_pending_payload = NULL;
+    s_ap_pending_size = 0;
+    s_ap_pending_ver = ver_ping;
+    struct v2SetPending sp = {0};
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = ver_ping;
+    sp.dataSize = 0;
+    sp.dataType = DATATYPE_DEBUG_DATA;
+    sp.dataTypeArg = DEBUG_OP_PING;
+    sp.nextCheckin = 0x8002; // 2s
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_BOOT, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.debug_handled && r.next_checkin_sec == 2);
+    assert(s_ap_tag_ret_cnt == 1);
+    assert(s_ap_tag_rets[0].data_ver == ver_ping);
+    assert(s_ap_tag_rets[0].data_type == TAG_RET_DEBUG_RESP);
+    assert(s_ap_tag_rets[0].part_id == TAG_RET_PART_FINAL);
+    assert(strstr((const char *)s_ap_tag_rets[0].data, "pong proto=1") != NULL);
+
+    // 2. Single-block (220 B) echo via custom opcode 0x01 -> multi-chunk uplink (220 B -> 3 chunks)
+    uint8_t echo_pld[220];
+    for (size_t i = 0; i < sizeof(echo_pld); i++) {
+        echo_pld[i] = (uint8_t)('A' + (i % 26));
+    }
+    const uint64_t ver_echo = 0xDB60000100000002ULL;
+    s_ap_pending_payload = echo_pld;
+    s_ap_pending_size = sizeof(echo_pld);
+    s_ap_pending_ver = ver_echo;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = ver_echo;
+    sp.dataSize = sizeof(echo_pld);
+    sp.dataType = DATATYPE_DEBUG_DATA;
+    sp.dataTypeArg = 0x01;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_ap_tag_ret_cnt = 0;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.debug_handled);
+    assert(s_ap_tag_ret_cnt == 3);
+    uint8_t reasm[220];
+    size_t reasm_len = 0;
+    for (int i = 0; i < 3; i++) {
+        assert(s_ap_tag_rets[i].data_ver == ver_echo);
+        assert((s_ap_tag_rets[i].part_id & TAG_RET_PART_MASK) == (uint8_t)i);
+        if (i < 2) assert((s_ap_tag_rets[i].part_id & TAG_RET_PART_FINAL) == 0);
+        else assert((s_ap_tag_rets[i].part_id & TAG_RET_PART_FINAL) != 0);
+        memcpy(reasm + reasm_len, s_ap_tag_rets[i].data, s_ap_tag_rets[i].len);
+        reasm_len += s_ap_tag_rets[i].len;
+    }
+    assert(reasm_len == sizeof(echo_pld));
+    assert(memcmp(reasm, echo_pld, sizeof(echo_pld)) == 0);
+
+    // 3. Multi-block (9000 B, 3 blocks) streaming via opcode 0x10
+    uint8_t big_pld[9000];
+    uint32_t expect_sum = 0;
+    for (size_t i = 0; i < sizeof(big_pld); i++) {
+        big_pld[i] = (uint8_t)((i * 37U + 13U) & 0xFFU);
+        expect_sum = (expect_sum * 33UL) ^ (uint32_t)big_pld[i];
+    }
+    const uint64_t ver_stream = 0xDB60001000000003ULL;
+    s_ap_pending_payload = big_pld;
+    s_ap_pending_size = sizeof(big_pld);
+    s_ap_pending_ver = ver_stream;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = ver_stream;
+    sp.dataSize = sizeof(big_pld);
+    sp.dataType = DATATYPE_DEBUG_DATA;
+    sp.dataTypeArg = 0x10;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_ap_tag_ret_cnt = 0;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.debug_handled);
+    assert(s_ap_tag_ret_cnt == 1);
+    char expect_resp[80];
+    snprintf(expect_resp, sizeof(expect_resp), "stream op=0x10 bytes=9000 sum=0x%08lX", (unsigned long)expect_sum);
+    assert(s_ap_tag_rets[0].len == strlen(expect_resp));
+    assert(memcmp(s_ap_tag_rets[0].data, expect_resp, strlen(expect_resp)) == 0);
+
+    // 4. Async retention log flush on DATATYPE_NOUPDATE check-in
+    assert(debug_proto_queue_log("EPD done OK ms=1234 busy=0"));
+    s_ap_tag_ret_cnt = 0;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && !r.debug_handled);
+    assert(s_ap_tag_ret_cnt == 1);
+    assert(s_ap_tag_rets[0].data_type == TAG_RET_DEBUG_LOG);
+    assert(strncmp((const char *)s_ap_tag_rets[0].data, "EPD done OK ms=1234 busy=0", 26) == 0);
+
+    // 5. Fast-poll session via DEBUG_OP_SET_POLL (interval=2s, duration=5s)
+    const uint8_t poll_pld[4] = {0x02, 0x00, 0x05, 0x00};
+    const uint64_t ver_poll = 0xDB6000F100000004ULL;
+    s_ap_pending_payload = poll_pld;
+    s_ap_pending_size = sizeof(poll_pld);
+    s_ap_pending_ver = ver_poll;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = ver_poll;
+    sp.dataSize = sizeof(poll_pld);
+    sp.dataType = DATATYPE_DEBUG_DATA;
+    sp.dataTypeArg = DEBUG_OP_SET_POLL;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_ap_tag_ret_cnt = 0;
+    s_rf_asleep = false;
+    r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.debug_handled);
+    assert(debug_proto_apply_sleep_override(40, 0) == 2);
+    assert(debug_proto_apply_sleep_override(40, 2) == 2);
+    assert(debug_proto_apply_sleep_override(40, 2) == 2);
+    assert(debug_proto_apply_sleep_override(40, 1) == 40); // expired back to normal interval
+
+    printf("PASS: test_debug_protocol_rf_loopback\n");
+}
+
 int main(void) {
     test_pixel_mapping();
     test_sleep_and_backoff();
@@ -1621,6 +1798,7 @@ int main(void) {
     test_tx_success_rate_tracking();
     test_missed_checkin_and_scan_recovery();
     test_post_refresh_and_led_pattern();
+    test_debug_protocol_rf_loopback();
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }

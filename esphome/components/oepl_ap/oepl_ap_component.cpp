@@ -121,6 +121,12 @@ void OEPLAccessPointComponent::setup() {
             web_->ws_send_tag(mac);
         }
     };
+    hal.on_tag_return_json = [this](const std::string &ws_json) {
+        ESP_LOGI(TAG, "tag_return: %.180s", ws_json.c_str());
+        if (web_ && web_->is_running()) {
+            web_->ws_broadcast_text(ws_json);
+        }
+    };
     hal.on_log_msg = [this](const std::string &msg) {
         ESP_LOGI(TAG, "%s", msg.c_str());
         if (web_ && web_->is_running()) {

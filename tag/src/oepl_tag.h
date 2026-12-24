@@ -64,6 +64,13 @@ typedef struct {
     void     (*on_cmd_deepsleep)(void);
     void     (*on_cmd_led_flash)(const uint8_t *pattern, size_t len);
     void     (*on_cmd_set_tx_power)(int8_t dbm);
+
+    // Optional debug protocol callbacks (DATATYPE_DEBUG_DATA = 0xD0 & PKT_TAG_RETURN_DATA)
+    void     (*on_debug_cmd)(uint8_t opcode, uint64_t ver, const uint8_t *data, uint16_t len);
+    bool     (*on_debug_stream_begin)(uint8_t opcode, uint64_t ver, uint32_t total_size);
+    bool     (*on_debug_stream_block)(uint8_t opcode, uint64_t ver, uint8_t block_id, const uint8_t *data, uint16_t len);
+    void     (*on_debug_stream_commit)(uint8_t opcode, uint64_t ver, uint32_t total_size);
+    void     (*on_flush_return_data)(void *tag_ctx, const void *tag_hal);
 } oepl_tag_hal_t;
 
 typedef struct {
@@ -93,6 +100,7 @@ typedef struct {
 typedef struct {
     bool     checked_in;
     bool     image_updated;
+    bool     debug_handled;
     bool     deepsleep_requested;
     uint32_t next_checkin_sec;
 } oepl_cycle_result_t;
@@ -121,6 +129,11 @@ uint32_t oepl_post_refresh_sleep_sec(bool image_updated, uint32_t next_checkin_s
 // Run a complete check-in cycle (optional channel scan + AVAIL_DATA_REQ + block transfer + action)
 oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
                                        uint8_t wakeup_reason, uint8_t *block_buf_4158);
+
+// Send a single or multi-part PKT_TAG_RETURN_DATA uplink to the AP (chunks into <=90 B frames)
+bool oepl_tag_send_return_data(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
+                               uint64_t data_ver, uint8_t data_type,
+                               const uint8_t *data, size_t len);
 
 #ifdef __cplusplus
 }

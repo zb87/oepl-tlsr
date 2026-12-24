@@ -52,6 +52,9 @@ class WebServer {
     esp_err_t handle_rawupload(httpd_req_t *req);
     esp_err_t handle_tag_cmd(httpd_req_t *req);
     esp_err_t handle_led_flash(httpd_req_t *req);
+    esp_err_t handle_debug_cmd(httpd_req_t *req);
+    esp_err_t handle_debug_logs(httpd_req_t *req);
+    esp_err_t handle_debug_logs_clear(httpd_req_t *req);
     esp_err_t handle_save_cfg(httpd_req_t *req);
     esp_err_t handle_reboot(httpd_req_t *req);
     esp_err_t handle_reboot_radio(httpd_req_t *req);

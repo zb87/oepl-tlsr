@@ -155,6 +155,7 @@ struct __packed oepl_block_data {
 };
 
 #define OEPL_TAG_RETURN_DATA_SIZE 90
+#define OEPL_TAG_RETURN_HDR_SIZE  11U
 
 struct __packed oepl_tag_return_data {
     uint8_t checksum;
@@ -163,6 +164,13 @@ struct __packed oepl_tag_return_data {
     uint8_t dataType;
     uint8_t data[OEPL_TAG_RETURN_DATA_SIZE];
 };
+
+// Tag return data types & partId flags for debug protocol uplinks
+#define TAG_RET_DEBUG_LOG         0xD0
+#define TAG_RET_DEBUG_BIN         0xD1
+#define TAG_RET_DEBUG_RESP        0xD2
+#define TAG_RET_PART_FINAL        0x80
+#define TAG_RET_PART_MASK         0x7F
 
 #define OEPL_BLOCK_PART_DATA_SIZE 99
 #define OEPL_BLOCK_MAX_PARTS      42
@@ -199,6 +207,15 @@ struct __packed oepl_block_request_ack {
 #define DATATYPE_TAG_CONFIG_DATA     0xA8
 #define DATATYPE_COMMAND_DATA        0xAF
 #define DATATYPE_CUSTOM_LUT_OTA      0xB0
+#define DATATYPE_DEBUG_DATA          0xD0
+
+// Debug protocol opcodes (for DATATYPE_DEBUG_DATA, dataTypeArgument)
+// 0x00..0xEF are reserved for custom tag handlers; 0xF0..0xF2 are built-in.
+#define DEBUG_OP_CUSTOM_MAX          0xEF
+#define DEBUG_OP_PING                0xF0
+#define DEBUG_OP_SET_POLL            0xF1
+#define DEBUG_OP_FLUSH_LOGS          0xF2
+#define OEPL_DEBUG_MAX_PAYLOAD_SIZE  65536UL
 
 // OEPL Tag Commands (for DATATYPE_COMMAND_DATA, dataTypeArgument)
 #define CMD_DO_REBOOT                0x00

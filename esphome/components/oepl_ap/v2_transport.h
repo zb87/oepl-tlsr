@@ -89,6 +89,7 @@ struct V2HostHal {
     std::function<uint32_t()> epoch_sec;
     std::function<void()> yield_ms;
     std::function<void(const uint8_t mac[8])> on_tag_updated;
+    std::function<void(const std::string &ws_json)> on_tag_return_json;
     std::function<void(const std::string &msg)> on_log_msg;
     std::function<void(bool active, uint32_t remaining_s)> on_permit_join_changed;
     std::function<void(uint8_t active_channel, bool scanning)> on_channel_changed;

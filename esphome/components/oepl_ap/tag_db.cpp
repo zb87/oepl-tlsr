@@ -269,12 +269,15 @@ static const char *datatype_label(uint8_t dt) {
         case DATATYPE_IMG_BMP: return "BMP";
         case DATATYPE_FW_UPDATE: return "FW Update";
         case DATATYPE_COMMAND_DATA: return "Command";
+        case DATATYPE_DEBUG_DATA: return "Debug";
         default: return "Data";
     }
 }
 
 static std::string event_kind_for(uint8_t dt, const char *phase) {
-    const char *prefix = (dt == DATATYPE_COMMAND_DATA) ? "command_" : ((dt == DATATYPE_FW_UPDATE) ? "fw_" : "image_");
+    const char *prefix = (dt == DATATYPE_COMMAND_DATA) ? "command_"
+                         : ((dt == DATATYPE_DEBUG_DATA) ? "debug_"
+                         : ((dt == DATATYPE_FW_UPDATE) ? "fw_" : "image_"));
     return std::string(prefix) + phase;
 }
 
@@ -757,6 +760,7 @@ bool TagDB::queue_pending_common(const uint8_t mac[8], uint64_t ver, const uint8
         t->image_datatype = datatype;
         t->pending_lut = lut;
         t->pending_ttl_min = ttl_min > 0 ? ttl_min : 10;
+        t->pending_next_checkin_override = 0;
         t->pending_file = filepath;
         t->pending_count = 1;
         t->next_update = 0;
@@ -810,6 +814,7 @@ static std::string queue_command_locked(TagRecord *t, uint8_t cmd_arg,
     t->pending_datatype = DATATYPE_COMMAND_DATA;
     t->pending_lut = cmd_arg;
     t->pending_ttl_min = 10;
+    t->pending_next_checkin_override = 0;
     t->pending_count = 1;
     t->needs_radio_sync = true;
     std::string detail = std::string("CMD ") + cmd_label(cmd_arg);
@@ -910,6 +915,199 @@ void TagDB::sync_default_tag_tx_power() {
     }
 }
 
+static bool is_printable_text_byte(uint8_t b) {
+    return (b >= 0x20 && b <= 0x7E) || b == '\n' || b == '\r' || b == '\t' || b >= 0x80;
+}
+
+static cJSON *tag_return_to_cjson(const TagReturnMsg &m) {
+    cJSON *obj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(obj, "id", m.id);
+    cJSON_AddNumberToObject(obj, "ts", m.timestamp);
+    cJSON_AddNumberToObject(obj, "ts_ms", m.timestamp_ms);
+    cJSON_AddStringToObject(obj, "mac", m.mac.c_str());
+    cJSON_AddStringToObject(obj, "alias", m.alias.c_str());
+    cJSON_AddNumberToObject(obj, "rssi", m.rssi);
+    cJSON_AddNumberToObject(obj, "lqi", m.lqi);
+    char ver_hex[17];
+    std::snprintf(ver_hex, sizeof(ver_hex), "%016llx", static_cast<unsigned long long>(m.data_ver));
+    cJSON_AddStringToObject(obj, "ver", ver_hex);
+    cJSON_AddNumberToObject(obj, "datatype", m.data_type);
+    cJSON_AddNumberToObject(obj, "part", m.part_id & TAG_RET_PART_MASK);
+    cJSON_AddBoolToObject(obj, "final", m.is_final);
+    cJSON_AddNumberToObject(obj, "len", static_cast<double>(m.payload.size()));
+
+    std::string hex;
+    hex.reserve(m.payload.size() * 2);
+    static const char kHex[] = "0123456789ABCDEF";
+    bool all_printable = true;
+    for (uint8_t b : m.payload) {
+        hex.push_back(kHex[(b >> 4) & 0x0F]);
+        hex.push_back(kHex[b & 0x0F]);
+        if (!is_printable_text_byte(b)) all_printable = false;
+    }
+    cJSON_AddStringToObject(obj, "hex", hex.c_str());
+
+    std::string text;
+    if ((m.data_type == TAG_RET_DEBUG_LOG || m.data_type == TAG_RET_DEBUG_RESP || all_printable) &&
+        !m.payload.empty()) {
+        text.reserve(m.payload.size());
+        for (uint8_t b : m.payload) {
+            text.push_back((b == 0) ? ' ' : static_cast<char>(b));
+        }
+    }
+    cJSON_AddStringToObject(obj, "text", text.c_str());
+    return obj;
+}
+
+bool TagDB::queue_pending_debug(const uint8_t mac[8], uint8_t opcode, uint64_t ver,
+                                uint16_t ttl_min, uint16_t next_checkin_override,
+                                const uint8_t *payload, size_t payload_len,
+                                std::shared_ptr<const PsramBuffer> ram_data,
+                                const std::string &filepath,
+                                uint64_t *assigned_ver_out) {
+    if (payload_len > OEPL_DEBUG_MAX_PAYLOAD_SIZE) {
+        return false;
+    }
+    std::string ev_json;
+    uint64_t eff_ver = ver;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        TagRecord *t = find_mut(mac);
+        if (!t) return false;
+        static uint32_t s_dbg_seq = 1;
+        if (eff_ver == 0) {
+            eff_ver = (static_cast<uint64_t>(0xDB600000ULL | opcode) << 32) | (s_dbg_seq++);
+        }
+        if (!t->pending_file.empty() && t->pending_file != filepath) {
+            schedule_delete_locked(t->pending_file);
+        }
+        t->pending_ram_data.reset();
+        t->pending_inline_data.clear();
+        t->pending_file.clear();
+
+        if (ram_data) {
+            t->pending_ram_data = std::move(ram_data);
+        } else if (!filepath.empty()) {
+            t->pending_file = filepath;
+        } else if (payload && payload_len > 0) {
+            t->pending_inline_data.assign(payload, payload + payload_len);
+        }
+
+        t->has_pending = true;
+        t->pending_ver = eff_ver;
+        t->pending_size = static_cast<uint32_t>(payload_len);
+        t->pending_datatype = DATATYPE_DEBUG_DATA;
+        t->pending_lut = opcode;
+        t->pending_ttl_min = ttl_min > 0 ? ttl_min : 10;
+        t->pending_next_checkin_override = next_checkin_override;
+        t->pending_count = 1;
+        t->dl_active_ver = 0;
+        t->dl_active_block = -1;
+        t->dl_active_last_parts = 0;
+        t->needs_radio_sync = true;
+
+        char det[64];
+        std::snprintf(det, sizeof(det), "Debug op 0x%02X (%lu B)", opcode,
+                      static_cast<unsigned long>(payload_len));
+        ev_json = record_event_locked(*t, "debug_queued", eff_ver, static_cast<uint32_t>(payload_len),
+                                      DATATYPE_DEBUG_DATA, det);
+    }
+    if (assigned_ver_out) *assigned_ver_out = eff_ver;
+    emit_event_ws(ev_json);
+    return true;
+}
+
+uint32_t TagDB::record_tag_return(const uint8_t mac[8], int8_t rssi, uint8_t lqi,
+                                  uint64_t data_ver, uint8_t data_type, uint8_t part_id,
+                                  const uint8_t *data, size_t len,
+                                  uint32_t now_epoch, uint32_t now_ms,
+                                  std::string *ws_json_out) {
+    static constexpr size_t kMaxDebugLogs = 128;
+    if (len > OEPL_TAG_RETURN_DATA_SIZE) len = OEPL_TAG_RETURN_DATA_SIZE;
+
+    uint32_t id = 0;
+    std::string ws_json;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        TagReturnMsg msg;
+        msg.id = ++next_debug_log_id_;
+        id = msg.id;
+        msg.timestamp = now_epoch;
+        msg.timestamp_ms = now_ms;
+        msg.mac = mac_to_str(mac);
+        const TagRecord *t = find_const(mac);
+        if (t) msg.alias = t->alias;
+        msg.rssi = rssi;
+        msg.lqi = lqi;
+        msg.data_ver = data_ver;
+        msg.data_type = data_type;
+        msg.part_id = part_id;
+        msg.is_final = (part_id & TAG_RET_PART_FINAL) != 0;
+        if (data && len > 0) {
+            msg.payload.assign(data, data + len);
+        }
+        while (debug_logs_.size() >= kMaxDebugLogs) {
+            debug_logs_.pop_front();
+        }
+        debug_logs_.push_back(msg);
+
+        if (ws_json_out) {
+            cJSON *wrap = cJSON_CreateObject();
+            cJSON_AddItemToObject(wrap, "tagReturn", tag_return_to_cjson(msg));
+            char *printed = cJSON_PrintUnformatted(wrap);
+            cJSON_Delete(wrap);
+            if (printed) {
+                ws_json.assign(printed);
+                cJSON_free(printed);
+            }
+        }
+    }
+    if (ws_json_out) *ws_json_out = std::move(ws_json);
+    return id;
+}
+
+std::string TagDB::build_debug_logs_json(const uint8_t *filter_mac, uint32_t since_id, size_t limit) const {
+    if (limit == 0) limit = 64;
+    if (limit > 128) limit = 128;
+    const std::string filter_str = filter_mac ? mac_to_str(filter_mac) : "";
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<const TagReturnMsg *> matched;
+    for (const auto &m : debug_logs_) {
+        if (m.id <= since_id) continue;
+        if (!filter_str.empty() && m.mac != filter_str) continue;
+        matched.push_back(&m);
+    }
+    const size_t start = (matched.size() > limit) ? (matched.size() - limit) : 0;
+    cJSON *doc = cJSON_CreateObject();
+    cJSON_AddBoolToObject(doc, "ok", true);
+    cJSON_AddNumberToObject(doc, "latest_id", next_debug_log_id_);
+    cJSON *arr = cJSON_AddArrayToObject(doc, "logs");
+    for (size_t i = start; i < matched.size(); i++) {
+        cJSON_AddItemToArray(arr, tag_return_to_cjson(*matched[i]));
+    }
+    char *printed = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    std::string res = printed ? std::string(printed) : "{\"ok\":true,\"latest_id\":0,\"logs\":[]}";
+    if (printed) cJSON_free(printed);
+    return res;
+}
+
+void TagDB::clear_debug_logs(const uint8_t *filter_mac) {
+    const std::string filter_str = filter_mac ? mac_to_str(filter_mac) : "";
+    std::lock_guard<std::mutex> lock(mu_);
+    if (filter_str.empty()) {
+        debug_logs_.clear();
+        return;
+    }
+    for (auto it = debug_logs_.begin(); it != debug_logs_.end(); ) {
+        if (it->mac == filter_str) {
+            it = debug_logs_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 bool TagDB::clear_pending(const uint8_t mac[8]) {
     std::string ev_json;
     {
@@ -926,6 +1124,7 @@ bool TagDB::clear_pending(const uint8_t mac[8]) {
         t->pending_inline_data.clear();
         t->has_pending = false;
         t->pending_count = 0;
+        t->pending_next_checkin_override = 0;
         t->needs_radio_sync = false;
         t->pending_tx_power_sync = false;
         t->dl_active_ver = 0;
@@ -975,7 +1174,13 @@ bool TagDB::mark_xfer_complete(const uint8_t mac[8], uint64_t ver, uint32_t now_
             t->dl_active_last_parts = 0;
             t->dl_xfer_ok++;
             const bool is_cmd = (t->pending_datatype == DATATYPE_COMMAND_DATA);
+            const bool is_dbg = (t->pending_datatype == DATATYPE_DEBUG_DATA);
+            char dbg_det[48];
             const char *det = is_cmd ? cmd_label(t->pending_lut) : datatype_label(t->pending_datatype);
+            if (is_dbg) {
+                std::snprintf(dbg_det, sizeof(dbg_det), "Debug op 0x%02X", t->pending_lut);
+                det = dbg_det;
+            }
             ev_json = record_event_locked(*t, event_kind_for(t->pending_datatype, "success"),
                                           t->pending_ver, t->pending_size, t->pending_datatype, det);
             if (is_cmd && t->pending_lut == CMD_DO_SET_TX_POWER && !t->pending_inline_data.empty()) {
@@ -986,12 +1191,15 @@ bool TagDB::mark_xfer_complete(const uint8_t mac[8], uint64_t ver, uint32_t now_
             t->pending_inline_data.clear();
             t->has_pending = false;
             t->pending_count = 0;
+            t->pending_next_checkin_override = 0;
             t->needs_radio_sync = false;
-            if (!is_cmd && t->pending_datatype != DATATYPE_FW_UPDATE) {
+            if (!is_cmd && !is_dbg && t->pending_datatype != DATATYPE_FW_UPDATE) {
                 t->update_count++;
                 t->update_last = now_epoch;
             }
-            db_dirty_ = true;
+            if (!is_dbg) {
+                db_dirty_ = true;
+            }
         }
     }
     emit_event_ws(ev_json);
@@ -1018,6 +1226,7 @@ bool TagDB::mark_xfer_timeout(const uint8_t mac[8], uint64_t ver) {
             t->pending_inline_data.clear();
             t->has_pending = false;
             t->pending_count = 0;
+            t->pending_next_checkin_override = 0;
             t->needs_radio_sync = false;
         }
     }

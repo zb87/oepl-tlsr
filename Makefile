@@ -2,6 +2,7 @@
 
 TARGET ?= m3na
 DEBUG ?= 0
+DEBUG_PROTO ?= 0
 BAUD ?= 1000000
 AP_HOST ?= oepl-ap-wt32.local
 FORCE ?= 0
@@ -9,10 +10,10 @@ FORCE ?= 0
 all: tag-all ap-radio
 
 tag:
-	@$(MAKE) -C tag build-target TARGET=$(TARGET) DEBUG=$(DEBUG)
+	@$(MAKE) -C tag build-target TARGET=$(TARGET) DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO)
 
 tag-all:
-	@$(MAKE) -C tag all DEBUG=$(DEBUG)
+	@$(MAKE) -C tag all DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO)
 
 ap-radio:
 	@$(MAKE) -C ap-radio all BAUD=$(BAUD)
