@@ -7,4 +7,6 @@
 *.bin
 !tag/reference/**/*.bin
 **/__pycache__/
+case/**/exports/
+case/**/annotations.json
 .DS_Store

@@ -10,7 +10,7 @@ Support-free, snap-fit 3D-printed enclosures (`Top Plate` + `Base Plate`) and ha
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
 | [`endor0420/`](endor0420/) | BLOZI Endor 4.2" (`endor0420`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger | `99.0 × 88.0 × 10.6` | `102.7 × 46.0 × 14.7` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`endor0420/README.md`](endor0420/README.md) |
 | [`endor0750/`](endor0750/) | BLOZI Endor 7.5" (`endor0750`) | 523450 1000 mAh LiPo + USB-C 3.3 V charger *(fits 180×180 mm A1 Mini)* | `177.5 × 122.9 × 10.9` | `181.2 × 62.0 × 15.2` *(2× `97.0 × 62.0 × 15.2`)* | `top_plate.stl`, `base_plate.stl`, `case_sleeve_left.stl`, `case_sleeve_right.stl`, `case_sleeve.stl` | [`endor0750/README.md`](endor0750/README.md) |
-| [`xm3na/`](xm3na/) | Hanshow Stellar-XM3N@ (`xm3na`) | Stock 3× CR2450 battery pack | `85.0 × 42.3 × 10.05` | `88.7 × 17.65 × 25.0` | `top_plate.stl`, `base_plate.stl`, `case_sleeve.stl` | [`xm3na/README.md`](xm3na/README.md) |
+| [`xm3na/`](xm3na/) | Hanshow Stellar-XM3N@ (`xm3na`) | Stock 3× CR2450 battery pack *(bare glass, no silicone)* | `81.4 × 40.6 × 12.45` | Flush recessed T-slot + `28.0 × 10.8 × 5.1` clip | `front_shell.stl`, `pcb_retainer.stl`, `back_cover.stl`, `wall_clip.stl` | [`xm3na/README.md`](xm3na/README.md) |
 
 ---
 
@@ -36,7 +36,7 @@ Every file in `stl/` is already oriented flat on `Z = 0` for **100% support-free
 - **Nozzle / Layer Height:** `0.4 mm` nozzle, **`0.20 mm` layer height** (or `0.16 mm` for crispest 45° bezel chamfers and snap detents)
 - **Walls / Infill:** `3` perimeters, `15–20%` gyroid/grid infill
 - **Supports:** **Off** (all overhangs are 45° chamfered)
-- **Orientation:** `top_plate.stl` front-face down, `base_plate.stl` back-face down, `case_sleeve*.stl` **flat on its back** for `endor0420`/`endor0750` (for `endor0750`, stack `case_sleeve_left.stl` + `case_sleeve_right.stl` at `0°` on a single `180 × 180 mm` plate, or rotate 1-piece `case_sleeve.stl` **45° diagonally**); `xm3na`'s sleeve prints upright on its bottom edge
+- **Orientation:** `top_plate.stl` / `front_shell.stl` front-face down, `base_plate.stl` / `back_cover.stl` back-face down, `pcb_retainer.stl` flat front-face down (battery cradle facing up), `case_sleeve*.stl` **flat on its back** for `endor0420`/`endor0750` (for `endor0750`, stack `case_sleeve_left.stl` + `case_sleeve_right.stl` at `0°` on a single `180 × 180 mm` plate, or rotate 1-piece `case_sleeve.stl` **45° diagonally**); `xm3na`'s `wall_clip.stl` prints upright on its flush top edge (zero overhangs)
 
 ---
 

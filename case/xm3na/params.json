@@ -2,56 +2,59 @@
   "active": {
     "back_t": 1,
     "bat_h": 24.6,
-    "bat_pcb_gap": 1.5,
     "bat_t": 6.1,
     "bat_w": 73.9,
-    "case_clear": 0.25,
-    "case_h": 25,
-    "corner_r": 3,
-    "disp_h": 37.8,
-    "disp_w": 80.5,
-    "front_t": 1,
-    "mod_clear": 0.25,
-    "mod_depth": 4.4,
+    "border_tbr": 2.9,
+    "corner_r": 2,
+    "fpc_h": 14,
+    "fpc_w": 1.6,
+    "front_t": 0.8,
+    "glass_clear": 0.5,
+    "glass_d": 1.1,
+    "glass_h": 36.4,
+    "glass_w": 72,
+    "led_d": 1.6,
+    "led_from_right": 1,
+    "led_from_top": 3.2,
+    "led_h": 3.2,
+    "led_hole_d": 1.9,
+    "led_w": 2.8,
+    "mount_clear": 0.25,
+    "pcb_clear": 0.2,
+    "pcb_d": 0.8,
+    "pcb_glass_gap": 1.4,
+    "pcb_h": 29.4,
+    "pcb_left_standout": 2,
+    "pcb_top_offset": 0,
+    "pcb_w": 79,
     "print_layout": false,
-    "show_case": true,
-    "show_hardware": true,
+    "retainer_t": 0.6,
+    "show_hardware": false,
+    "show_wall_clip": true,
     "snap_clear": 0.15,
+    "socket_flange_t": 1.2,
     "vis_h": 30.6,
+    "vis_margin": 0.6,
     "vis_w": 60,
-    "wall": 2
+    "wall": 1.6,
+    "wall_clip_screw_holes": false,
+    "wall_pcb": 1
   },
   "presets": {},
   "partDisplay": {
-    "Top Plate": {
+    "Front Shell": {
       "visible": true,
       "ghost": false
     },
-    "Base Plate": {
+    "PCB Retainer": {
+      "visible": false,
+      "ghost": false
+    },
+    "Back Cover": {
       "visible": true,
       "ghost": false
     },
-    "Case": {
-      "visible": false,
-      "ghost": false
-    },
-    "REF: Display Module": {
-      "visible": false,
-      "ghost": false
-    },
-    "REF: Visible Screen": {
-      "visible": false,
-      "ghost": false
-    },
-    "REF: LED": {
-      "visible": false,
-      "ghost": false
-    },
-    "REF: Main Board": {
-      "visible": false,
-      "ghost": false
-    },
-    "REF: Battery (3x CR2450)": {
+    "Wall Clip": {
       "visible": false,
       "ghost": false
     }
