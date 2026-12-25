@@ -205,6 +205,7 @@ Disassembly of `0x5E84`, `0x5F34`, `0x5F58`, and `0x6340` confirms a Solomon Sys
 * **Red Plane (`0x26`, `Write RAM RED`):** Streams `15,000` bytes (`0x3A98`) directly from internal flash (`0x6598`).
 * **Display Update (`0x6050`–`0x6062`):** Sends `0x22` (`Display Update Control 2`) with `0xF7`, followed by `0x20` (`Master Activation`), waits for `EPD_BUSY` (`PC6`), and enters Deep Sleep (`0x10 -> 0x01` at `0x5F36`).
 * **Built-in Code-128 Barcode Renderer (`0x6340`):** Identical to `0750` (Code-128 tables at `0x8B5C`/`0x8DF0`, 0–9 digit font at `0x9050`), scaled for $400 \times 300$ (`50` bytes/row) to display the 10-digit ID `0000041151`.
+* **Live hardware tuning summary (`420-debug`, `op 0x10`/`0x11`, `temp = 23.5 °C`, OTP `vcom=0x50`):** Tuned `227 B` LUTs achieve `Fast BWR` **`~16.39 s`** (readable B&W + R-as-B at `2.00 s`), `Fast B&W` **`~3.82 s @ 50 Hz`**, `Partial B&W` **`~1.81 s`** (`0x3C=0x80` VCOM border), and **Single-Pass** `0xCF` `SelG5-BWR` **`16.38 s`** / `SelG5-BW` **`3.82 s`** / `SelG5-BW-Fast` **`2.57 s`** (see [`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md)).
 
 ### 6.2 Proprietary 2.4 GHz RF & NFC Subsystems
 

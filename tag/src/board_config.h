@@ -20,16 +20,19 @@
 #define DEV_DISPLAY_STR          "2.66\" BWR (296x152)"
 #define OEPL_HW_TYPE             0x56
 #define EPD_CTRL_SSD1680         1
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #elif (BOARD == BOARD_HANSHOW_E31PA)
 #define DEV_NAME                 "TLSR-OEPL-XL3Na"
 #define DEV_DISPLAY_STR          "4.2\" BWR (400x300)"
 #define OEPL_HW_TYPE             0x63
 #define EPD_CTRL_UC8176          1
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #elif (BOARD == BOARD_ENDOR_0420)
 #define DEV_NAME                 "TLSR-OEPL-Endor0420"
 #define DEV_DISPLAY_STR          "4.2\" BWR (400x300)"
 #define OEPL_HW_TYPE             0x63
 #define EPD_CTRL_SSD1683         1
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #elif (BOARD == BOARD_ENDOR_0750)
 #define DEV_NAME                 "TLSR-OEPL-Endor0750"
 #define DEV_DISPLAY_STR          "7.5\" BWR (800x480)"
@@ -45,11 +48,13 @@
 #define EPD_CTRL_UC8179          1
 #define EPD_DTM2_ACTIVE_HIGH     1
 #define EPD_UC8179_LEGACY_1B_CDI 0
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #else
 #define DEV_NAME                 "TLSR-OEPL-M3Na"
 #define DEV_DISPLAY_STR          "2.13\" BWR (250x122)"
 #define OEPL_HW_TYPE             0x45
 #define EPD_CTRL_UC8151          1
+#define EPD_SUPPORTS_SELECTIVE_G5 1
 #endif
 
 #ifndef EPD_SUPPORTS_SELECTIVE_G5

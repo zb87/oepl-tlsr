@@ -23,4 +23,8 @@ static inline uint8_t epd_hw_splash_dtm1_byte(uint32_t idx, uint8_t bw) {
     return (uint8_t)(~bw);
 }
 
+#if !EPD_UC8179_LEGACY_1B_CDI
+void epd_uc8179_init_sel_bwr_pass2(void);
+#endif
+
 #endif // _EPD_UC8179_H_

@@ -14,7 +14,7 @@ This document provides a comprehensive technical reverse engineering, architectu
 * **Flash Status Register:** `0x2C` (Status: `READY`, Block Protection: `BP=3`, memory blocks write-protected in factory state)
 * **Factory IEEE / BLE MAC Address:** **`48:A0:6D:F0:06:AB`** (located at Flash `0x01F000`, Little-Endian raw bytes: `AB 06 F0 6D A0 48`, OUI `48:A0:6D` registered to **Telink Semiconductor (Shanghai) Co., Ltd.**)
 * **ESL Barcode / Serial Number IDs:** **`095146231463444196`** (18-digit) and **`0951461463444196`** (16-digit) (located at Flash `0x00C21C` and `0x07D01C`)
-* **Display Hardware:** $2.13''$ 3-Color (Black, White, Red) Active Matrix Electrophoretic Display (AMEPD), $250\times 122$ pixel resolution, driven by an UltraChip **UC8151** (also compatible with **IL0373** / **SSD1619**) controller IC
+* **Display Hardware:** $2.13''$ 3-Color (Black, White, Red) Active Matrix Electrophoretic Display (AMEPD), $250\times 122$ pixel resolution, driven by an UltraChip **`UC8253` (`UC8253c`, `0x70 REV = 00 08 FE`)** 7-byte-LUT controller IC (`UC8151D`-compatible command set; datasheet [`UC8253.pdf`](./UC8253.pdf))
 * **NFC Transceiver:** Fudan Microelectronics **FM11NC08** $I^2C$ NFC Tag IC with pre-configured NDEF record
 * **Firmware Architecture:** Multi-Stage Boot System:
   * **Stage 1 (Flash `0x00000`–`0x09730`):** Telink SWS / Hardware Bootloader (`_bin_size_ = 0x9730` / 38,704 bytes)
@@ -46,7 +46,7 @@ graph TD
     end
 
     subgraph Hardware_IO ["External Peripherals & ESL Board Subsystems"]
-        EPD["2.13'' 3-Color E-Paper Display (250x122)<br>Controller: UC8151 / IL0373 (90° Rotated Scanning)<br>SPI: PB4 (CS), PB5 (CLK), PB6 (MOSI)<br>Control: PD4 (RST), PD7 (DC), PA1 (BUSY: Low=Busy)<br>Power Switch: PC5 (Active-Low P-MOSFET)"]
+        EPD["2.13'' 3-Color E-Paper Display (250x122)<br>Controller: UC8253 / UC8151D (90° Rotated Scanning)<br>SPI: PB4(CS), PB5(CLK), PB6(MOSI)<br>Control: PD4(RST), PD7(DC), PA1(BUSY: Low=Busy)<br>Power Switch: PC5 (Active-Low P-MOSFET)"]
         NFC["Fudan Micro FM11NC08 NFC IC<br>I2C: PC0 (SDA), PC1 (SCL)<br>Interrupt: PC4 (IRQ), CS: PC6"]
         LED["Status RGB LED Indicator<br>PD2 (Red), PD3 (Green), PA7 (Blue / SWS)"]
         VBAT["Battery Monitor (2x CR2450, 3.0V, 1200 mAh)<br>Internal SAR ADC via PB0 / VDD ('adc %dmV')"]
@@ -219,7 +219,7 @@ Reverse engineering of the stock firmware binaries and hardware testing confirms
 | **Status LED: Blue** | `PA7` | `0x0080` (PA7) | Output (Active Low) | Multiplexed with SWS pad; flashes blue during RF activity |
 | **Status LED: Red** | `PD2` | `0x0304` (PD2) | Output (Active Low) | Driven low during battery warnings, display refresh, or unassociated state |
 | **Status LED: Green** | `PD3` | `0x0308` (PD3) | Output (Active Low) | Driven low on RF packet sync, image reception, and network check-in |
-| **EPD Chip Select** | `PB4` | `0x0110` (PB4) | Output (Active Low) | Hardware SPI Slave Select line to UC8151 controller |
+| **EPD Chip Select** | `PB4` | `0x0110` (PB4) | Output (Active Low) | Hardware SPI Slave Select line to `UC8253` controller |
 | **EPD Serial Clock** | `PB5` | `0x0120` (PB5) | Output (SPI CLK) | Synchronous SPI clock (CPOL=0, CPHA=0) |
 | **EPD Data Out (MOSI)**| `PB6` | `0x0140` (PB6) | Output (SPI MOSI) | Serial display image pixel and command stream |
 | **EPD Hardware Reset** | `PD4` | `0x0310` (PD4) | Output (Active Low) | Hardware reset line; driven low for 10 ms during display init |
@@ -235,7 +235,7 @@ Reverse engineering of the stock firmware binaries and hardware testing confirms
 
 > [!IMPORTANT]
 > **Display Power Isolation Mechanics:**
-> To achieve microamp sleep currents, the factory firmware drives `PC5` HIGH to cut VDD to the UC8151 controller after each refresh cycle. In addition, the firmware floats/tristates `PB4`, `PB5`, `PB6`, `PD4`, and `PD7`. If these pins were left driven HIGH, parasitic current would leak through the controller's internal ESD clamping diodes, increasing sleep draw by hundreds of microamps.
+> To achieve microamp sleep currents, the factory firmware drives `PC5` HIGH to cut VDD to the `UC8253` controller after each refresh cycle. In addition, the firmware floats/tristates `PB4`, `PB5`, `PB6`, `PD4`, and `PD7`. If these pins were left driven HIGH, parasitic current would leak through the controller's internal ESD clamping diodes, increasing sleep draw by hundreds of microamps.
 
 ---
 
@@ -274,9 +274,16 @@ When an NFC-capable smartphone (Android or iOS) approaches the electronic shelf 
 * **Screen Diagonal:** $2.13\,\text{inches}$
 * **Pixel Resolution:** $250\,\text{pixels} \times 122\,\text{pixels}$ ($30,500\,\text{pixels}$ total)
 * **Color Capabilities:** **3-Color (Black, White, Red)**
-* **Display Controller:** UltraChip **UC8151** (SSD1619 / IL0373 compatible command set)
-* **Refresh Duration:** **~15.15 seconds** using factory 3-Color OTP waveform sequence
+* **Display Controller:** UltraChip **`UC8253` (`UC8253c`, `0x70 REV = 00 08 FE`)** — `UC8151D`-family 7-byte-LUT controller (`56 B` = 8 × 7 B/channel on `0x20..0x24`; **NOT** 6-byte `UC8151c` / `IL0373`; datasheet [`UC8253.pdf`](./UC8253.pdf))
+* **Refresh Duration (Live Verified):** Factory OTP Full BWR **`17.57 s`** (`869f @ 50.0 Hz`, `PLL=0x09`); tuned `oepl-tlsr` waveforms achieve **`9.07 s` Fast BWR**, **`3.05 s` Fast B&W**, **`1.41 s` Partial B&W**, **`2.41 s` `SelG5-BW-Fast`**, and **`~9.2 s` Two-Pass `SelG5-BWR`** (full metrics in [`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md))
 * **Refresh Current:** ~8.0 mA drawn by on-chip charge pump boost converters during waveform execution
+
+> [!IMPORTANT]
+> **Live Hardware & Silicon Findings (`213-debug`, `op 0x10`/`0x11`):**
+> - **OTP Bank 5 (`20–25 °C`):** `PLL=0x09` (`50.0 Hz` exact), `PWR=03 00 3F 3F 19` (`VDHR=0x19`), `VCOM_DC=0x13`, `TCON=0x22`, `CDI=0x57` (white border), `BTST=C7 00 C7`.
+> - **Red border fix:** Legacy `0x50=0x97` (`VBD=10`) draws a bright solid Red border around splash/full refreshes; OTP **`0x50=0x57`** (`VBD=01, DDX=01`) restores a clean white border.
+> - **No start red flash:** Custom `Fast BWR` (`fa1b`, `9.07 s`) applies `+VDHR` only after neutral bipolar shaking and white/black clearing, eliminating the OTP `G0–G2` full-screen pale red flash.
+> - **`KW` plane order & `REG=1` quirks:** In `KW` mode (`0xFF 0x0D`), **`0x10=OLD` / `0x13=NEW`**, and `VS=11b (+VDHR)` is gated (requiring Two-Pass `SelG5-BWR`). Writing OTP `0x06 BTST=C7 00 C7` in `REG=1` mode hangs `BUSY=1` on long LUTs; keep the post-reset default `BTST`. Never use `0x77`/`0xF7` (`DDX=11` inverts `DTM2` to full Red background).
 
 ### 8.2 Rotated Scanning Geometry & Bit-Plane Formulas
 Disassembly of the stock display driver in sector `0x3D000` reveals that the UC8151 controller addresses the panel in a **90-degree rotated column layout** (128 gate/source lines vertically $\times$ 250 columns horizontally):

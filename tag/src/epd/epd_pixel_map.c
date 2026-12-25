@@ -3,7 +3,10 @@
 #include "oepl_proto.h"
 
 bool epd_board_supports_fast_bwr(uint8_t board_id) {
-    return board_id == BOARD_ENDOR_0420 ||
+    return board_id == BOARD_HANSHOW_E31HA ||
+           board_id == BOARD_HANSHOW_E31A ||
+           board_id == BOARD_HANSHOW_E31PA ||
+           board_id == BOARD_ENDOR_0420 ||
            board_id == BOARD_ENDOR_0750 ||
            board_id == BOARD_ENDOR_0750_NFC;
 }

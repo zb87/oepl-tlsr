@@ -17,7 +17,7 @@ This document provides a comprehensive technical reverse engineering, architectu
 * **ESL Barcode / Serial Number IDs:** **`271051001402011803`** (18-digit) and **`2710511402011803`** (16-digit) (located at Flash `0x00C21C` and `0x07D01C`)
 * **Hardware Model Indicator:** **`"RVxSPA"`** (located at Flash `0x7D002`, identifying Stellar P / E31PA series)
 * **Factory Calibration Timestamp:** **`0x54A74E48`** (`48 4E A7 54` in Little-Endian)
-* **Display Hardware:** $4.2''$ 3-Color (Black, White, Red) Active Matrix Electrophoretic Display (AMEPD), **$400\times 300$** pixel resolution (120 DPI), driven by an UltraChip **UC8176** (compatible with GoodDisplay 4.2" BWR) controller IC, confirmed via internal display geometry descriptor table at Flash `0x03F008` (`44 01 2c 01 90 01 a4 78`, where `0x012C` = 300 height, `0x0190` = 400 width)
+* **Display Hardware:** $4.2''$ 3-Color (Black, White, Red) Active Matrix Electrophoretic Display (AMEPD), **$400\times 300$** pixel resolution (120 DPI), driven by an UltraChip **`UC8276` (`UC8276c`, `0x70 REV = 00 07 00`)** 7-byte-LUT controller IC (`UC8176`-compatible command set; datasheet [`UC8276.pdf`](./UC8276.pdf)), confirmed via internal display geometry descriptor table at Flash `0x03F008` (`44 01 2c 01 90 01 a4 78`, where `0x012C` = 300 height, `0x0190` = 400 width)
 * **NFC Transceiver:** Fudan Microelectronics **FM11NC08** $I^2C$ NFC Tag IC with pre-configured NDEF record
 * **Battery & Power Subsystem:** 4-cell battery pack ($600\,\text{mAh} \times 4$, 3.0V nominal, 2,400 mAh total capacity) with internal SAR ADC voltage monitoring (`adc %dmV`)
 * **Firmware Architecture:** Multi-Stage Boot System:
@@ -49,7 +49,7 @@ graph TD
     end
 
     subgraph Hardware_IO ["External Peripherals & ESL Board Subsystems"]
-        EPD["4.2'' 3-Color E-Paper Display (400x300, 120 DPI)<br>Controller: UC8176 (Horizontal Scanning)<br>SPI: PB4 (CS), PB5 (CLK), PB6 (MOSI)<br>Control: PD4 (RST), PD7 (DC), PA1 (BUSY: Low=Busy)<br>Power Switch: PB7 (Active-Low P-MOSFET)"]
+        EPD["4.2'' 3-Color E-Paper Display (400x300, 120 DPI)<br>Controller: UC8276 / UC8176 (Horizontal Scanning)<br>SPI: PB4(CS), PB5(CLK), PB6(MOSI)<br>Control: PD4(RST), PD7(DC), PA1(BUSY: Low=Busy)<br>Power Switch: PB7 (Active-Low P-MOSFET)"]
         NFC["Fudan Micro FM11NC08 NFC IC<br>I2C: PC0 (SDA), PC1 (SCL)<br>Interrupt: PC4 (IRQ), CS: PC6"]
         LED["Status RGB LED Indicator<br>PD2 (Red), PD3 (Green), PA7 (Blue / SWS)"]
         VBAT["Battery Pack Monitor (4x Battery, 3.0V, 2400 mAh)<br>Internal SAR ADC via PB0 / VDD ('adc %dmV')"]
@@ -243,7 +243,7 @@ Reverse engineering of the stock firmware binaries and hardware testing confirms
 | **Status LED: Blue** | `PA7` | `0x0080` (PA7) | Output (Active Low) | Multiplexed with SWS pad; flashes blue during RF activity |
 | **Status LED: Red** | `PD2` | `0x0304` (PD2) | Output (Active Low) | Driven low during battery warnings, display refresh, or unassociated state |
 | **Status LED: Green** | `PD3` | `0x0308` (PD3) | Output (Active Low) | Driven low on RF packet sync, image reception, and network check-in |
-| **EPD Chip Select** | `PB4` | `0x0110` (PB4) | Output (Active Low) | Hardware SPI Slave Select line to UC8176 controller |
+| **EPD Chip Select** | `PB4` | `0x0110` (PB4) | Output (Active Low) | Hardware SPI Slave Select line to `UC8276` controller |
 | **EPD Serial Clock** | `PB5` | `0x0120` (PB5) | Output (SPI CLK) | Synchronous SPI clock (CPOL=0, CPHA=0) |
 | **EPD Data Out (MOSI)**| `PB6` | `0x0140` (PB6) | Output (SPI MOSI) | Serial display image pixel and command stream |
 | **EPD Hardware Reset** | `PD4` | `0x0310` (PD4) | Output (Active Low) | Hardware reset line; driven low for 10 ms during display init |
@@ -299,7 +299,13 @@ When an NFC-capable smartphone (Android or iOS) approaches the electronic shelf 
 * **Pixel Resolution:** **$400\,\text{pixels} \times 300\,\text{pixels}$** ($120,000\,\text{pixels}$ total)
 * **Pixel Density:** $120\,\text{DPI}$
 * **Color Capabilities:** **3-Color (Black, White, Red)**
-* **Display Controller:** UltraChip **UC8176** (compatible with GoodDisplay 4.2" BWR)
+* **Display Controller:** UltraChip **`UC8276` (`UC8276c`, `0x70 REV = 00 07 00`)** — `UC8176`-family 7-byte-LUT controller (`56 B` = 8 × 7 B/channel on `0x20..0x24`; datasheet [`UC8276.pdf`](./UC8276.pdf))
+
+> [!IMPORTANT]
+> **Live Hardware & Silicon Findings (`420-XL3N`, `op 0x10`/`0x11`):**
+> - **OTP Bank 5 (`20–25 °C`):** `PLL=0x09` (`50.0 Hz` exact), `PWR=03 00 3F 3F 0D` (`VDHR=+5.0 V`), `VCOM_DC=0x10` (`-0.90 V`), `BTST=D7 D7 3F`, `TCON=0x22`, `CDI=0x77` (`KWR`), `834f = 17.14 s` meas.
+> - **Tuned `oepl-tlsr` waveforms ([`../../docs/epd-lut-tuning.md`](../../docs/epd-lut-tuning.md)):** `Fast BWR` **`14.08 s`** (`con=151.1, RG_R=127.2`), `Fast B&W` **`3.66 s`**, `Partial B&W` **`1.65 s`**, `SelG5-BW-Fast` **`2.42 s`**, and Two-Pass `SelG5-BWR` **`~15.2 s`** (`P1 KW 0x3F 0x0D / 0xD7 3.06 s` → `P2 KWR 0x2F 0x0D / 0xF7 12.07 s`).
+> - **`KW` plane order & `VS=11b` gating:** In `KW` mode (`0x3F 0x0D`), **`0x10=OLD` / `0x13=NEW`**, and `VS=11b (+VDHR)` is gated, requiring Two-Pass `SelG5-BWR`.
 
 ### 8.2 Display Geometry Descriptor Table (`0x03F008`)
 In sector `0x3F000`, the hardware display driver parses a dedicated geometry descriptor record defining the panel configuration:

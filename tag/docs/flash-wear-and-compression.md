@@ -60,7 +60,7 @@ For small multi-region dashboard updates (e.g., clock stamp + sensor values), `D
 - `(1,0)` = `WHITE`, `(0,1)` = `BLACK`, `(1,1)` = `RED`
 - Optional header flags select the waveform: `OEPL_G5_FLAG_SELECTIVE_BWR` (`0x02`) for 4-state BWR, `OEPL_G5_FLAG_SELECTIVE_FAST` (`0x04`) for compact fast B&W, or neither for safe B&W that clears prior Red inside dirty regions.
 
-Because untouched pixels are predominantly `(0,0)`, G5 run-length/vertical coding collapses multi-region `800×480` updates to a tiny fraction of a full frame (e.g., **`96,000 B → ~240–800 B`** on typical sensor/clock deltas — over `99%` reduction and a single 4 KB RF block).
+Because untouched pixels are predominantly `(0,0)`, G5 run-length/vertical coding collapses multi-region updates to a tiny fraction of a full frame (e.g., `endor0750` / `endor0750-nfc` `800×480`: **`96,000 B → ~240–1,350 B`**, `endor0420` / `xl3na` `400×300`: **`30,000 B → ~460–880 B`**, `xm3na` `296×152`: **`11,248 B → ~108–115 B`**, `m3na` `128×250`: **`8,000 B → ~216–339 B`** — over `95–99%` reduction and a single 4 KB RF block). Note that `m3na` requires the G5 canvas width padded to `128` (`122` active lines + `6` padded bits masked to `HOLD` inside `epd.c`).
 
 ---
 

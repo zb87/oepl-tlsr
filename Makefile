@@ -1,8 +1,9 @@
-.PHONY: all tag tag-all ap-radio test ota clean
+.PHONY: all tag tag-all tag-clean ap-radio test ota clean
 
 TARGET ?= m3na
 DEBUG ?= 0
 DEBUG_PROTO ?= 0
+CLEAN ?= 0
 BAUD ?= 1000000
 AP_HOST ?= oepl-ap-wt32.local
 FORCE ?= 0
@@ -10,10 +11,13 @@ FORCE ?= 0
 all: tag-all ap-radio
 
 tag:
-	@$(MAKE) -C tag build-target TARGET=$(TARGET) DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO)
+	@$(MAKE) -C tag build-target TARGET=$(TARGET) DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO) CLEAN=$(CLEAN)
 
 tag-all:
-	@$(MAKE) -C tag all DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO)
+	@$(MAKE) -C tag all DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO) CLEAN=$(CLEAN)
+
+tag-clean:
+	@$(MAKE) -C tag clean-target TARGET=$(TARGET)
 
 ap-radio:
 	@$(MAKE) -C ap-radio all BAUD=$(BAUD)

@@ -1,6 +1,7 @@
 TARGET ?= m3na
 DEBUG ?= 0
 DEBUG_PROTO ?= 0
+CLEAN ?= 0
 SERIAL_PORT ?= /dev/ttyUSB0
 TLSRPGM ?= TlsrPgm.py
 
@@ -55,6 +56,14 @@ MEM_INFO    := make/TlsrMemInfo.py
 
 OUT_DIR := build/$(PROJECT_NAME)
 BIN_DIR := bin
+
+FLAGS_FILE  := $(OUT_DIR)/.build_flags
+BUILD_FLAGS := DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO) CFLAGS_EXTRA=$(CFLAGS_EXTRA)
+PREV_FLAGS  := $(if $(wildcard $(FLAGS_FILE)),$(strip $(file < $(FLAGS_FILE))),)
+
+ifneq ($(PREV_FLAGS),$(strip $(BUILD_FLAGS)))
+.PHONY: $(FLAGS_FILE)
+endif
 
 MCU_FLAGS := -DMCU_CORE_8258=1 -DMCU_STARTUP_8258=1 -DCHIP_TYPE=CHIP_TYPE_8258 -DBOARD=$(BOARD) -DDEBUG=$(DEBUG) -DDEBUG_PROTO=$(DEBUG_PROTO)
 
@@ -135,7 +144,7 @@ OBJS := \
 ELF := $(OUT_DIR)/$(PROJECT_NAME).elf
 BIN := $(BIN_DIR)/$(PROJECT_NAME).bin
 
-.PHONY: all m3na xm3na xl3na endor0420 endor0750 endor0750-nfc build-target test flash clean
+.PHONY: all m3na xm3na xl3na endor0420 endor0750 endor0750-nfc build-target test flash clean clean-target
 
 all: m3na xm3na xl3na endor0420 endor0750 endor0750-nfc
 
@@ -157,7 +166,13 @@ endor0750:
 endor0750-nfc:
 	@$(MAKE) --no-print-directory build-target TARGET=endor0750-nfc
 
+ifeq ($(CLEAN),1)
+build-target:
+	@$(MAKE) --no-print-directory clean-target TARGET=$(TARGET)
+	@$(MAKE) --no-print-directory $(BIN) TARGET=$(TARGET) DEBUG=$(DEBUG) DEBUG_PROTO=$(DEBUG_PROTO) CLEAN=0
+else
 build-target: $(BIN)
+endif
 
 $(BIN): $(ELF) | $(BIN_DIR)
 	$(OBJCOPY) -O binary $< $@
@@ -169,21 +184,25 @@ $(ELF): $(OBJS) $(LINK_SCRIPT)
 	$(LD) --gc-sections -Map $(OUT_DIR)/$(PROJECT_NAME).map -T $(LINK_SCRIPT) -o $@ $(OBJS) \
 		-L$(SDK_PATH)/platform/lib -ldrivers_8258
 
-$(OUT_DIR)/shared/%.o: $(SHARED_PATH)/%.c
+$(OUT_DIR)/shared/%.o: $(SHARED_PATH)/%.c $(FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OUT_DIR)/sdk/%.o: $(SDK_PATH)/%.c
+$(OUT_DIR)/sdk/%.o: $(SDK_PATH)/%.c $(FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OUT_DIR)/sdk/%.o: $(SDK_PATH)/%.S
+$(OUT_DIR)/sdk/%.o: $(SDK_PATH)/%.S $(FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-$(OUT_DIR)/%.o: %.c
+$(OUT_DIR)/%.o: %.c $(FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(FLAGS_FILE):
+	@mkdir -p $(OUT_DIR)
+	@printf '%s\n' '$(subst ','\'',$(strip $(BUILD_FLAGS)))' > $@
 
 -include $(OBJS:.o=.d)
 
@@ -215,6 +234,9 @@ test:
 flash: $(BIN)
 	$(PYTHON) $(TLSRPGM) -p $(SERIAL_PORT) unprotect
 	$(PYTHON) $(TLSRPGM) -p $(SERIAL_PORT) -v wf 0 $(BIN)
+
+clean-target:
+	rm -rf $(OUT_DIR) $(BIN)
 
 clean:
 	rm -rf build $(BIN_DIR)

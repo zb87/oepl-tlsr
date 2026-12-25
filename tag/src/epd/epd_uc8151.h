@@ -17,4 +17,6 @@ static inline uint8_t epd_hw_splash_dtm1_byte(uint32_t idx, uint8_t bw) {
     return bw;
 }
 
+void epd_uc8151_init_sel_bwr_pass2(void);
+
 #endif // _EPD_UC8151_H_

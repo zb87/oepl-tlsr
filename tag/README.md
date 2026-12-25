@@ -7,7 +7,7 @@ Ultra-low-power, bare-metal native IEEE 802.15.4 **OpenEPaperLink (OEPL)** firmw
 ## What It Does
 
 - **Native IEEE 802.15.4 OEPL Client** (`oepl_tag.c`, `radio_802154.c`): Periodic deep-sleep check-in loop (`40 s` default, adaptive backoff up to `30 min`), automatic AP discovery/channel scan, dynamic TX power reporting, and TX success tracking.
-- **Lossless G5, Selective G5 & RAW Rendering** (`shared/oepl_g5.c`, `src/epd/`): Streams compressed 2D G5 (`0x31`), multi-region masked **Selective G5 (`0x32`)** (on supported panels such as `endor0750`), or raw bitmaps directly to the e-paper panel with zero full-frame SRAM requirement on constrained displays.
+- **Lossless G5, Selective G5 & RAW Rendering** (`shared/oepl_g5.c`, `src/epd/`): Streams compressed 2D G5 (`0x31`), multi-region masked **Selective G5 (`0x32`)** across **all 6 tag targets** (`m3na`, `xm3na`, `xl3na`, `endor0420`, `endor0750`, `endor0750-nfc`), or raw bitmaps directly to the e-paper panel with zero full-frame SRAM requirement on constrained displays.
 - **Append-Only Rotating Image Cache** (`epd_cache.c`, `ext_flash.c`): Reduces internal SPI flash wear with 4 × 32 KB rotating staging slots (or 16 × 128 KB slots on the Endor 7.5" external `GD25Q16EQ` 2 MB flash).
 - **Dual-Bank Wireless OTA** (`ota_flash.c`): Safely receives and validates new firmware in the inactive bank (`0x00000` / `0x40000`) with strict `IMAGE_TYPE` checking.
 - **NFC Tap-to-Wake** (`nfc_wake.c`): Runtime auto-detection of `FM11NC08` I2C NFC chips across supported boards to trigger an immediate check-in on tap.
@@ -19,12 +19,12 @@ Ultra-low-power, bare-metal native IEEE 802.15.4 **OpenEPaperLink (OEPL)** firmw
 
 | Make Target | Board | Display & Controller | OEPL `hwType` | `IMAGE_TYPE` | Output Binary | Hardware Reference |
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| `m3na` | Hanshow Stellar-M3N@ (`E31HA`) | 2.13" 250×122 BWR (`UC8151`) | `0x45` | `0x0231` | `bin/tlsr-oepl-m3na.bin` | [`reference/m3na/README.md`](reference/m3na/README.md) |
+| `m3na` | Hanshow Stellar-M3N@ (`E31HA`) | 2.13" 250×122 BWR (`UC8253` / `UC8151D`-family) | `0x45` | `0x0231` | `bin/tlsr-oepl-m3na.bin` | [`reference/m3na/README.md`](reference/m3na/README.md) |
 | `xm3na` | Hanshow Stellar-XM3N@ (`E31A`) | 2.66" 296×152 BWR (`SSD1680`) | `0x56` | `0x0226` | `bin/tlsr-oepl-xm3na.bin` | [`reference/xm3na/README.md`](reference/xm3na/README.md) |
-| `xl3na` | Hanshow Stellar-XL3N@ (`E31PA`) | 4.2" 400×300 BWR (`UC8176`) | `0x63` | `0x0242` | `bin/tlsr-oepl-xl3na.bin` | [`reference/xl3na/README.md`](reference/xl3na/README.md) |
+| `xl3na` | Hanshow Stellar-XL3N@ (`E31PA`) | 4.2" 400×300 BWR (`UC8276` / `UC8176`-family) | `0x63` | `0x0242` | `bin/tlsr-oepl-xl3na.bin` | [`reference/xl3na/README.md`](reference/xl3na/README.md) |
 | `endor0420` | BLOZI Endor 4.2" (`Endor-0420`) | 4.2" 400×300 BWR (`SSD1683`) | `0x63` | `0x0243` | `bin/tlsr-oepl-endor0420.bin` | [`reference/endor0420/README.md`](reference/endor0420/README.md) |
-| `endor0750` | BLOZI Endor 7.5" (`Endor-0750`) | 7.5" 800×480 BWR (`UC8179`) | `0x36` | `0x0244` | `bin/tlsr-oepl-endor0750.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
-| `endor0750-nfc` | BLOZI Endor 7.5" NFC (`Endor-0750-NFC`) | 7.5" 800×480 BWR (`UC8179`, 2-byte CDI variant) | `0x36` | `0x0245` | `bin/tlsr-oepl-endor0750-nfc.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
+| `endor0750` | BLOZI Endor 7.5" (`Endor-0750`) | 7.5" 800×480 BWR (`IL0371`-family, 1-byte CDI) | `0x36` | `0x0244` | `bin/tlsr-oepl-endor0750.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
+| `endor0750-nfc` | BLOZI Endor 7.5" NFC (`Endor-0750-NFC`) | 7.5" 800×480 BWR (`UC8179`, 2-byte CDI) | `0x36` | `0x0245` | `bin/tlsr-oepl-endor0750-nfc.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
 
 ---
 
@@ -122,13 +122,13 @@ On `endor0750` / `endor0750-nfc`, the external **GD25Q16EQ** (2 MB SPI NOR) prov
 make -C tag test
 ```
 
-Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel mapping, sleep/backoff timing, RF loopback with the AP MAC, OTA validation, G5 compression (`96 KB → ~4.7 KB` test pattern), Selective G5 multi-region loopback (`96 KB → 791 B`), rotating cache slots, TX power commands, TX success rate tracking, missed check-in recovery, and LED patterns.
+Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel mapping, sleep/backoff timing, RF loopback with the AP MAC, OTA validation, G5 compression (`96 KB → ~4.7 KB` test pattern), Selective G5 multi-region loopback across all 6 boards (`endor0750`, `endor0750-nfc`, `endor0420`, `xl3na`, `xm3na`, `m3na`), rotating cache slots, TX power commands, TX success rate tracking, missed check-in recovery, and LED patterns.
 
 ---
 
 ## Deep-Dive Documentation
 
-- [`reference/README.md`](reference/README.md) — Per-board teardowns, PCB photos, pinouts, and panel datasheets (`GDEW075Z08` / `GDEY075Z08`)
+- [`reference/README.md`](reference/README.md) — Per-board teardowns, PCB photos, pinouts, and official controller/panel datasheets (`UC8253`, `SSD1680`, `UC8276`, `SSD1683`, `JD79686AB`, `IL0371`, `UC8179`, `GDEW075Z08`, `GDEY075Z08`)
 - [`docs/oepl-protocol.md`](docs/oepl-protocol.md) — Complete OEPL over-the-air protocol specification
 - [`docs/checkin-recovery.md`](docs/checkin-recovery.md) — Check-in retry and multi-channel AP scan recovery protocol
 - [`docs/flash-wear-and-compression.md`](docs/flash-wear-and-compression.md) — Rotating cache slots, flash wear-leveling, and G5 compression
@@ -139,7 +139,8 @@ Runs `tests/test_oepl_tag.c` natively on the host with `gcc`, verifying pixel ma
 
 ## Tips & Troubleshooting
 
-- **`endor0750` vs `endor0750-nfc`:** Both target the 7.5" 800×480 UC8179 display (`hwType 0x36`), but differ in `EPD_UC8179_LEGACY_1B_CDI` (non-NFC legacy 1-byte CDI vs NFC 2-byte CDI). If colors appear inverted or washed out, try the other variant.
+- **`m3na` (`UC8253` / `UC8151D`-family, `rev=0008FE`):** Uses 7-byte-group `56 B` LUTs (not 6-byte `IL0373`), `0x50=0x57` white border (fixing legacy `0x97` red border), `0x10=OLD`/`0x13=NEW` in `KW` mode, and keeps reset-default `BTST` on `REG=1`; `G5`/`SelG5` payloads use a `128×250` canvas width with the 6 padding bits masked to `HOLD`. See [`reference/m3na/README.md`](reference/m3na/README.md) and [`docs/epd-lut-tuning.md`](docs/epd-lut-tuning.md).
+- **`endor0750` vs `endor0750-nfc`:** Both target the 7.5" 800×480 display (`hwType 0x36`), but differ in `EPD_UC8179_LEGACY_1B_CDI` (non-NFC `IL0371`-family 1-byte CDI vs NFC `UC8179` 2-byte CDI). If colors appear inverted or washed out, try the other variant.
 - **`xm3na` display variants (`DEPG0266RWS800F1HPH0` vs `YS4266JS064`):** Both 2.66" panels use `SSD1680`, but `YS4266JS064` leaves `0x01` (MUX) and `0x44` (RAM X window) unprogrammed in OTP and renders random noise if they are omitted. `src/epd/epd_ssd1680.c` explicitly writes both registers so a single `xm3na` build drives both variants; see [`reference/xm3na/README.md`](reference/xm3na/README.md).
 - **Blue LED shares `PA7` (SWS) on Hanshow boards:** Leave `PA7` in `AS_SWIRE` default mode when not flashing; avoid holding the programmer connected during normal low-power measurements.
 - **`DEBUG=1` on Endor boards:** `PB1` drives `EPD_CLK` on `endor0420` and `endor0750*`, so `DEBUG=1` automatically routes logs over **1-wire SWS Printf** instead of UART TX.

@@ -37,11 +37,11 @@
 
 | Make Target | Board | Display & Controller | OEPL `hwType` | `IMAGE_TYPE` | Output Binary |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| `m3na` | Hanshow Stellar-M3N@ (`E31HA`) | 2.13" 250×122 BWR (`UC8151`) | `0x45` | `0x0231` | `tag/bin/tlsr-oepl-m3na.bin` |
+| `m3na` | Hanshow Stellar-M3N@ (`E31HA`) | 2.13" 250×122 BWR (`UC8253` / `UC8151D`-family) | `0x45` | `0x0231` | `tag/bin/tlsr-oepl-m3na.bin` |
 | `xm3na` | Hanshow Stellar-XM3N@ (`E31A`) | 2.66" 296×152 BWR (`SSD1680`) | `0x56` | `0x0226` | `tag/bin/tlsr-oepl-xm3na.bin` |
-| `xl3na` | Hanshow Stellar-XL3N@ (`E31PA`) | 4.2" 400×300 BWR (`UC8176`) | `0x63` | `0x0242` | `tag/bin/tlsr-oepl-xl3na.bin` |
+| `xl3na` | Hanshow Stellar-XL3N@ (`E31PA`) | 4.2" 400×300 BWR (`UC8276` / `UC8176`-family) | `0x63` | `0x0242` | `tag/bin/tlsr-oepl-xl3na.bin` |
 | `endor0420` | BLOZI Endor 4.2" (`Endor-0420`) | 4.2" 400×300 BWR (`SSD1683`) | `0x63` | `0x0243` | `tag/bin/tlsr-oepl-endor0420.bin` |
-| `endor0750` | BLOZI Endor 7.5" (`Endor-0750`) | 7.5" 800×480 BWR (`UC8179`) | `0x36` | `0x0244` | `tag/bin/tlsr-oepl-endor0750.bin` |
+| `endor0750` | BLOZI Endor 7.5" (`Endor-0750`) | 7.5" 800×480 BWR (`IL0371`-family, 1-byte CDI) | `0x36` | `0x0244` | `tag/bin/tlsr-oepl-endor0750.bin` |
 | `endor0750-nfc` | BLOZI Endor 7.5" NFC (`Endor-0750-NFC`) | 7.5" 800×480 BWR (`UC8179`, 2-byte CDI) | `0x36` | `0x0245` | `tag/bin/tlsr-oepl-endor0750-nfc.bin` |
 
 ---

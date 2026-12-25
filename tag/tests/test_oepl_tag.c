@@ -560,7 +560,18 @@ static void test_pixel_mapping(void) {
     assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
     assert(epd_select_refresh_mode(BOARD_ENDOR_0750_NFC, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
     assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
-    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, true, false, EPD_FAST_REFRESH_FULL_INTERVAL - 1U) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31PA, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31A, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31A, EPD_LUT_FAST_BWR, true, false, EPD_FAST_REFRESH_FULL_INTERVAL - 1U) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31A, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31A, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31HA, EPD_LUT_FAST_BWR, true, true, 0) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31HA, EPD_LUT_FAST_BWR, true, false, EPD_FAST_REFRESH_FULL_INTERVAL - 1U) == EPD_REFRESH_FAST_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31HA, EPD_LUT_FAST_BWR, true, true, EPD_FAST_REFRESH_FULL_INTERVAL) == EPD_REFRESH_FULL_BWR);
+    assert(epd_select_refresh_mode(BOARD_HANSHOW_E31HA, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
     assert(epd_select_refresh_mode(BOARD_ENDOR_0750, EPD_LUT_FAST_BWR, false, true, 0) == EPD_REFRESH_FAST_BW);
 
     printf("PASS: test_pixel_mapping\n");
@@ -1902,6 +1913,582 @@ static void test_selective_g5_multi_region_loopback(void) {
     printf("PASS: test_selective_g5_multi_region_loopback (96000B -> %luB)\n", (unsigned long)total_sz);
 }
 
+static void test_selective_g5_endor0420_ssd1683(void) {
+    // 400x300 multi-region selective G5 for endor0420 (SSD1683 0xCF):
+    //   wire (0,0) HOLD  -> (0x26=1, 0x24=1) = LUT1 (0 V)
+    //   wire (0,1) BLACK -> (0x26=1, 0x24=0) = LUT2 (VSH1)
+    //   wire (1,0) WHITE -> (0x26=0, 0x24=1) = LUT3 (VSL)
+    //   wire (1,1) RED   -> (0x26=0, 0x24=0) = LUT4 (VSH2 / 0 V)
+    const uint16_t W = 400U, H = 300U, ROW = 50U;
+    const uint32_t PLANE = (uint32_t)ROW * H;
+    uint8_t *p0 = (uint8_t *)calloc(1, PLANE);
+    uint8_t *p1 = (uint8_t *)calloc(1, PLANE);
+    assert(p0 && p1);
+
+    // Rect 1: clock [264..391, 8..47] (B/W/R)
+    for (uint16_t y = 8; y < 48; y++) {
+        for (uint16_t x = 264; x < 392; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 304) { p0[idx] |= mask; }                     // WHITE (1,0)
+            else if (x < 344) { p1[idx] |= mask; }                // BLACK (0,1)
+            else { p0[idx] |= mask; p1[idx] |= mask; }            // RED   (1,1)
+        }
+    }
+    // Rect 2: sensor card [216..391, 136..287]
+    for (uint16_t y = 136; y < 288; y++) {
+        for (uint16_t x = 216; x < 392; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 272) p0[idx] |= mask;                         // WHITE (1,0)
+            else if (x < 336) p1[idx] |= mask;                    // BLACK (0,1)
+            else { p0[idx] |= mask; p1[idx] |= mask; }            // RED   (1,1)
+        }
+    }
+
+    uint8_t *sel_buf = (uint8_t *)malloc(PLANE * 2U);
+    assert(sel_buf);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = (uint8_t)(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.width = W;
+    hdr.height = H;
+    struct mem_writer mw = {sel_buf + sizeof(hdr), PLANE * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+    uint32_t c0_sz = 0, c1_sz = 0;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c0_sz));
+    hdr.p0_comp_size = c0_sz;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c1_sz));
+    hdr.p1_comp_size = c1_sz;
+    memcpy(sel_buf, &hdr, sizeof(hdr));
+    uint32_t total_sz = (uint32_t)sizeof(hdr) + c0_sz + c1_sz;
+    assert(total_sz < 1024U);
+    assert(oepl_g5_header_valid(&hdr, total_sz, W, H));
+
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011A,
+                  (uint8_t)(CAP_SUPPORTS_COMPRESSION | CAP_SUPPORTS_SELECTIVE),
+                  27, NULL, 0x2222222222222222ULL);
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_hal_t hal = make_hal();
+    hal.image_cache_hit = real_cache_hit_cb;
+    s_real_cache_hits = 0;
+
+    s_ap_pending_payload = sel_buf;
+    s_ap_pending_size = total_sz;
+    s_ap_pending_ver = 0x2222222222222222ULL;
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = total_sz;
+    sp.dataType = DATATYPE_IMG_SELECTIVE_G5;
+    sp.dataTypeArg = EPD_LUT_FAST_BWR;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_rf_asleep = false;
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.image_updated);
+    assert(s_real_cache_hits == 0);
+    assert(s_img_size == total_sz);
+    assert(memcmp(s_img_flash, sel_buf, total_sz) == 0);
+
+    // Check SSD1683 0xCF inverted (0x26 = ~p0, 0x24 = ~p1) truth table
+    oepl_g5_dec_t d0, d1;
+    assert(oepl_g5_dec_init(&d0, W, H, sizeof(hdr), c0_sz, mem_read_cb, s_img_flash));
+    assert(oepl_g5_dec_init(&d1, W, H, sizeof(hdr) + c0_sz, c1_sz, mem_read_cb, s_img_flash));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *r0 = NULL, *r1 = NULL;
+        assert(oepl_g5_dec_next_row(&d0, &r0));
+        assert(oepl_g5_dec_next_row(&d1, &r1));
+        if (y == 100U) {
+            assert((uint8_t)(~r0[0]) == 0xFFU && (uint8_t)(~r1[0]) == 0xFFU);   // HOLD  -> (1,1) LUT1
+        } else if (y == 200U) {
+            assert((uint8_t)(~r0[30]) == 0x00U && (uint8_t)(~r1[30]) == 0xFFU); // WHITE -> (0,1) LUT3
+            assert((uint8_t)(~r0[38]) == 0xFFU && (uint8_t)(~r1[38]) == 0x00U); // BLACK -> (1,0) LUT2
+            assert((uint8_t)(~r0[45]) == 0x00U && (uint8_t)(~r1[45]) == 0x00U); // RED   -> (0,0) LUT4
+        }
+    }
+
+    free(sel_buf);
+    free(p0);
+    free(p1);
+    printf("PASS: test_selective_g5_endor0420_ssd1683 (30000B -> %luB)\n", (unsigned long)total_sz);
+}
+
+static void test_selective_g5_xl3na_uc8176(void) {
+    // 400x300 multi-region selective G5 for xl3na (UC8176 rev=000700 two-pass SelG5-BWR):
+    //   Pass 1 (KW  0x3F 0x0D, DDX=01): OLD=~p0, NEW=~p1
+    //     HOLD(0,0)->(1,1) LUTWW(0V), W(1,0)->(0,1) LUTBW(W), B(0,1)->(1,0) LUTWB(B), R(1,1)->(0,0) LUTBB(R-prep)
+    //   Pass 2 (KWR 0x2F 0x0D, DDX=11, CDI=0xF7): DTM1=~p1, DTM2=~(p0&p1)
+    //     HOLD(0,0)->(1,1) LUTW(0V), W(1,0)->(1,1) LUTW(0V), B(0,1)->(0,1) LUTB(0V+10f+B), R(1,1)->(0,0) LUTR(+VDHR)
+    const uint16_t W = 400U, H = 300U, ROW = 50U;
+    const uint32_t PLANE = (uint32_t)ROW * H;
+    uint8_t *p0 = (uint8_t *)calloc(1, PLANE);
+    uint8_t *p1 = (uint8_t *)calloc(1, PLANE);
+    assert(p0 && p1);
+
+    // Rect 1: clock [264..391, 8..47]
+    for (uint16_t y = 8; y < 48; y++) {
+        for (uint16_t x = 264; x < 392; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 304) { p0[idx] |= mask; }
+            else if (x < 344) { p1[idx] |= mask; }
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+    // Rect 2: sensor card [216..391, 136..287]
+    for (uint16_t y = 136; y < 288; y++) {
+        for (uint16_t x = 216; x < 392; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 272) p0[idx] |= mask;
+            else if (x < 336) p1[idx] |= mask;
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+
+    uint8_t *sel_buf = (uint8_t *)malloc(PLANE * 2U);
+    assert(sel_buf);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = (uint8_t)(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.width = W;
+    hdr.height = H;
+    struct mem_writer mw = {sel_buf + sizeof(hdr), PLANE * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+    uint32_t c0_sz = 0, c1_sz = 0;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c0_sz));
+    hdr.p0_comp_size = c0_sz;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c1_sz));
+    hdr.p1_comp_size = c1_sz;
+    memcpy(sel_buf, &hdr, sizeof(hdr));
+    uint32_t total_sz = (uint32_t)sizeof(hdr) + c0_sz + c1_sz;
+    assert(total_sz < 1024U);
+    assert(oepl_g5_header_valid(&hdr, total_sz, W, H));
+
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x03, 0x18, 0x01, 0xFE, 0xFF, 0x6D, 0xA0, 0x48};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011B,
+                  (uint8_t)(CAP_SUPPORTS_COMPRESSION | CAP_SUPPORTS_SELECTIVE),
+                  27, NULL, 0x3333333333333333ULL);
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_hal_t hal = make_hal();
+    hal.image_cache_hit = real_cache_hit_cb;
+    s_real_cache_hits = 0;
+
+    s_ap_pending_payload = sel_buf;
+    s_ap_pending_size = total_sz;
+    s_ap_pending_ver = 0x3333333333333333ULL;
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = total_sz;
+    sp.dataType = DATATYPE_IMG_SELECTIVE_G5;
+    sp.dataTypeArg = EPD_LUT_FAST_BWR;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_rf_asleep = false;
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.image_updated);
+    assert(s_real_cache_hits == 0);
+    assert(s_img_size == total_sz);
+    assert(memcmp(s_img_flash, sel_buf, total_sz) == 0);
+
+    // Check Pass 1 (OLD=~p0, NEW=~p1) and Pass 2 (DTM1=~p1, DTM2=~(p0&p1)) truth tables
+    oepl_g5_dec_t d0, d1;
+    assert(oepl_g5_dec_init(&d0, W, H, sizeof(hdr), c0_sz, mem_read_cb, s_img_flash));
+    assert(oepl_g5_dec_init(&d1, W, H, sizeof(hdr) + c0_sz, c1_sz, mem_read_cb, s_img_flash));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *r0 = NULL, *r1 = NULL;
+        assert(oepl_g5_dec_next_row(&d0, &r0));
+        assert(oepl_g5_dec_next_row(&d1, &r1));
+        if (y == 100U) {
+            uint8_t p0b = r0[0], p1b = r1[0];
+            assert((uint8_t)(~p0b) == 0xFFU && (uint8_t)(~p1b) == 0xFFU);                // P1 HOLD -> (1,1) LUTWW
+            assert((uint8_t)(~p1b) == 0xFFU && (uint8_t)(~(p0b & p1b)) == 0xFFU);        // P2 HOLD -> (1,1) LUTW
+        } else if (y == 200U) {
+            uint8_t wp0 = r0[30], wp1 = r1[30];
+            uint8_t bp0 = r0[38], bp1 = r1[38];
+            uint8_t rp0 = r0[45], rp1 = r1[45];
+            // Pass 1
+            assert((uint8_t)(~wp0) == 0x00U && (uint8_t)(~wp1) == 0xFFU);                // W -> (0,1) LUTBW
+            assert((uint8_t)(~bp0) == 0xFFU && (uint8_t)(~bp1) == 0x00U);                // B -> (1,0) LUTWB
+            assert((uint8_t)(~rp0) == 0x00U && (uint8_t)(~rp1) == 0x00U);                // R -> (0,0) LUTBB
+            // Pass 2
+            assert((uint8_t)(~wp1) == 0xFFU && (uint8_t)(~(wp0 & wp1)) == 0xFFU);        // W -> (1,1) LUTW (0V)
+            assert((uint8_t)(~bp1) == 0x00U && (uint8_t)(~(bp0 & bp1)) == 0xFFU);        // B -> (0,1) LUTB
+            assert((uint8_t)(~rp1) == 0x00U && (uint8_t)(~(rp0 & rp1)) == 0x00U);        // R -> (0,0) LUTR
+        }
+    }
+
+    free(sel_buf);
+    free(p0);
+    free(p1);
+    printf("PASS: test_selective_g5_xl3na_uc8176 (30000B -> %luB)\n", (unsigned long)total_sz);
+}
+
+static void test_selective_g5_endor0750_nfc_uc8179(void) {
+    // 800x480 multi-region selective G5 for endor0750-nfc (UC8179 two-pass SelG5-BWR):
+    //   Pass 1 (KW  0x3F, CDI=0xA1,0x07 Hi-Z, DDX=01): OLD=~p0, NEW=~p1
+    //     HOLD(0,0)->(1,1) LUTWW(0V), W(1,0)->(0,1) LUTKW(W), B(0,1)->(1,0) LUTWK(B), R(1,1)->(0,0) LUTKK(R-prep)
+    //   Pass 2 (KWR 0x2F, CDI=0xA0,0x07 Hi-Z, DDX=00): DTM1=p1, DTM2=p0&p1
+    //     HOLD(0,0)->(0,0) LUTW(0V), W(1,0)->(0,0) LUTW(0V), B(0,1)->(0,1) LUTK(0V+snap), R(1,1)->(1,1) LUTR(+VDHR)
+    const uint16_t W = 800U, H = 480U, ROW = 100U;
+    const uint32_t PLANE = (uint32_t)ROW * H;
+    uint8_t *p0 = (uint8_t *)calloc(1, PLANE);
+    uint8_t *p1 = (uint8_t *)calloc(1, PLANE);
+    assert(p0 && p1);
+
+    // Rect 1: clock [544..783, 16..83]
+    for (uint16_t y = 16; y < 84; y++) {
+        for (uint16_t x = 544; x < 784; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 624) { p0[idx] |= mask; }
+            else if (x < 704) { p1[idx] |= mask; }
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+    // Rect 2: sensor card [448..783, 216..463]
+    for (uint16_t y = 216; y < 464; y++) {
+        for (uint16_t x = 448; x < 784; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 560) p0[idx] |= mask;
+            else if (x < 672) p1[idx] |= mask;
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+
+    uint8_t *sel_buf = (uint8_t *)malloc(PLANE * 2U);
+    assert(sel_buf);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = (uint8_t)(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.width = W;
+    hdr.height = H;
+    struct mem_writer mw = {sel_buf + sizeof(hdr), PLANE * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+    uint32_t c0_sz = 0, c1_sz = 0;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c0_sz));
+    hdr.p0_comp_size = c0_sz;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c1_sz));
+    hdr.p1_comp_size = c1_sz;
+    memcpy(sel_buf, &hdr, sizeof(hdr));
+    uint32_t total_sz = (uint32_t)sizeof(hdr) + c0_sz + c1_sz;
+    assert(total_sz < 1024U);
+    assert(oepl_g5_header_valid(&hdr, total_sz, W, H));
+
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0xDC, 0xB4, 0xD8, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x36, 0x011C,
+                  (uint8_t)(CAP_SUPPORTS_COMPRESSION | CAP_SUPPORTS_SELECTIVE),
+                  27, NULL, 0x4444444444444444ULL);
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_hal_t hal = make_hal();
+    hal.image_cache_hit = real_cache_hit_cb;
+    s_real_cache_hits = 0;
+
+    s_ap_pending_payload = sel_buf;
+    s_ap_pending_size = total_sz;
+    s_ap_pending_ver = 0x4444444444444444ULL;
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = total_sz;
+    sp.dataType = DATATYPE_IMG_SELECTIVE_G5;
+    sp.dataTypeArg = EPD_LUT_FAST_BWR;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_rf_asleep = false;
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.image_updated);
+    assert(s_real_cache_hits == 0);
+    assert(s_img_size == total_sz);
+    assert(memcmp(s_img_flash, sel_buf, total_sz) == 0);
+
+    // Check Pass 1 (OLD=~p0, NEW=~p1) and Pass 2 (DTM1=p1, DTM2=p0&p1) truth tables
+    oepl_g5_dec_t d0, d1;
+    assert(oepl_g5_dec_init(&d0, W, H, sizeof(hdr), c0_sz, mem_read_cb, s_img_flash));
+    assert(oepl_g5_dec_init(&d1, W, H, sizeof(hdr) + c0_sz, c1_sz, mem_read_cb, s_img_flash));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *r0 = NULL, *r1 = NULL;
+        assert(oepl_g5_dec_next_row(&d0, &r0));
+        assert(oepl_g5_dec_next_row(&d1, &r1));
+        if (y == 150U) {
+            uint8_t p0b = r0[0], p1b = r1[0];
+            assert((uint8_t)(~p0b) == 0xFFU && (uint8_t)(~p1b) == 0xFFU);         // P1 HOLD -> (1,1) LUTWW
+            assert(p1b == 0x00U && (uint8_t)(p0b & p1b) == 0x00U);               // P2 HOLD -> (0,0) LUTW
+        } else if (y == 300U) {
+            uint8_t wp0 = r0[62], wp1 = r1[62]; // x=496..503 (W)
+            uint8_t bp0 = r0[77], bp1 = r1[77]; // x=616..623 (B)
+            uint8_t rp0 = r0[90], rp1 = r1[90]; // x=720..727 (R)
+            // Pass 1 (DDX=01)
+            assert((uint8_t)(~wp0) == 0x00U && (uint8_t)(~wp1) == 0xFFU);        // W -> (0,1) LUTKW
+            assert((uint8_t)(~bp0) == 0xFFU && (uint8_t)(~bp1) == 0x00U);        // B -> (1,0) LUTWK
+            assert((uint8_t)(~rp0) == 0x00U && (uint8_t)(~rp1) == 0x00U);        // R -> (0,0) LUTKK
+            // Pass 2 (DDX=00)
+            assert(wp1 == 0x00U && (uint8_t)(wp0 & wp1) == 0x00U);               // W -> (0,0) LUTW (0V)
+            assert(bp1 == 0xFFU && (uint8_t)(bp0 & bp1) == 0x00U);               // B -> (1,0) LUTK
+            assert(rp1 == 0xFFU && (uint8_t)(rp0 & rp1) == 0xFFU);               // R -> (1,1) LUTR
+        }
+    }
+
+    free(sel_buf);
+    free(p0);
+    free(p1);
+    printf("PASS: test_selective_g5_endor0750_nfc_uc8179 (96000B -> %luB)\n", (unsigned long)total_sz);
+}
+
+static void test_selective_g5_xm3na_ssd1680(void) {
+    // 152x296 multi-region selective G5 for xm3na (SSD1680 single-pass 0xCF Mode 2):
+    //   stream_g5_selective_staged() writes OLD (0x26) = ~p0, NEW (0x24) = ~p1:
+    //     HOLD(0,0)->(1,1) LUT3(0V), W(1,0)->(0,1) LUT1(VSL), B(0,1)->(1,0) LUT2(VSH1), R(1,1)->(0,0) LUT0(VSH2)
+    const uint16_t W = 152U, H = 296U, ROW = 19U;
+    const uint32_t PLANE = (uint32_t)ROW * H; // 5624 B
+    uint8_t *p0 = (uint8_t *)calloc(1, PLANE);
+    uint8_t *p1 = (uint8_t *)calloc(1, PLANE);
+    assert(p0 && p1);
+
+    // Region 1: header clock strip [x=16..47, y=0..87]
+    for (uint16_t y = 0; y < 88; y++) {
+        for (uint16_t x = 16; x < 48; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 24) p0[idx] |= mask;
+            else if (x < 32) p1[idx] |= mask;
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+    // Region 2: lower card [x=32..143, y=152..283]
+    for (uint16_t y = 152; y < 284; y++) {
+        for (uint16_t x = 32; x < 144; x++) {
+            uint8_t mask = (uint8_t)(0x80U >> (x & 7U));
+            uint32_t idx = (uint32_t)y * ROW + (x >> 3);
+            if (x < 72) p0[idx] |= mask;
+            else if (x < 112) p1[idx] |= mask;
+            else { p0[idx] |= mask; p1[idx] |= mask; }
+        }
+    }
+
+    uint8_t *sel_buf = (uint8_t *)malloc(PLANE * 2U);
+    assert(sel_buf);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = (uint8_t)(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.width = W;
+    hdr.height = H;
+    struct mem_writer mw = {sel_buf + sizeof(hdr), PLANE * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+    uint32_t c0_sz = 0, c1_sz = 0;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c0_sz));
+    hdr.p0_comp_size = c0_sz;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + (uint32_t)y * ROW));
+    assert(oepl_g5_enc_finish(&enc, &c1_sz));
+    hdr.p1_comp_size = c1_sz;
+    memcpy(sel_buf, &hdr, sizeof(hdr));
+    uint32_t total_sz = (uint32_t)sizeof(hdr) + c0_sz + c1_sz;
+    assert(total_sz < 512U);
+    assert(oepl_g5_header_valid(&hdr, total_sz, W, H));
+
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0xC5, 0x1F, 0x09, 0x42, 0xE4, 0x55, 0x01, 0x6E};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x56, 0x011D,
+                  (uint8_t)(CAP_SUPPORTS_COMPRESSION | CAP_SUPPORTS_SELECTIVE),
+                  27, NULL, 0x5555555555555555ULL);
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_hal_t hal = make_hal();
+    hal.image_cache_hit = real_cache_hit_cb;
+    s_real_cache_hits = 0;
+
+    s_ap_pending_payload = sel_buf;
+    s_ap_pending_size = total_sz;
+    s_ap_pending_ver = 0x5555555555555555ULL;
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = total_sz;
+    sp.dataType = DATATYPE_IMG_SELECTIVE_G5;
+    sp.dataTypeArg = EPD_LUT_FAST_BWR;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    s_rf_asleep = false;
+    oepl_cycle_result_t r = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(r.checked_in && r.image_updated);
+    assert(s_real_cache_hits == 0);
+    assert(s_img_size == total_sz);
+    assert(memcmp(s_img_flash, sel_buf, total_sz) == 0);
+
+    // Check SSD1680 0xCF Mode 2 truth table: OLD (0x26) = ~p0, NEW (0x24) = ~p1
+    oepl_g5_dec_t d0, d1;
+    assert(oepl_g5_dec_init(&d0, W, H, sizeof(hdr), c0_sz, mem_read_cb, s_img_flash));
+    assert(oepl_g5_dec_init(&d1, W, H, sizeof(hdr) + c0_sz, c1_sz, mem_read_cb, s_img_flash));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *r0 = NULL, *r1 = NULL;
+        assert(oepl_g5_dec_next_row(&d0, &r0));
+        assert(oepl_g5_dec_next_row(&d1, &r1));
+        if (y == 120U) {
+            assert((uint8_t)(~r0[0]) == 0xFFU && (uint8_t)(~r1[0]) == 0xFFU);    // HOLD -> (1,1) LUT3 (0V)
+        } else if (y == 200U) {
+            uint8_t wp0 = r0[6],  wp1 = r1[6];  // x=48..55 (W)
+            uint8_t bp0 = r0[10], bp1 = r1[10]; // x=80..87 (B)
+            uint8_t rp0 = r0[15], rp1 = r1[15]; // x=120..127 (R)
+            assert((uint8_t)(~wp0) == 0x00U && (uint8_t)(~wp1) == 0xFFU);       // W -> (0,1) LUT1 (VSL)
+            assert((uint8_t)(~bp0) == 0xFFU && (uint8_t)(~bp1) == 0x00U);       // B -> (1,0) LUT2 (VSH1)
+            assert((uint8_t)(~rp0) == 0x00U && (uint8_t)(~rp1) == 0x00U);       // R -> (0,0) LUT0 (VSH2)
+        }
+    }
+
+    free(sel_buf);
+    free(p0);
+    free(p1);
+    printf("PASS: test_selective_g5_xm3na_ssd1680 (11248B -> %luB)\n", (unsigned long)total_sz);
+}
+
+static void test_selective_g5_m3na_uc8151(void) {
+    // UC8151D rev=0008FE (2.13" 128x250 padded, reverse byte + bitrev8, byte-15 padding):
+    // Pass 1 (KW 0xFF 0x0D / CDI 0xD7): OLD (0x10) = ~bitrev(p0), NEW (0x13) = ~bitrev(p1), pad |= 0x3F
+    //   HOLD (0,0) -> (1,1) LUTWW(0V), W (1,0) -> (0,1) LUTBW, B (0,1) -> (1,0) LUTWB, R (1,1) -> (0,0) LUTBB(R-prep)
+    // Pass 2 (KWR 0xEF 0x0D / CDI 0xD7): DTM1 (0x10) = (~p1)|p0 (pad |= 0x3F), DTM2 (0x13) = p0&p1 (pad &= 0xC0)
+    //   HOLD (0,0) -> (1,0) LUTW(0V), W (1,0) -> (1,0) LUTW(0V), B (0,1) -> (0,0) LUTB, R (1,1) -> (1,1) LUTR(+VDHR)
+    const uint16_t W = 128U, H = 250U;
+    const uint32_t row_bytes = W / 8U; // 16 B
+    const uint32_t plane_sz = row_bytes * H; // 4000 B
+    uint8_t *p0 = (uint8_t *)calloc(1, plane_sz);
+    uint8_t *p1 = (uint8_t *)calloc(1, plane_sz);
+    assert(p0 && p1);
+
+    // Populate row y_g5=100 across active bytes x_g5=1..15 (leaving x_g5=0 padded)
+    p0[100U * row_bytes + 4U]  = 0x00U; p1[100U * row_bytes + 4U]  = 0x00U; // HOLD
+    p0[100U * row_bytes + 6U]  = 0xF0U; p1[100U * row_bytes + 6U]  = 0x00U; // W (4 px)
+    p0[100U * row_bytes + 8U]  = 0x00U; p1[100U * row_bytes + 8U]  = 0xAAU; // B
+    p0[100U * row_bytes + 10U] = 0xC3U; p1[100U * row_bytes + 10U] = 0xC3U; // R
+    // Edge byte x_g5=0 maps to out_idx byte 15 (bits [5:0] masked to HOLD!)
+    p0[100U * row_bytes + 0U]  = 0xFFU; p1[100U * row_bytes + 0U]  = 0xFFU;
+
+    uint8_t *sel_buf = (uint8_t *)malloc(plane_sz * 2U);
+    assert(sel_buf);
+    oepl_g5_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic[0] = OEPL_G5_MAGIC_0;
+    hdr.magic[1] = OEPL_G5_MAGIC_1;
+    hdr.flags = (uint8_t)(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_BWR);
+    hdr.width = W;
+    hdr.height = H;
+    struct mem_writer mw = {sel_buf + sizeof(hdr), plane_sz * 2U - sizeof(hdr), 0};
+    oepl_g5_enc_t enc;
+    uint32_t c0_sz = 0, c1_sz = 0;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p0 + (uint32_t)y * row_bytes));
+    assert(oepl_g5_enc_finish(&enc, &c0_sz));
+    hdr.p0_comp_size = c0_sz;
+    assert(oepl_g5_enc_init(&enc, W, H, mem_write_cb, &mw));
+    for (uint16_t y = 0; y < H; y++) assert(oepl_g5_enc_push_row(&enc, p1 + (uint32_t)y * row_bytes));
+    assert(oepl_g5_enc_finish(&enc, &c1_sz));
+    hdr.p1_comp_size = c1_sz;
+    memcpy(sel_buf, &hdr, sizeof(hdr));
+    uint32_t total_sz = (uint32_t)sizeof(hdr) + c0_sz + c1_sz;
+
+    assert(oepl_g5_header_valid(&hdr, total_sz, W, H));
+    assert(epd_select_selective_mode(hdr.flags) == EPD_REFRESH_SELECTIVE_BWR);
+    assert(epd_select_selective_mode(OEPL_G5_FLAG_2BPP) == EPD_REFRESH_SELECTIVE_BW);
+    assert(epd_select_selective_mode(OEPL_G5_FLAG_2BPP | OEPL_G5_FLAG_SELECTIVE_FAST) == EPD_REFRESH_SELECTIVE_BW_FAST);
+
+    // Decode into raw planes and verify reverse-byte + bitrev8 + byte-15 padding for Pass 1 & Pass 2
+    uint8_t *d0_raw = (uint8_t *)calloc(1, plane_sz);
+    uint8_t *d1_raw = (uint8_t *)calloc(1, plane_sz);
+    assert(d0_raw && d1_raw);
+    oepl_g5_dec_t dec;
+    assert(oepl_g5_dec_init(&dec, W, H, sizeof(hdr), c0_sz, mem_read_cb, sel_buf));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *row = NULL;
+        assert(oepl_g5_dec_next_row(&dec, &row));
+        memcpy(&d0_raw[y * row_bytes], row, row_bytes);
+    }
+    assert(oepl_g5_dec_init(&dec, W, H, sizeof(hdr) + c0_sz, c1_sz, mem_read_cb, sel_buf));
+    for (uint16_t y = 0; y < H; y++) {
+        const uint8_t *row = NULL;
+        assert(oepl_g5_dec_next_row(&dec, &row));
+        memcpy(&d1_raw[y * row_bytes], row, row_bytes);
+    }
+    assert(memcmp(d0_raw, p0, plane_sz) == 0 && memcmp(d1_raw, p1, plane_sz) == 0);
+
+    // Check specific reversed output indices for row y_g5=100 (col = 249 - 100 = 149)
+    const uint32_t out_row = 149U * row_bytes;
+    const struct { uint32_t x_byte; uint8_t p1_old, p1_new, p2_d1, p2_d2; } cases[] = {
+        { 4U,  0xFFU, 0xFFU, 0xFFU, 0x00U }, // HOLD
+        { 6U,  0xF0U, 0xFFU, 0xFFU, 0x00U }, // W: bitrev(0xF0)=0x0F -> ~0x0F=0xF0
+        { 8U,  0xFFU, 0xAAU, 0xAAU, 0x00U }, // B: bitrev(0xAA)=0x55 -> ~0x55=0xAA
+        { 10U, 0x3CU, 0x3CU, 0xFFU, 0xC3U }, // R: bitrev(0xC3)=0xC3 -> ~0xC3=0x3C
+        { 0U,  0x3FU, 0x3FU, 0xFFU, 0xC0U }, // Byte-15 pad: bits[5:0] forced HOLD (DTM1=1, DTM2=0)
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint32_t out_idx = out_row + (15U - cases[i].x_byte);
+        uint32_t src_idx = (plane_sz - 1UL) - out_idx;
+        uint8_t rp0 = epd_bitrev8(d0_raw[src_idx]);
+        uint8_t rp1 = epd_bitrev8(d1_raw[src_idx]);
+        uint8_t o_old = (uint8_t)(~rp0);
+        uint8_t o_new = (uint8_t)(~rp1);
+        uint8_t o_d1  = (uint8_t)((uint8_t)(~rp1) | rp0);
+        uint8_t o_d2  = (uint8_t)(rp0 & rp1);
+        if ((out_idx & 0x0FU) == 15U) {
+            o_old |= 0x3FU; o_new |= 0x3FU; o_d1 |= 0x3FU; o_d2 &= 0xC0U;
+        }
+        assert(o_old == cases[i].p1_old);
+        assert(o_new == cases[i].p1_new);
+        assert(o_d1  == cases[i].p2_d1);
+        assert(o_d2  == cases[i].p2_d2);
+    }
+
+    free(d0_raw);
+    free(d1_raw);
+    free(sel_buf);
+    free(p0);
+    free(p1);
+    printf("PASS: test_selective_g5_m3na_uc8151 (8000B -> %luB)\n", (unsigned long)total_sz);
+}
+
 int main(void) {
     test_pixel_mapping();
     test_sleep_and_backoff();
@@ -1915,6 +2502,11 @@ int main(void) {
     test_post_refresh_and_led_pattern();
     test_debug_protocol_rf_loopback();
     test_selective_g5_multi_region_loopback();
+    test_selective_g5_endor0420_ssd1683();
+    test_selective_g5_xl3na_uc8176();
+    test_selective_g5_endor0750_nfc_uc8179();
+    test_selective_g5_xm3na_ssd1680();
+    test_selective_g5_m3na_uc8151();
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }

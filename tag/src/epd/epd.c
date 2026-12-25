@@ -361,11 +361,68 @@ static void stream_g5_selective_staged(const oepl_g5_header_t *hdr) {
     g5_flash_ctx_t fctx = { s_active_data_addr };
     oepl_g5_dec_t *dec = (oepl_g5_dec_t *)shared_scratch_ram;
 
-    // Invert wire encoding so:
-    //   wire (0,0) HOLD  -> HW (1,1) = 0x21 LUTWW (0 V)
-    //   wire (1,0) WHITE -> HW (0,1) = 0x22 LUTBW (White)
-    //   wire (0,1) BLACK -> HW (1,0) = 0x23 LUTWB (Black)
-    //   wire (1,1) RED   -> HW (0,0) = 0x24 LUTBB (Red / 0 V)
+    // Invert wire encoding for hardware differential B&W mode:
+    //   UC8179  (0x10/0x13, KW DDX=11):
+    //     wire (0,0) HOLD  -> HW (1,1) = 0x21 LUTWW (0 V)
+    //     wire (1,0) WHITE -> HW (0,1) = 0x22 LUTBW (White)
+    //     wire (0,1) BLACK -> HW (1,0) = 0x23 LUTWB (Black)
+    //     wire (1,1) RED   -> HW (0,0) = 0x24 LUTBB (Red / 0 V)
+    //   UC8176  (0x10/0x13, KW DDX=01):
+    //     wire (0,0) HOLD  -> HW (1,1) = 0x21 LUTWW (0 V)
+    //     wire (1,0) WHITE -> HW (0,1) = 0x22 LUTBW (White)
+    //     wire (0,1) BLACK -> HW (1,0) = 0x23 LUTWB (Black)
+    //     wire (1,1) RED   -> HW (0,0) = 0x24 LUTBB (Red / 0 V)
+    //   UC8151  (0x10/0x13, KW DDX=01/11, reversed byte + bitrev8 + 0x3F pad):
+    //     wire (0,0) HOLD  -> HW (1,1) = 0x21 LUTWW (0 V)
+    //     wire (1,0) WHITE -> HW (0,1) = 0x22 LUTBW (White)
+    //     wire (0,1) BLACK -> HW (1,0) = 0x23 LUTWB (Black)
+    //     wire (1,1) RED   -> HW (0,0) = 0x24 LUTBB (Red / 0 V)
+    //   SSD1683 (0x26/0x24, 0xCF Mode 2):
+    //     wire (0,0) HOLD  -> HW (1,1) = LUT1 (0 V)
+    //     wire (0,1) BLACK -> HW (1,0) = LUT2 (Black / VSH1)
+    //     wire (1,0) WHITE -> HW (0,1) = LUT3 (White / VSL)
+    //     wire (1,1) RED   -> HW (0,0) = LUT4 (Red / VSH2 or 0 V)
+#if EPD_REVERSE_BYTE_ORDER
+    // Pre-decode both planes (2 * 4000 = 8000 B <= 8192 B) before streaming backwards
+    (void)dec;
+    oepl_g5_dec_t *rdec = (oepl_g5_dec_t *)(shared_scratch_ram + 8192U);
+    bool init0 = oepl_g5_dec_init(rdec, EPD_G5_WIDTH, EPD_G5_HEIGHT, p0_base, hdr->p0_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r0 = NULL;
+        if (init0 && oepl_g5_dec_next_row(rdec, &r0)) {
+            memcpy(&shared_scratch_ram[(uint32_t)y * EPD_LINE_BYTES], r0, EPD_LINE_BYTES);
+        } else {
+            memset(&shared_scratch_ram[(uint32_t)y * EPD_LINE_BYTES], 0x00U, EPD_LINE_BYTES);
+        }
+    }
+    bool init1 = oepl_g5_dec_init(rdec, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r1 = NULL;
+        if (init1 && oepl_g5_dec_next_row(rdec, &r1)) {
+            memcpy(&shared_scratch_ram[EPD_PLANE_SIZE + (uint32_t)y * EPD_LINE_BYTES], r1, EPD_LINE_BYTES);
+        } else {
+            memset(&shared_scratch_ram[EPD_PLANE_SIZE + (uint32_t)y * EPD_LINE_BYTES], 0x00U, EPD_LINE_BYTES);
+        }
+    }
+    epd_hw_start_bw_old();
+    for (uint32_t out_idx = 0; out_idx < EPD_PLANE_SIZE; out_idx++) {
+        if ((out_idx & 0xFFU) == 0U) wd_clear();
+        uint32_t src_idx = (EPD_PLANE_SIZE - 1UL) - out_idx;
+        uint8_t v = (uint8_t)(~epd_bitrev8(shared_scratch_ram[src_idx]));
+        if ((out_idx & 0x0FU) == 15U) v |= 0x3FU;
+        EPD_WriteData(v);
+    }
+    epd_hw_start_bw_new();
+    for (uint32_t out_idx = 0; out_idx < EPD_PLANE_SIZE; out_idx++) {
+        if ((out_idx & 0xFFU) == 0U) wd_clear();
+        uint32_t src_idx = (EPD_PLANE_SIZE - 1UL) - out_idx;
+        uint8_t v = (uint8_t)(~epd_bitrev8(shared_scratch_ram[EPD_PLANE_SIZE + src_idx]));
+        if ((out_idx & 0x0FU) == 15U) v |= 0x3FU;
+        EPD_WriteData(v);
+    }
+#else
     epd_hw_start_bw_old();
     bool init0 = oepl_g5_dec_init(dec, EPD_G5_WIDTH, EPD_G5_HEIGHT, p0_base, hdr->p0_comp_size, flash_g5_read, &fctx);
     for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
@@ -387,7 +444,121 @@ static void stream_g5_selective_staged(const oepl_g5_header_t *hdr) {
             EPD_WriteData(ok1 ? (uint8_t)(~r1[x]) : 0xFFU);
         }
     }
+#endif
 }
+
+#if defined(EPD_CTRL_UC8151)
+static void stream_g5_selective_uc8151_p2(void) {
+    // Pass 1 (stream_g5_selective_staged) already decoded raw p0 and p1 into
+    // shared_scratch_ram[0..EPD_PLANE_SIZE-1] and [EPD_PLANE_SIZE..2*EPD_PLANE_SIZE-1].
+    // Pass 2 runs in KWR mode (0x00=0xEF 0x0D, 0x50=0xD7, DDX=01):
+    //   DTM1 (0x10): 0=Black, 1=White/Red/Hold -> (~p1) | p0
+    //   DTM2 (0x13): 1=Red,   0=Non-red/Hold   -> p0 & p1
+    // Wire (p0,p1): (0,0) HOLD->(1,0) LUTW(0V), (1,0) W->(1,0) LUTW(0V),
+    //               (0,1) B->(0,0) LUTB(0V+16f+B), (1,1) R->(1,1) LUTR(+VDHR)
+    epd_hw_start_dtm1();
+    for (uint32_t out_idx = 0; out_idx < EPD_PLANE_SIZE; out_idx++) {
+        if ((out_idx & 0xFFU) == 0U) wd_clear();
+        uint32_t src_idx = (EPD_PLANE_SIZE - 1UL) - out_idx;
+        uint8_t p0 = epd_bitrev8(shared_scratch_ram[src_idx]);
+        uint8_t p1 = epd_bitrev8(shared_scratch_ram[EPD_PLANE_SIZE + src_idx]);
+        uint8_t v = (uint8_t)((uint8_t)(~p1) | p0);
+        if ((out_idx & 0x0FU) == 15U) v |= 0x3FU;
+        EPD_WriteData(v);
+    }
+
+    epd_hw_start_dtm2();
+    for (uint32_t out_idx = 0; out_idx < EPD_PLANE_SIZE; out_idx++) {
+        if ((out_idx & 0xFFU) == 0U) wd_clear();
+        uint32_t src_idx = (EPD_PLANE_SIZE - 1UL) - out_idx;
+        uint8_t p0 = epd_bitrev8(shared_scratch_ram[src_idx]);
+        uint8_t p1 = epd_bitrev8(shared_scratch_ram[EPD_PLANE_SIZE + src_idx]);
+        uint8_t v = (uint8_t)(p0 & p1);
+        if ((out_idx & 0x0FU) == 15U) v &= 0xC0U;
+        EPD_WriteData(v);
+    }
+}
+#endif
+#if defined(EPD_CTRL_UC8176)
+static void stream_g5_selective_uc8176_p2(const oepl_g5_header_t *hdr) {
+    uint32_t p0_base = (uint32_t)sizeof(oepl_g5_header_t);
+    uint32_t p1_base = p0_base + hdr->p0_comp_size;
+    g5_flash_ctx_t fctx = { s_active_data_addr };
+    g5_dec_pair_t *pair = (g5_dec_pair_t *)shared_scratch_ram;
+
+    // Pass 2 runs in KWR mode (0x00=0x2F 0x0D, 0x50=0xF7, DDX=11):
+    //   DTM1 (0x10): 0=Black/Red, 1=White/Hold  -> ~p1
+    //   DTM2 (0x13): 0=Red,       1=Non-red     -> ~(p0 & p1)
+    // Wire (p0,p1): (0,0) HOLD->(1,1) LUTW(0V), (1,0) W->(1,1) LUTW(0V),
+    //               (0,1) B->(0,1) LUTB(0V+10f+B), (1,1) R->(0,0) LUTR(+VDHR)
+    epd_hw_start_dtm1();
+    bool init1 = oepl_g5_dec_init(&pair->dec1, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r1 = NULL;
+        bool ok1 = init1 && oepl_g5_dec_next_row(&pair->dec1, &r1);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            EPD_WriteData(ok1 ? (uint8_t)(~r1[x]) : 0xFFU);
+        }
+    }
+
+    epd_hw_start_dtm2();
+    bool init0 = oepl_g5_dec_init(&pair->dec0, EPD_G5_WIDTH, EPD_G5_HEIGHT, p0_base, hdr->p0_comp_size, flash_g5_read, &fctx);
+    init1 = oepl_g5_dec_init(&pair->dec1, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r0 = NULL;
+        const uint8_t *r1 = NULL;
+        bool ok0 = init0 && oepl_g5_dec_next_row(&pair->dec0, &r0);
+        bool ok1 = init1 && oepl_g5_dec_next_row(&pair->dec1, &r1);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            uint8_t p0 = ok0 ? r0[x] : 0x00U;
+            uint8_t p1 = ok1 ? r1[x] : 0x00U;
+            EPD_WriteData((uint8_t)(~(p0 & p1)));
+        }
+    }
+}
+#endif
+#if defined(EPD_CTRL_UC8179) && !EPD_UC8179_LEGACY_1B_CDI
+static void stream_g5_selective_uc8179_p2(const oepl_g5_header_t *hdr) {
+    uint32_t p0_base = (uint32_t)sizeof(oepl_g5_header_t);
+    uint32_t p1_base = p0_base + hdr->p0_comp_size;
+    g5_flash_ctx_t fctx = { s_active_data_addr };
+    g5_dec_pair_t *pair = (g5_dec_pair_t *)shared_scratch_ram;
+
+    // Pass 2 runs in KWR mode (0x00=0x2F, 0x50=0xA0,0x07, BDZ=1 Hi-Z, DDX=00):
+    //   DTM1 (0x10): 0=HOLD/W, 1=B/R  -> p1
+    //   DTM2 (0x13): 0=Non-R,  1=Red  -> p0 & p1
+    // Wire (p0,p1): (0,0) HOLD->(0,0) LUTW(0V), (1,0) W->(0,0) LUTW(0V),
+    //               (0,1) B->(0,1) LUTK(0V+snap), (1,1) R->(1,1) LUTR(+VDHR)
+    epd_hw_start_dtm1();
+    bool init1 = oepl_g5_dec_init(&pair->dec1, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r1 = NULL;
+        bool ok1 = init1 && oepl_g5_dec_next_row(&pair->dec1, &r1);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            EPD_WriteData(ok1 ? r1[x] : 0x00U);
+        }
+    }
+
+    epd_hw_start_dtm2();
+    bool init0 = oepl_g5_dec_init(&pair->dec0, EPD_G5_WIDTH, EPD_G5_HEIGHT, p0_base, hdr->p0_comp_size, flash_g5_read, &fctx);
+    init1 = oepl_g5_dec_init(&pair->dec1, EPD_G5_WIDTH, EPD_G5_HEIGHT, p1_base, hdr->p1_comp_size, flash_g5_read, &fctx);
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        const uint8_t *r0 = NULL;
+        const uint8_t *r1 = NULL;
+        bool ok0 = init0 && oepl_g5_dec_next_row(&pair->dec0, &r0);
+        bool ok1 = init1 && oepl_g5_dec_next_row(&pair->dec1, &r1);
+        for (uint16_t x = 0; x < EPD_LINE_BYTES; x++) {
+            uint8_t p0 = ok0 ? r0[x] : 0x00U;
+            uint8_t p1 = ok1 ? r1[x] : 0x00U;
+            EPD_WriteData((uint8_t)(p0 & p1));
+        }
+    }
+}
+#endif
 #endif
 
 static void stream_bw_white_plane(void) {
@@ -496,7 +667,7 @@ static void set_refresh_wait_bounds(epd_refresh_mode_t mode) {
 
 static bool predecode_g5_if_needed(const oepl_g5_header_t *hdr, bool has_color_plane, epd_refresh_mode_t mode) {
 #if EPD_REVERSE_BYTE_ORDER
-    if (mode != EPD_REFRESH_FULL_BWR) return true;
+    if (mode != EPD_REFRESH_FULL_BWR && mode != EPD_REFRESH_FAST_BWR) return true;
     g5_flash_ctx_t fctx = { s_active_data_addr };
     oepl_g5_dec_t *dec = (oepl_g5_dec_t *)(shared_scratch_ram + 8192U);
     uint32_t p0_base = (uint32_t)sizeof(oepl_g5_header_t);
@@ -568,6 +739,46 @@ static bool display_active_staged_image(bool commit_rec) {
         epd_hw_init_panel(sel_mode, &epd_temperature);
         stream_g5_selective_staged(&g5_hdr);
         epd_hw_trigger_refresh(sel_mode, &epd_temperature);
+#if defined(EPD_CTRL_UC8151)
+        if (sel_mode == EPD_REFRESH_SELECTIVE_BWR) {
+            // UC8151D rev=0008FE gates VS=11b (+VDHR) in KW mode; wait synchronously
+            // for Pass 1 (~2.29 s) and run Pass 2 in KWR mode (0x50=0xD7, ~6.81 s) for Red.
+            uint32_t t_p1 = pm_get_32k_tick();
+            while (EPD_IS_BUSY() && (pm_get_32k_tick() - t_p1) < (10UL * 32000UL)) {
+                wd_clear();
+                epd_delay_ms(50);
+            }
+            epd_uc8151_init_sel_bwr_pass2();
+            stream_g5_selective_uc8151_p2();
+            epd_hw_trigger_refresh(EPD_REFRESH_FAST_BWR, &epd_temperature);
+        }
+#elif defined(EPD_CTRL_UC8176)
+        if (sel_mode == EPD_REFRESH_SELECTIVE_BWR) {
+            // UC8176 rev=000700 gates VS=11b (+VDHR) in KW mode; wait synchronously
+            // for Pass 1 (~3.06 s) and run Pass 2 in KWR mode (~12.05 s) for Red.
+            uint32_t t_p1 = pm_get_32k_tick();
+            while (EPD_IS_BUSY() && (pm_get_32k_tick() - t_p1) < (10UL * 32000UL)) {
+                wd_clear();
+                epd_delay_ms(50);
+            }
+            epd_uc8176_init_sel_bwr_pass2();
+            stream_g5_selective_uc8176_p2(&g5_hdr);
+            epd_hw_trigger_refresh(EPD_REFRESH_FAST_BWR, &epd_temperature);
+        }
+#elif defined(EPD_CTRL_UC8179) && !EPD_UC8179_LEGACY_1B_CDI
+        if (sel_mode == EPD_REFRESH_SELECTIVE_BWR) {
+            // UC8179 (GDEY075Z08) gates VS=11b (+VDHR) in KW mode; wait synchronously
+            // for Pass 1 (~5.7 s) and run Pass 2 in KWR mode (0x50=0xA0,0x07, ~7.5 s) for Red.
+            uint32_t t_p1 = pm_get_32k_tick();
+            while (EPD_IS_BUSY() && (pm_get_32k_tick() - t_p1) < (10UL * 32000UL)) {
+                wd_clear();
+                epd_delay_ms(50);
+            }
+            epd_uc8179_init_sel_bwr_pass2();
+            stream_g5_selective_uc8179_p2(&g5_hdr);
+            epd_hw_trigger_refresh(EPD_REFRESH_FAST_BWR, &epd_temperature);
+        }
+#endif
         ext_flash_sleep();
 
         epd_update_state = 1;
@@ -632,7 +843,9 @@ static bool display_active_staged_image(bool commit_rec) {
               has_color_plane ? 1U : 0U, has_prev_bw ? 1U : 0U,
               (unsigned)g_settings.fast_refresh_streak, (unsigned)epd_temperature);
 
+#if DEBUG_SWS_ENABLED
     uint32_t t_init0 = pm_get_32k_tick();
+#endif
     EPD_init_pins();
     EPD_POWER_ON();
     epd_delay_ms(5);
@@ -738,7 +951,7 @@ void epd_display_splash(const epd_splash_info_t *info) {
     settings_save();
 }
 
-#if DEBUG_PROTO && (defined(EPD_CTRL_SSD1683) || defined(EPD_CTRL_UC8179))
+#if DEBUG_PROTO && (defined(EPD_CTRL_UC8151) || defined(EPD_CTRL_SSD1680) || defined(EPD_CTRL_SSD1683) || defined(EPD_CTRL_UC8179) || defined(EPD_CTRL_UC8176))
 // Color encoding: 0=White, 1=Black, 2=Red
 static uint8_t dbg_pat_pixel(uint8_t pat, uint16_t x, uint16_t y) {
     switch (pat) {
@@ -972,6 +1185,770 @@ static uint8_t dbg_pat_pixel(uint8_t pat, uint16_t x, uint16_t y) {
     }
 }
 
+#if defined(EPD_CTRL_UC8151)
+static void uc8151_dbg_read_reg(uint8_t cmd, uint8_t *out, uint8_t len) {
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(cmd);
+    gpio_write(GPIO_EPD_CLK, 0);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    sleep_us(1);
+    for (uint8_t i = 0; i < len; i++) {
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            sleep_us(1);
+            gpio_write(GPIO_EPD_CLK, 1);
+            sleep_us(1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+        }
+        gpio_write(GPIO_EPD_CLK, 0);
+        out[i] = v;
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+}
+
+static uint8_t uc8151_dbg_read_tsc_temp_c(void) {
+    EPD_WriteCmd(0x40);
+    EPD_CheckStatus(100);
+    uint8_t buf[2] = {0, 0};
+    gpio_write(GPIO_EPD_CS, 0);
+    gpio_write(GPIO_EPD_CLK, 0);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    sleep_us(1);
+    for (uint8_t i = 0; i < 2U; i++) {
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            sleep_us(1);
+            gpio_write(GPIO_EPD_CLK, 1);
+            sleep_us(1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+        }
+        gpio_write(GPIO_EPD_CLK, 0);
+        buf[i] = v;
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+    return buf[0];
+}
+
+static uint8_t uc8151_dbg_pat_pixel(uint8_t pat, uint16_t col, uint16_t y) {
+    // UC8151 2.13" RAM: col=0..249 (long axis, col=249..0 L->R when upright), y=0..121 (short axis, T->B)
+    if (y >= 122U) return 0U;
+    if ((pat == 1U || pat == 2U) && y >= 100U) {
+        if (pat == 1U) {
+            if (col < 62U)  return ((col >> 1) & 1U) ? 1U : 0U;
+            if (col < 124U) return ((col >> 2) & 1U) ? 1U : 0U;
+            if (col < 186U) return ((col >> 1) & 1U) ? 2U : 0U;
+            return ((y >> 2) & 1U) ? 2U : 0U;
+        } else {
+            if (col < 62U)  return (((col >> 1) + 1U) & 1U) ? 1U : 0U;
+            if (col < 124U) return (((col >> 2) + 1U) & 1U) ? 2U : 0U;
+            if (col < 186U) return (((col >> 1) + 1U) & 1U) ? 2U : 0U;
+            return (((y >> 2) + 1U) & 1U) ? 1U : 0U;
+        }
+    }
+    uint16_t sx = (uint16_t)(((uint32_t)col * 400U) / 250U);
+    uint16_t sy = (uint16_t)(((uint32_t)y * 300U) / 122U);
+    return dbg_pat_pixel(pat, sx, sy);
+}
+
+static void uc8151_dbg_stream_kwr(uint8_t pat, uint8_t plane, bool inv_dtm2) {
+    if (plane == 0U) {
+        epd_hw_start_dtm1(); // 0x10
+    } else {
+        epd_hw_start_dtm2(); // 0x13
+    }
+    for (uint16_t col = 0; col < EPD_WIDTH; col++) {
+        wd_clear();
+        for (uint16_t by = 0; by < EPD_LINE_BYTES; by++) {
+            uint8_t out_b = 0U;
+            uint16_t y0 = (uint16_t)(by * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint16_t y = (uint16_t)(y0 + bit);
+                uint8_t c = uc8151_dbg_pat_pixel(pat, col, y);
+                uint8_t v;
+                if (plane == 0U) {
+                    // DTM1 (0x10): 0=Black, 1=White/Red (matching epd_pixel_map.c)
+                    v = (c == 1U) ? 0U : 1U;
+                } else {
+                    // DTM2 (0x13): 1=Red, 0=Non-red (or inverted if inv_dtm2)
+                    v = (c == 2U) ? 1U : 0U;
+                    if (inv_dtm2) v ^= 1U;
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            if (by == 15U) {
+                out_b = (plane == 0U) ? (uint8_t)(out_b | 0x3FU)
+                                      : (uint8_t)(inv_dtm2 ? (out_b | 0x3FU) : (out_b & 0xC0U));
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void uc8151_dbg_stream_kw(uint8_t pat, bool is_old_plane, bool fill_white, bool swap_planes) {
+    uint8_t cmd = is_old_plane ? (swap_planes ? 0x13U : 0x10U) : (swap_planes ? 0x10U : 0x13U);
+    EPD_WriteCmd(cmd);
+    if (fill_white) {
+        stream_bw_white_plane();
+        return;
+    }
+    for (uint16_t col = 0; col < EPD_WIDTH; col++) {
+        wd_clear();
+        for (uint16_t by = 0; by < EPD_LINE_BYTES; by++) {
+            uint8_t out_b = 0U;
+            uint16_t y0 = (uint16_t)(by * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = uc8151_dbg_pat_pixel(pat, col, (uint16_t)(y0 + bit));
+                uint8_t v = (c == 1U) ? 0U : 1U;
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            if (by == 15U) out_b |= 0x3FU;
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void uc8151_dbg_stream_selective(uint8_t pat, bool is_old_plane, bool swap_planes) {
+    uint8_t cmd = is_old_plane ? (swap_planes ? 0x13U : 0x10U) : (swap_planes ? 0x10U : 0x13U);
+    EPD_WriteCmd(cmd);
+    for (uint16_t col = 0; col < EPD_WIDTH; col++) {
+        wd_clear();
+        for (uint16_t by = 0; by < EPD_LINE_BYTES; by++) {
+            uint8_t out_b = 0U;
+            uint16_t y0 = (uint16_t)(by * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint16_t y = (uint16_t)(y0 + bit);
+                bool in_dirty = (y < 122U) && ((col >= 150U && y < 40U) || (col >= 120U && y >= 56U));
+                uint8_t v = 1U; // HOLD outside: (1,1) -> LUTWW (0 V)
+                if (in_dirty) {
+                    uint8_t c = uc8151_dbg_pat_pixel(pat, col, y);
+                    // W=(0,1) LUTBW, B=(1,0) LUTWB, R=(0,0) LUTBB
+                    if (is_old_plane) {
+                        v = (c == 1U) ? 1U : 0U;
+                    } else {
+                        v = (c == 0U) ? 1U : 0U;
+                    }
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            if (by == 15U) out_b |= 0x3FU;
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+bool epd_debug_uc8151_refresh(const uint8_t *cfg, uint16_t len) {
+    if (!cfg || len < 320U || epd_is_busy()) {
+        return false;
+    }
+
+    uint8_t flags         = cfg[0];
+    uint8_t pat           = cfg[1];
+    uint8_t old_pat       = cfg[2];
+    uint8_t pll_val       = cfg[3];
+    uint8_t timeout_s     = cfg[4] ? cfg[4] : (uint8_t)EPD_REFRESH_TIMEOUT_S;
+    uint8_t psr_val       = cfg[5];
+    uint8_t compiled_mode = cfg[6];
+    uint8_t lut_len_mode  = cfg[7];
+    uint8_t extra_flags   = cfg[19];
+    if (timeout_s < 5U) timeout_s = 5U;
+    if (timeout_s > 60U) timeout_s = 60U;
+
+    bool kw_mode        = (flags & 0x01U) != 0U;
+    bool override_pwr   = (flags & 0x02U) != 0U;
+    bool override_vcom  = (flags & 0x04U) != 0U;
+    bool override_tcon  = (flags & 0x08U) != 0U;
+    bool use_compiled   = (flags & 0x10U) != 0U;
+    bool partial_diff   = (flags & 0x20U) != 0U;
+    bool selective_mode = (flags & 0x40U) != 0U;
+    bool override_cdi   = (flags & 0x80U) != 0U;
+    bool override_btst  = (extra_flags & 0x01U) != 0U;
+    bool psr_two_bytes  = (extra_flags & 0x02U) != 0U;
+    bool swap_kw_planes = (extra_flags & 0x04U) != 0U;
+    bool inv_dtm2       = (extra_flags & 0x08U) != 0U;
+
+    epd_refresh_mode_t mode = EPD_REFRESH_FAST_BWR;
+    if (use_compiled) {
+        if (compiled_mode == 0U) mode = EPD_REFRESH_FULL_BWR;
+        else if (compiled_mode == 1U) mode = EPD_REFRESH_FAST_BWR;
+        else if (compiled_mode == 2U) mode = EPD_REFRESH_FAST_BW;
+        else if (compiled_mode == 3U) mode = EPD_REFRESH_PARTIAL_BW;
+        else if (compiled_mode == 4U) mode = EPD_REFRESH_SELECTIVE_BW;
+        else if (compiled_mode == 5U) mode = EPD_REFRESH_SELECTIVE_BW_FAST;
+        else mode = EPD_REFRESH_SELECTIVE_BWR;
+        kw_mode = (mode != EPD_REFRESH_FULL_BWR && mode != EPD_REFRESH_FAST_BWR);
+        if (mode == EPD_REFRESH_PARTIAL_BW) partial_diff = true;
+        if (mode == EPD_REFRESH_SELECTIVE_BW ||
+            mode == EPD_REFRESH_SELECTIVE_BW_FAST ||
+            mode == EPD_REFRESH_SELECTIVE_BWR) {
+            selective_mode = true;
+        }
+    }
+
+    s_refresh_min_ticks = (use_compiled && mode == EPD_REFRESH_FULL_BWR) ? (10UL * 32000UL) : 6400UL;
+    s_refresh_timeout_ticks = (uint32_t)timeout_s * 32000UL;
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    if (use_compiled) {
+        epd_hw_init_panel(mode, &epd_temperature);
+    } else {
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(20);
+        EPD_CheckStatus(200);
+
+        if (override_pwr) {
+            EPD_WriteCmd(0x01);
+            for (uint8_t i = 0; i < 5U; i++) {
+                EPD_WriteData(cfg[8U + i]);
+            }
+        }
+
+        if (override_btst) {
+            EPD_WriteCmd(0x06);
+            EPD_WriteData(cfg[16]);
+            EPD_WriteData(cfg[17]);
+            EPD_WriteData(cfg[18]);
+        }
+
+        EPD_WriteCmd(0x04);
+        gpio_write(GPIO_EPD_CS, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(500);
+
+        uint8_t raw_temp = uc8151_dbg_read_tsc_temp_c();
+        if (raw_temp > 0U && raw_temp <= 80U) {
+            epd_temperature = raw_temp;
+        }
+
+        EPD_WriteCmd(0x00);
+        EPD_WriteData(psr_val ? psr_val : (kw_mode ? 0xBFU : 0xAFU));
+        if (psr_two_bytes) {
+            EPD_WriteData(0x0DU);
+        }
+
+        EPD_WriteCmd(0x30);
+        EPD_WriteData(pll_val ? pll_val : 0x3CU);
+
+        EPD_WriteCmd(0x61);
+        EPD_WriteData(0x80);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0xFA);
+
+        if (override_vcom) {
+            EPD_WriteCmd(0x82);
+            EPD_WriteData(cfg[13]);
+        }
+
+        if (override_tcon) {
+            EPD_WriteCmd(0x60);
+            EPD_WriteData(cfg[14]);
+        }
+
+        EPD_WriteCmd(0x50);
+        EPD_WriteData(override_cdi ? cfg[15] : (kw_mode ? 0x97U : 0x77U));
+
+        if (lut_len_mode == 1U) {
+            EPD_WriteCmdBuf(0x20, &cfg[20], 56);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 56);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 56);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 56);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 56);
+        } else if (lut_len_mode == 2U) {
+            EPD_WriteCmdBuf(0x20, &cfg[20], 42);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 42);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 42);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 42);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 42);
+        } else if (lut_len_mode == 3U) {
+            EPD_WriteCmdBuf(0x20, &cfg[20], 59);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 56);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 56);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 56);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 56);
+        } else {
+            // Default 0: UC8151c / IL0373 (44B on 0x20, 42B on 0x21..0x24)
+            EPD_WriteCmdBuf(0x20, &cfg[20], 44);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 42);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 42);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 42);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 42);
+        }
+        gpio_write(GPIO_EPD_CS, 1);
+    }
+
+    if (selective_mode) {
+        uc8151_dbg_stream_selective(pat, true, swap_kw_planes);
+        uc8151_dbg_stream_selective(pat, false, swap_kw_planes);
+    } else if (kw_mode) {
+        uc8151_dbg_stream_kw(old_pat, true, !partial_diff, swap_kw_planes);
+        uc8151_dbg_stream_kw(pat, false, false, swap_kw_planes);
+    } else {
+        uc8151_dbg_stream_kwr(pat, 0U, inv_dtm2);
+        uc8151_dbg_stream_kwr(pat, 1U, inv_dtm2);
+    }
+
+    if (use_compiled) {
+        epd_hw_trigger_refresh(mode, &epd_temperature);
+    } else {
+        EPD_WriteCmd(0x12);
+        gpio_write(GPIO_EPD_CS, 1);
+        uint32_t t0 = (uint32_t)clock_time();
+        while (!EPD_IS_BUSY() && !clock_time_exceed(t0, 200000UL)) {
+            epd_delay_ms(1);
+        }
+    }
+
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+    s_prev_bw_valid = false;
+    return true;
+}
+
+uint16_t epd_debug_uc8151_read_info(uint8_t *out, uint16_t max_len) {
+    if (!out || max_len < 82U || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(20);
+    EPD_CheckStatus(200);
+
+    uc8151_dbg_read_reg(0x70, &out[0], 3U);
+    uc8151_dbg_read_reg(0x71, &out[3], 1U);
+
+    EPD_WriteCmd(0x04);
+    gpio_write(GPIO_EPD_CS, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(500);
+
+    out[4] = uc8151_dbg_read_tsc_temp_c();
+    uc8151_dbg_read_reg(0x71, &out[5], 1U);
+
+    if (out[4] > 0U && out[4] <= 80U) {
+        epd_temperature = out[4];
+    }
+
+    uint8_t dummy_and_otp[73];
+    uc8151_dbg_read_reg(0xA2, dummy_and_otp, sizeof(dummy_and_otp));
+    memcpy(&out[6], &dummy_and_otp[1], 72U);
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return 78U;
+}
+
+uint16_t epd_debug_uc8151_read_otp(uint16_t offset, uint8_t *out, uint16_t count) {
+    if (!out || count == 0U || count > 256U || (uint32_t)offset + count > 4096UL || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(20);
+    EPD_CheckStatus(200);
+
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(0xA2);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+
+    uint32_t skip = (uint32_t)offset + 1UL;
+    for (uint32_t i = 0; i < skip + count; i++) {
+        if ((i & 0xFFU) == 0U) wd_clear();
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            gpio_write(GPIO_EPD_CLK, 1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+            gpio_write(GPIO_EPD_CLK, 0);
+        }
+        if (i >= skip) {
+            out[i - skip] = v;
+        }
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return count;
+}
+#endif // defined(EPD_CTRL_UC8151)
+
+#if defined(EPD_CTRL_SSD1680)
+static uint8_t ssd1680_dbg_spi_read_byte(void) {
+    uint8_t value = 0U;
+    for (uint8_t i = 0; i < 8U; i++) {
+        gpio_write(GPIO_EPD_CLK, 0);
+        gpio_write(GPIO_EPD_CLK, 1);
+        value = (uint8_t)((value << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+    }
+    return value;
+}
+
+static void ssd1680_dbg_read_cmd(uint8_t cmd, uint8_t *buf, uint16_t len) {
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(cmd);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    for (uint16_t i = 0; i < len; i++) {
+        buf[i] = ssd1680_dbg_spi_read_byte();
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+}
+
+static uint8_t ssd1680_dbg_pat_pixel(uint8_t pat, uint16_t x_ram, uint16_t y_ram) {
+    // Map SSD1680 RAM axes (x_ram=0..151 short, y_ram=0..295 long) to 400x300 logical pattern
+    if ((pat == 1U || pat == 2U) && x_ram >= 126U) {
+        if (pat == 1U) {
+            if (y_ram < 74U) return ((y_ram >> 1) & 1U) ? 1U : 0U;
+            if (y_ram < 148U) return ((y_ram >> 2) & 1U) ? 1U : 0U;
+            if (y_ram < 222U) return ((y_ram >> 1) & 1U) ? 2U : 0U;
+            return ((x_ram >> 2) & 1U) ? 2U : 0U;
+        } else {
+            if (y_ram < 74U) return (((y_ram >> 1) + 1U) & 1U) ? 1U : 0U;
+            if (y_ram < 148U) return (((y_ram >> 2) + 1U) & 1U) ? 2U : 0U;
+            if (y_ram < 222U) return (((y_ram >> 1) + 1U) & 1U) ? 2U : 0U;
+            return (((x_ram >> 2) + 1U) & 1U) ? 1U : 0U;
+        }
+    }
+    uint16_t sx = (uint16_t)(((uint32_t)y_ram * 400U) / 296U);
+    uint16_t sy = (uint16_t)(((uint32_t)x_ram * 300U) / 152U);
+    return dbg_pat_pixel(pat, sx, sy);
+}
+
+static void ssd1680_dbg_stream_pattern(uint8_t pat, uint8_t plane, bool red_bw_bit_zero) {
+    if (plane == 0U) {
+        epd_hw_start_dtm1(); // 0x24
+    } else {
+        epd_hw_start_dtm2(); // 0x26
+    }
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = ssd1680_dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                uint8_t v;
+                if (plane == 0U) {
+                    // 0x24: Black=0, White=1, Red=(red_bw_bit_zero ? 0 : 1)
+                    if (c == 1U) v = 0U;
+                    else if (c == 2U) v = red_bw_bit_zero ? 0U : 1U;
+                    else v = 1U;
+                } else {
+                    // 0x26: Red=1, Non-red=0
+                    v = (c == 2U) ? 1U : 0U;
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void ssd1680_dbg_stream_pattern_bw(uint8_t pat, bool is_old_plane) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old(); // 0x26
+    } else {
+        epd_hw_start_bw_new(); // 0x24
+    }
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = ssd1680_dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                uint8_t v = (c == 1U) ? 0U : 1U;
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void ssd1680_dbg_stream_pattern_selective(uint8_t pat, bool is_old_plane) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old(); // 0x26
+    } else {
+        epd_hw_start_bw_new(); // 0x24
+    }
+    for (uint16_t y = 0; y < EPD_G5_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint16_t x = (uint16_t)(x0 + bit);
+                bool in_dirty = (y >= 176U && x < 48U) || (y >= 144U && x >= 72U);
+                uint8_t v = 1U; // HOLD outside: (0x26=1, 0x24=1) -> LUT3
+                if (in_dirty) {
+                    uint8_t c = ssd1680_dbg_pat_pixel(pat, x, y);
+                    // SSD1680 Table 6-4/6-5: W=(0,1) LUT1, B=(1,0) LUT2, R=(0,0) LUT0
+                    if (is_old_plane) {
+                        v = (c == 1U) ? 1U : 0U;
+                    } else {
+                        v = (c == 0U) ? 1U : 0U;
+                    }
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+bool epd_debug_ssd1680_refresh(const uint8_t *cfg, uint16_t len) {
+    if (!cfg || len < 166U || epd_is_busy()) {
+        return false;
+    }
+
+    uint8_t flags       = cfg[0];
+    uint8_t pat         = cfg[1];
+    uint8_t border_val  = cfg[2];
+    uint8_t ctrl1_val   = cfg[3];
+    uint8_t timeout_s   = cfg[4] ? cfg[4] : (uint8_t)EPD_REFRESH_TIMEOUT_S;
+    uint8_t old_pat     = cfg[5];
+    uint8_t extra_flags = cfg[6];
+    if (timeout_s < 5U) timeout_s = 5U;
+    if (timeout_s > 60U) timeout_s = 60U;
+
+    bool mode2_cf        = (flags & 0x01U) != 0U;
+    bool override_volt   = (flags & 0x02U) != 0U;
+    bool use_otp_full    = (flags & 0x04U) != 0U;
+    bool set_border      = (flags & 0x08U) != 0U;
+    bool red_bw_bit_zero = (flags & 0x10U) != 0U;
+    bool use_compiled    = (flags & 0x20U) != 0U;
+    bool partial_diff    = (flags & 0x40U) != 0U;
+    bool selective_mode  = (flags & 0x80U) != 0U;
+    bool sel_force_c7    = (extra_flags & 0x01U) != 0U;
+
+    epd_refresh_mode_t mode = EPD_REFRESH_FAST_BWR;
+    if (use_compiled) {
+        if (extra_flags == 0U) mode = EPD_REFRESH_FULL_BWR;
+        else if (extra_flags == 1U) mode = EPD_REFRESH_FAST_BWR;
+        else if (extra_flags == 2U) mode = EPD_REFRESH_FAST_BW;
+        else if (extra_flags == 3U) mode = EPD_REFRESH_PARTIAL_BW;
+        else if (extra_flags == 4U) mode = EPD_REFRESH_SELECTIVE_BW;
+        else if (extra_flags == 5U) mode = EPD_REFRESH_SELECTIVE_BW_FAST;
+        else mode = EPD_REFRESH_SELECTIVE_BWR;
+        if (mode == EPD_REFRESH_PARTIAL_BW) partial_diff = true;
+        if (mode == EPD_REFRESH_SELECTIVE_BW ||
+            mode == EPD_REFRESH_SELECTIVE_BW_FAST ||
+            mode == EPD_REFRESH_SELECTIVE_BWR) {
+            selective_mode = true;
+        }
+    }
+
+    s_refresh_min_ticks = (use_otp_full || (use_compiled && mode == EPD_REFRESH_FULL_BWR))
+                          ? (10UL * 32000UL) : 6400UL;
+    s_refresh_timeout_ticks = (uint32_t)timeout_s * 32000UL;
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    if (use_compiled) {
+        epd_hw_init_panel(mode, &epd_temperature);
+    } else if (use_otp_full) {
+        epd_hw_init_panel(EPD_REFRESH_FULL_BWR, &epd_temperature);
+        if (set_border) {
+            EPD_WriteCmd(0x3C);
+            EPD_WriteData(border_val);
+        }
+        if (ctrl1_val != 0U) {
+            EPD_WriteCmd(0x21);
+            EPD_WriteData(ctrl1_val);
+            EPD_WriteData(0x00);
+        }
+    } else {
+        // Initialize SSD1680 identically to epd_hw_init_panel(), preserving OTP voltages and 0x01/0x11/0x44/0x45
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(20);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(20);
+        EPD_CheckStatus(200);
+
+        EPD_WriteCmd(0x12);
+        EPD_CheckStatus(200);
+
+        EPD_WriteCmd(0x3C);
+        EPD_WriteData(set_border ? border_val : ((partial_diff || selective_mode) ? 0x80 : 0x05));
+
+        if (ctrl1_val != 0U) {
+            EPD_WriteCmd(0x21);
+            EPD_WriteData(ctrl1_val);
+            EPD_WriteData(0x00);
+        }
+
+        EPD_WriteCmd(0x18);
+        EPD_WriteData(0x80);
+
+        EPD_WriteCmd(0x22);
+        EPD_WriteData(0xB1);
+        EPD_WriteCmd(0x20);
+        EPD_CheckStatus(200);
+
+        // Explicitly configure MUX (296) and RAM X/Y windows for both DEPG0266 and YS4266JS064
+        EPD_WriteCmd(0x01);
+        EPD_WriteData(0x27);
+        EPD_WriteData(0x01);
+        EPD_WriteData(0x00);
+
+        EPD_WriteCmd(0x11);
+        EPD_WriteData(0x03);
+
+        EPD_WriteCmd(0x44);
+        EPD_WriteData(0x01);
+        EPD_WriteData(0x13);
+
+        EPD_WriteCmd(0x45);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x00);
+        EPD_WriteData(0x27);
+        EPD_WriteData(0x01);
+
+        EPD_WriteCmd(0x1B);
+        uint8_t raw_temp = EPD_SPI_read();
+        EPD_SPI_read();
+        if (raw_temp > 0U && raw_temp <= 80U) {
+            epd_temperature = raw_temp;
+        }
+
+        // Write custom 153-byte waveform LUT
+        EPD_WriteCmdBuf(0x32, &cfg[7], 153);
+        if (override_volt) {
+            EPD_WriteCmd(0x3F);
+            EPD_WriteData(cfg[160]);
+            EPD_WriteCmd(0x03);
+            EPD_WriteData(cfg[161]);
+            EPD_WriteCmd(0x04);
+            EPD_WriteData(cfg[162]);
+            EPD_WriteData(cfg[163]);
+            EPD_WriteData(cfg[164]);
+            EPD_WriteCmd(0x2C);
+            EPD_WriteData(cfg[165]);
+        }
+    }
+
+    if (selective_mode) {
+        ssd1680_dbg_stream_pattern_selective(pat, true);
+        ssd1680_dbg_stream_pattern_selective(pat, false);
+    } else if (partial_diff) {
+        ssd1680_dbg_stream_pattern_bw(old_pat, true);
+        ssd1680_dbg_stream_pattern_bw(pat, false);
+    } else {
+        ssd1680_dbg_stream_pattern(pat, 0U, red_bw_bit_zero);
+        ssd1680_dbg_stream_pattern(pat, 1U, red_bw_bit_zero);
+    }
+
+    if (use_compiled) {
+        epd_hw_trigger_refresh(mode, &epd_temperature);
+    } else if (use_otp_full) {
+        epd_hw_trigger_refresh(EPD_REFRESH_FULL_BWR, &epd_temperature);
+    } else {
+        uint8_t ctrl2 = (mode2_cf || partial_diff || (selective_mode && !sel_force_c7)) ? 0xCFU : 0xC7U;
+        EPD_WriteCmd(0x22);
+        EPD_WriteData(ctrl2);
+        EPD_WriteCmd(0x20);
+        uint32_t t0 = (uint32_t)clock_time();
+        while (!EPD_IS_BUSY() && !clock_time_exceed(t0, 100000UL)) {
+            epd_delay_ms(1);
+        }
+    }
+
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+    s_prev_bw_valid = false;
+    return true;
+}
+
+uint16_t epd_debug_ssd1680_read_otp(uint8_t *out, uint16_t max_len) {
+    if (!out || max_len < 24U || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(20);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(20);
+    EPD_CheckStatus(200);
+
+    EPD_WriteCmd(0x12);
+    EPD_CheckStatus(200);
+
+    EPD_WriteCmd(0x18);
+    EPD_WriteData(0x80);
+
+    EPD_WriteCmd(0x22);
+    EPD_WriteData(0xB1);
+    EPD_WriteCmd(0x20);
+    EPD_CheckStatus(200);
+
+    // [0..1]   0x1B temperature (2B)
+    // [2]      0x2F status (1B)
+    // [3..13]  0x2D OTP display option (11B)
+    // [14..23] 0x2E User ID (10B)
+    ssd1680_dbg_read_cmd(0x1B, &out[0], 2U);
+    ssd1680_dbg_read_cmd(0x2F, &out[2], 1U);
+    ssd1680_dbg_read_cmd(0x2D, &out[3], 11U);
+    ssd1680_dbg_read_cmd(0x2E, &out[14], 10U);
+
+    if (out[0] > 0U && out[0] <= 80U) {
+        epd_temperature = out[0];
+    }
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return 24U;
+}
+#endif // defined(EPD_CTRL_SSD1680)
+
 #if defined(EPD_CTRL_SSD1683)
 static uint8_t ssd1683_dbg_spi_read_byte(void) {
     uint8_t value = 0U;
@@ -1050,6 +2027,37 @@ static void dbg_stream_pattern_bw(uint8_t pat, bool is_old_plane) {
     }
 }
 
+static void dbg_stream_pattern_selective(uint8_t pat, bool is_old_plane) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old(); // 0x26
+    } else {
+        epd_hw_start_bw_new(); // 0x24
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint16_t x = (uint16_t)(x0 + bit);
+                bool in_dirty = (x >= 240U && y < 80U) || (x >= 200U && y >= 140U);
+                uint8_t v = 1U; // HOLD outside: (0x26=1, 0x24=1) -> LUT1
+                if (in_dirty) {
+                    uint8_t c = dbg_pat_pixel(pat, x, y);
+                    // SSD1683 0xCF: W=(0,1) LUT3, B=(1,0) LUT2, R=(0,0) LUT4
+                    if (is_old_plane) {
+                        v = (c == 1U) ? 1U : 0U;
+                    } else {
+                        v = (c == 0U) ? 1U : 0U;
+                    }
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
 bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
     if (!cfg || len < 240U || epd_is_busy()) {
         return false;
@@ -1071,6 +2079,7 @@ bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
     bool red_bw_bit_zero  = (flags & 0x10U) != 0U;
     bool use_compiled     = (flags & 0x20U) != 0U;
     bool partial_diff     = (flags & 0x40U) != 0U;
+    bool selective_mode   = (flags & 0x80U) != 0U;
 
     s_refresh_min_ticks = use_otp_full ? (10UL * 32000UL) : 6400UL;
     s_refresh_timeout_ticks = (uint32_t)timeout_s * 32000UL;
@@ -1124,7 +2133,7 @@ bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
         EPD_WriteData(0x01);
 
         EPD_WriteCmd(0x3C);
-        EPD_WriteData(set_border ? border_val : (partial_diff ? 0x80 : 0x05));
+        EPD_WriteData(set_border ? border_val : ((partial_diff || selective_mode) ? 0x80 : 0x05));
 
         EPD_WriteCmd(0x21);
         EPD_WriteData(ctrl1_val);
@@ -1161,7 +2170,10 @@ bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
         }
     }
 
-    if (partial_diff) {
+    if (selective_mode) {
+        dbg_stream_pattern_selective(pat, true);
+        dbg_stream_pattern_selective(pat, false);
+    } else if (partial_diff) {
         dbg_stream_pattern_bw(old_pat, true);
         dbg_stream_pattern_bw(pat, false);
     } else {
@@ -1175,7 +2187,7 @@ bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len) {
         epd_hw_trigger_refresh(EPD_REFRESH_FULL_BWR, &epd_temperature);
     } else {
         EPD_WriteCmd(0x22);
-        EPD_WriteData((bw_mode || partial_diff) ? 0xCF : 0xC7);
+        EPD_WriteData((bw_mode || partial_diff || selective_mode) ? 0xCF : 0xC7);
         EPD_WriteCmd(0x20);
         uint32_t t0 = (uint32_t)clock_time();
         while (!EPD_IS_BUSY() && !clock_time_exceed(t0, 100000UL)) {
@@ -1476,7 +2488,7 @@ static void uc8179_dbg_init_custom(const uint8_t *cfg, bool kw_mode) {
 #if EPD_UC8179_LEGACY_1B_CDI
         EPD_WriteData(0xB7);
 #else
-        EPD_WriteData(0x31);
+        EPD_WriteData(0x21);
         EPD_WriteData(0x07);
 #endif
     } else {
@@ -1964,5 +2976,437 @@ uint16_t epd_debug_uc8179_read_info(uint8_t *out, uint16_t max_len) {
     EPD_isolate_pins();
     return 10U;
 }
+
+uint16_t epd_debug_uc8179_read_otp(uint16_t offset, uint8_t *out, uint16_t count) {
+    if (!out || count == 0U || count > 256U || (uint32_t)offset + count > 4096UL || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(200);
+
+    EPD_WriteCmd(0xA2);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+
+    // Skip 1 dummy byte + 'offset' bytes, then capture 'count' bytes
+    uint32_t skip = (uint32_t)offset + 1UL;
+    for (uint32_t i = 0; i < skip + count; i++) {
+        if ((i & 0xFFU) == 0U) wd_clear();
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            gpio_write(GPIO_EPD_CLK, 1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+            gpio_write(GPIO_EPD_CLK, 0);
+        }
+        if (i >= skip) {
+            out[i - skip] = v;
+        }
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return count;
+}
 #endif // defined(EPD_CTRL_UC8179)
-#endif // DEBUG_PROTO && (defined(EPD_CTRL_SSD1683) || defined(EPD_CTRL_UC8179))
+
+#if defined(EPD_CTRL_UC8176)
+static void uc8176_dbg_read_reg(uint8_t cmd, uint8_t *out, uint16_t len) {
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(cmd);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+    for (uint16_t i = 0; i < len; i++) {
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            gpio_write(GPIO_EPD_CLK, 1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+            gpio_write(GPIO_EPD_CLK, 0);
+        }
+        out[i] = v;
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+}
+
+static uint8_t uc8176_dbg_read_tsc_temp_c(void) {
+    EPD_WriteCmd(0x40);
+    gpio_write(GPIO_EPD_CS, 1);
+    EPD_CheckStatus(100);
+    uint8_t raw = EPD_SPI_read();
+    EPD_SPI_read();
+    return raw;
+}
+
+static void uc8176_dbg_stream_kwr(uint8_t pat, uint8_t plane) {
+    if (plane == 0U) {
+        epd_hw_start_dtm1(); // 0x10: 0=Black, 1=White/Red
+    } else {
+        epd_hw_start_dtm2(); // 0x13: 0=Red, 1=Non-red
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                uint8_t v;
+                if (plane == 0U) {
+                    v = (c == 1U) ? 0U : 1U;
+                } else {
+                    v = (c == 2U) ? 0U : 1U;
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void uc8176_dbg_stream_kw(uint8_t pat, bool is_old_plane, bool fill_white) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old(); // 0x10
+    } else {
+        epd_hw_start_bw_new(); // 0x13
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            if (fill_white) {
+                EPD_WriteData(0xFFU);
+                continue;
+            }
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint8_t c = dbg_pat_pixel(pat, (uint16_t)(x0 + bit), y);
+                // KW RAM: 0=Black, 1=White
+                uint8_t v = (c == 1U) ? 0U : 1U;
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+static void uc8176_dbg_stream_selective(uint8_t pat, bool is_old_plane) {
+    if (is_old_plane) {
+        epd_hw_start_bw_old(); // 0x10 (OLD)
+    } else {
+        epd_hw_start_bw_new(); // 0x13 (NEW)
+    }
+    for (uint16_t y = 0; y < EPD_HEIGHT; y++) {
+        wd_clear();
+        for (uint16_t bx = 0; bx < EPD_LINE_BYTES; bx++) {
+            uint8_t out_b = 0U;
+            uint16_t x0 = (uint16_t)(bx * 8U);
+            for (uint8_t bit = 0; bit < 8U; bit++) {
+                uint16_t x = (uint16_t)(x0 + bit);
+                bool in_dirty = (x >= 240U && y < 80U) || (x >= 200U && y >= 140U);
+                uint8_t v = 1U; // HOLD outside: (OLD=1, NEW=1) -> 0x21 LUTWW
+                if (in_dirty) {
+                    uint8_t c = dbg_pat_pixel(pat, x, y);
+                    // UC8176 KW DDX=01: W=(OLD=0,NEW=1) 0x22, B=(OLD=1,NEW=0) 0x23, R=(OLD=0,NEW=0) 0x24
+                    if (is_old_plane) {
+                        v = (c == 1U) ? 1U : 0U;
+                    } else {
+                        v = (c == 0U) ? 1U : 0U;
+                    }
+                }
+                out_b = (uint8_t)((out_b << 1) | v);
+            }
+            EPD_WriteData(out_b);
+        }
+    }
+}
+
+bool epd_debug_uc8176_refresh(const uint8_t *cfg, uint16_t len) {
+    if (!cfg || len < 320U || epd_is_busy()) {
+        return false;
+    }
+
+    uint8_t flags         = cfg[0];
+    uint8_t pat           = cfg[1];
+    uint8_t old_pat       = cfg[2];
+    uint8_t pll_val       = cfg[3];
+    uint8_t timeout_s     = cfg[4] ? cfg[4] : (uint8_t)EPD_REFRESH_TIMEOUT_S;
+    uint8_t psr_val       = cfg[5];
+    uint8_t compiled_mode = cfg[6];
+    uint8_t lut_len_mode  = cfg[7];
+    uint8_t extra_flags   = cfg[19];
+
+    if (timeout_s < 5U) timeout_s = 5U;
+    if (timeout_s > 60U) timeout_s = 60U;
+
+    bool kw_mode        = (flags & 0x01U) != 0U;
+    bool override_pwr   = (flags & 0x02U) != 0U;
+    bool override_vcom  = (flags & 0x04U) != 0U;
+    bool override_tcon  = (flags & 0x08U) != 0U;
+    bool use_compiled   = (flags & 0x10U) != 0U;
+    bool partial_diff   = (flags & 0x20U) != 0U;
+    bool selective_mode = (flags & 0x40U) != 0U;
+    bool override_cdi   = (flags & 0x80U) != 0U;
+    bool override_btst  = (extra_flags & 0x01U) != 0U;
+    bool psr_two_bytes  = (extra_flags & 0x02U) != 0U;
+
+    epd_refresh_mode_t mode = EPD_REFRESH_FAST_BWR;
+    if (use_compiled) {
+        if (compiled_mode == 0U) mode = EPD_REFRESH_FULL_BWR;
+        else if (compiled_mode == 1U) mode = EPD_REFRESH_FAST_BWR;
+        else if (compiled_mode == 2U) mode = EPD_REFRESH_FAST_BW;
+        else if (compiled_mode == 3U) mode = EPD_REFRESH_PARTIAL_BW;
+        else if (compiled_mode == 4U) mode = EPD_REFRESH_SELECTIVE_BW;
+        else if (compiled_mode == 5U) mode = EPD_REFRESH_SELECTIVE_BW_FAST;
+        else mode = EPD_REFRESH_SELECTIVE_BWR;
+        kw_mode = (mode != EPD_REFRESH_FULL_BWR && mode != EPD_REFRESH_FAST_BWR);
+        if (mode == EPD_REFRESH_PARTIAL_BW) partial_diff = true;
+        if (mode == EPD_REFRESH_SELECTIVE_BW ||
+            mode == EPD_REFRESH_SELECTIVE_BW_FAST ||
+            mode == EPD_REFRESH_SELECTIVE_BWR) {
+            selective_mode = true;
+        }
+    }
+
+    s_refresh_min_ticks = (use_compiled && mode == EPD_REFRESH_FULL_BWR) ? (10UL * 32000UL) : 6400UL;
+    s_refresh_timeout_ticks = (uint32_t)timeout_s * 32000UL;
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    if (use_compiled) {
+        epd_hw_init_panel(mode, &epd_temperature);
+    } else {
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(200);
+
+        if (override_pwr) {
+            EPD_WriteCmd(0x01);
+            EPD_WriteData(cfg[8]);
+            EPD_WriteData(cfg[9]);
+            EPD_WriteData(cfg[10]);
+            EPD_WriteData(cfg[11]);
+            EPD_WriteData(cfg[12]);
+        }
+
+        if (override_btst) {
+            EPD_WriteCmd(0x06);
+            EPD_WriteData(cfg[16]);
+            EPD_WriteData(cfg[17]);
+            EPD_WriteData(cfg[18]);
+        }
+
+        EPD_WriteCmd(0x04);
+        gpio_write(GPIO_EPD_CS, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(500);
+
+        uint8_t raw_temp = uc8176_dbg_read_tsc_temp_c();
+        if (raw_temp > 0U && raw_temp <= 80U) {
+            epd_temperature = raw_temp;
+        }
+
+        EPD_WriteCmd(0x00);
+        EPD_WriteData(psr_val ? psr_val : (kw_mode ? 0x3FU : 0x2FU));
+        if (psr_two_bytes) {
+            EPD_WriteData(0x0DU);
+        }
+
+        EPD_WriteCmd(0x30);
+        EPD_WriteData(pll_val ? pll_val : 0x3CU);
+
+        EPD_WriteCmd(0x61);
+        EPD_WriteData(0x01);
+        EPD_WriteData(0x90);
+        EPD_WriteData(0x01);
+        EPD_WriteData(0x2C);
+
+        if (override_vcom) {
+            EPD_WriteCmd(0x82);
+            EPD_WriteData(cfg[13]);
+        }
+
+        if (override_tcon) {
+            EPD_WriteCmd(0x60);
+            EPD_WriteData(cfg[14]);
+        }
+
+        EPD_WriteCmd(0x50);
+        EPD_WriteData(override_cdi ? cfg[15] : (kw_mode ? 0xD7U : 0x77U));
+
+        if (lut_len_mode == 1U) {
+            // 42B (6 groups x 7B) on 0x20..0x24
+            EPD_WriteCmdBuf(0x20, &cfg[20], 42);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 42);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 42);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 42);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 42);
+        } else if (lut_len_mode == 2U) {
+            // 59B (56B + 3B XON at cfg[76..78]) on 0x20, 56B on 0x21..0x24
+            EPD_WriteCmdBuf(0x20, &cfg[20], 59);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 56);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 56);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 56);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 56);
+        } else if (lut_len_mode == 3U) {
+            // 45B (42B + 3B XON at cfg[62..64]) on 0x20, 42B on 0x21..0x24
+            EPD_WriteCmdBuf(0x20, &cfg[20], 45);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 42);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 42);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 42);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 42);
+        } else {
+            // Default 0: 56B (8 groups x 7B) on 0x20..0x24
+            EPD_WriteCmdBuf(0x20, &cfg[20], 56);
+            EPD_WriteCmdBuf(0x21, &cfg[80], 56);
+            EPD_WriteCmdBuf(0x22, &cfg[140], 56);
+            EPD_WriteCmdBuf(0x23, &cfg[200], 56);
+            EPD_WriteCmdBuf(0x24, &cfg[260], 56);
+        }
+        gpio_write(GPIO_EPD_CS, 1);
+    }
+
+    if (selective_mode) {
+        uc8176_dbg_stream_selective(pat, true);
+        uc8176_dbg_stream_selective(pat, false);
+    } else if (kw_mode) {
+        uc8176_dbg_stream_kw(old_pat, true, !partial_diff);
+        uc8176_dbg_stream_kw(pat, false, false);
+    } else {
+        uc8176_dbg_stream_kwr(pat, 0U);
+        uc8176_dbg_stream_kwr(pat, 1U);
+    }
+
+    if (use_compiled) {
+        epd_hw_trigger_refresh(mode, &epd_temperature);
+    } else {
+        EPD_WriteCmd(0x12);
+        gpio_write(GPIO_EPD_CS, 1);
+        uint32_t t0 = (uint32_t)clock_time();
+        while (!EPD_IS_BUSY() && !clock_time_exceed(t0, 200000UL)) {
+            epd_delay_ms(1);
+        }
+    }
+
+    epd_update_state = 1;
+    s_refresh_start_32k = pm_get_32k_tick();
+    s_prev_bw_valid = false;
+    return true;
+}
+
+uint16_t epd_debug_uc8176_read_info(uint8_t *out, uint16_t max_len) {
+    if (!out || max_len < 82U || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(200);
+
+    // [0..2] 0x70 REV, [3] pre-PON 0x71 FLG, [4] 0x40 TSC temp, [5] post-PON 0x71 FLG,
+    // [6..77] OTP 0x000..0x047 (after skipping 1 dummy byte)
+    uc8176_dbg_read_reg(0x70, &out[0], 3U);
+    uc8176_dbg_read_reg(0x71, &out[3], 1U);
+
+    EPD_WriteCmd(0x04);
+    gpio_write(GPIO_EPD_CS, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(500);
+
+    out[4] = uc8176_dbg_read_tsc_temp_c();
+    uc8176_dbg_read_reg(0x71, &out[5], 1U);
+
+    if (out[4] > 0U && out[4] <= 80U) {
+        epd_temperature = out[4];
+    }
+
+    uint8_t dummy_and_otp[73];
+    uc8176_dbg_read_reg(0xA2, dummy_and_otp, sizeof(dummy_and_otp));
+    memcpy(&out[6], &dummy_and_otp[1], 72U);
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return 78U;
+}
+
+uint16_t epd_debug_uc8176_read_otp(uint16_t offset, uint8_t *out, uint16_t count) {
+    if (!out || count == 0U || count > 256U || (uint32_t)offset + count > 4096UL || epd_is_busy()) {
+        return 0U;
+    }
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 0);
+    epd_delay_ms(10);
+    gpio_write(GPIO_EPD_RESET, 1);
+    epd_delay_ms(10);
+    EPD_CheckStatus(200);
+
+    gpio_write(GPIO_EPD_CS, 0);
+    EPD_ENABLE_WRITE_CMD();
+    EPD_SPI_Write(0xA2);
+    gpio_set_output_en(GPIO_EPD_MOSI, 0);
+    gpio_set_input_en(GPIO_EPD_MOSI, 1);
+    EPD_ENABLE_WRITE_DATA();
+
+    // 1 dummy byte + skip 'offset' bytes, then capture 'count' bytes
+    uint32_t skip = (uint32_t)offset + 1UL;
+    for (uint32_t i = 0; i < skip + count; i++) {
+        if ((i & 0xFFU) == 0U) wd_clear();
+        uint8_t v = 0U;
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            gpio_write(GPIO_EPD_CLK, 0);
+            gpio_write(GPIO_EPD_CLK, 1);
+            v = (uint8_t)((v << 1) | (gpio_read(GPIO_EPD_MOSI) ? 1U : 0U));
+            gpio_write(GPIO_EPD_CLK, 0);
+        }
+        if (i >= skip) {
+            out[i - skip] = v;
+        }
+    }
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_write(GPIO_EPD_CS, 1);
+
+    epd_hw_set_sleep();
+    EPD_POWER_OFF();
+    EPD_isolate_pins();
+    return count;
+}
+#endif // defined(EPD_CTRL_UC8176)
+#endif // DEBUG_PROTO && (defined(EPD_CTRL_UC8151) || defined(EPD_CTRL_SSD1680) || defined(EPD_CTRL_SSD1683) || defined(EPD_CTRL_UC8179) || defined(EPD_CTRL_UC8176))

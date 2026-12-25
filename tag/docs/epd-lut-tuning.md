@@ -1,6 +1,6 @@
 # EPD Waveform & LUT Tuning Guide
 
-Practical reference for tuning e-paper waveforms and driver register initialization across the per-controller drivers in `tag/src/epd/epd_<ctrl>.c`, capturing hardware-verified lessons from tuning **UC8179 (7.5" BWR)** and **SSD1683 (4.2" BWR)** panels in `oepl-tlsr`.
+Practical reference for tuning e-paper waveforms and driver register initialization across all 5 per-controller drivers (6 boards) in `tag/src/epd/epd_<ctrl>.c`, capturing hardware-verified lessons from **`UC8179` / `IL0371` (7.5" BWR)**, **`SSD1683` (4.2" BWR)**, **`UC8276` / `UC8176` (4.2" BWR)**, **`SSD1680` (2.66" BWR)**, and **`UC8253` / `UC8151D` (2.13" BWR)** in `oepl-tlsr`.
 
 ---
 
@@ -9,11 +9,11 @@ Practical reference for tuning e-paper waveforms and driver register initializat
 | Make Target | Board Macro | Controller | Display | Driver & Custom LUTs |
 | :--- | :--- | :--- | :--- | :--- |
 | `endor0750` | `BOARD_ENDOR_0750` | `IL0371`/`EK79655`-family 1-byte-CDI (`EPD_UC8179_LEGACY_1B_CDI=1`) | 7.5" 800×480 BWR (active-HIGH `DTM2` via 1-byte `0x50=0x87`) | [`epd_uc8179.c`](../src/epd/epd_uc8179.c): `kUc8179LegacyFull*` (`26.43 s @ 40 Hz`), `kUc8179LegacyFastBw*` (`4.88 s` nom / `4.93 s` meas @ `50 Hz`), `kUc8179LegacyFastBwr*` (`14.68 s` nom / `14.64 s` meas @ `50 Hz`, zero mid-refresh Black fade), `kUc8179LegacyPartial*` (`3.04 s` nom / `3.10 s` meas @ `50 Hz`) |
-| `endor0750-nfc` | `BOARD_ENDOR_0750_NFC` | `UC8179` / `GD7965` (`EPD_UC8179_LEGACY_1B_CDI=0`) | 7.5" 800×480 BWR (active-HIGH `DTM2` via 2-byte `0x50=0x20,0x07`) | [`epd_uc8179.c`](../src/epd/epd_uc8179.c): `kUc8179Lut*Fast` (`5.08 s @ 50 Hz`), `kUc8179Lut*FastBwr` (`11.32 s @ 50 Hz`, readable B&W + R-as-B at `5.08 s`), `kUc8179Lut*Partial` |
-| `endor0420` | `BOARD_ENDOR_0420` | `SSD1683` | 4.2" 400×300 BWR | [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c): `kSsd1683LutFastBw` (`3.60 s` nom / `~3.82 s @ 50 Hz`), `kSsd1683LutFastBwr` (`16.16 s` nom / `~16.39 s @ 50 Hz`, readable B&W + R-as-B at `2.00 s`), `kSsd1683LutPartialBw` (`1.60 s` nom / `~1.81 s @ 50 Hz`) |
-| `xl3na` | `BOARD_HANSHOW_E31PA` | `UC8176` | 4.2" 400×300 BWR | [`epd_uc8176.c`](../src/epd/epd_uc8176.c): `kUc8176Lut*Fast`, `kUc8176Lut*Partial` |
-| `xm3na` | `BOARD_HANSHOW_E31A` | `SSD1680` | 2.66" 296×152 BWR | [`epd_ssd1680.c`](../src/epd/epd_ssd1680.c): `kSsd1680LutFastBw`, `kSsd1680LutPartialBw` |
-| `m3na` | `BOARD_HANSHOW_E31HA` | `UC8151` | 2.13" 250×122 BWR | [`epd_uc8151.c`](../src/epd/epd_uc8151.c): `kUc8151Lut*Fast`, `kUc8151Lut*Partial` |
+| `endor0750-nfc` | `BOARD_ENDOR_0750_NFC` | `UC8179` / `GD7965` (`EPD_UC8179_LEGACY_1B_CDI=0`, `rev=FFFFFF`) | 7.5" 800×480 BWR (active-HIGH `DTM2` via 2-byte `0x50=0x20,0x07`) | [`epd_uc8179.c`](../src/epd/epd_uc8179.c): OTP Full BWR (`21.43 s`), `kUc8179Lut*FastBwr` (`13.02 s` nom / `13.31 s` meas @ `50 Hz`, `VCOM=0x2F`, `VDHR=0x0A`), `kUc8179Lut*Fast` (`4.88 s` nom / `5.05 s` meas), `kUc8179Lut*Partial` (`3.04 s` nom / `3.19 s` meas, `0x50=0xA1,0x07`, `VCOM=0x38`), `kUc8179Lut*SelBwFast` (`3.36 s` nom / `3.51 s` meas), Two-Pass `SelG5-BWR` (`P1 ~6.5 s + P2 7.67 s ≈ 14.2 s`, `VCOM=0x38/0x34`) |
+| `endor0420` | `BOARD_ENDOR_0420` | `SSD1683` | 4.2" 400×300 BWR | [`epd_ssd1683.c`](../src/epd/epd_ssd1683.c): `kSsd1683LutFastBw` (`3.60 s` nom / `~3.82 s @ 50 Hz`), `kSsd1683LutFastBwr` (`16.16 s` nom / `~16.39 s @ 50 Hz`, readable B&W + R-as-B at `2.00 s`), `kSsd1683LutPartialBw` (`1.60 s` nom / `~1.81 s @ 50 Hz`), `kSsd1683LutSelectiveBwr` (`16.38 s`), `kSsd1683LutSelectiveBw` (`3.82 s`), `kSsd1683LutSelectiveBwFast` (`2.57 s`) |
+| `xl3na` | `BOARD_HANSHOW_E31PA` | `UC8276` (`UC8176`-family `rev=000700`, 7-byte LUT) | 4.2" 400×300 BWR | [`epd_uc8176.c`](../src/epd/epd_uc8176.c): OTP Full BWR (`17.14 s`), `kUc8176LutFastBwr*` (`13.96 s` nom / `14.08 s` meas @ `50 Hz`), `kUc8176LutFastBw*` (`3.60 s` nom / `3.66 s` meas), `kUc8176LutPartial*` (`1.60 s` nom / `1.65 s` meas), `kUc8176LutSelBwFast*` (`2.36 s` nom / `2.42 s` meas), Two-Pass `SelG5-BWR` (`P1 3.06 s + P2 12.07 s ≈ 15.2 s`) |
+| `xm3na` | `BOARD_HANSHOW_E31A` | `SSD1680` (`st=0x01`) | 2.66" 296×152 BWR | [`epd_ssd1680.c`](../src/epd/epd_ssd1680.c): OTP Full BWR (`18.65 s`), `kSsd1680LutFastBwr` (`11.29 s` nom / `11.54 s` meas), `kSsd1680LutFastBw` (`2.68 s` nom / `2.95 s` meas @ `75 Hz`), `kSsd1680LutPartialBw` (`1.60 s` nom / `1.87 s` meas, `0x3C=0xC0`), `kSsd1680LutSelectiveBwr` (`11.54 s`), `kSsd1680LutSelectiveBw` (`2.95 s`), `kSsd1680LutSelectiveBwFast` (`2.12 s`) |
+| `m3na` | `BOARD_HANSHOW_E31HA` | `UC8253` (`UC8151D`-family `rev=0008FE`, 7-byte LUT) | 2.13" 250×122 BWR | [`epd_uc8151.c`](../src/epd/epd_uc8151.c): OTP Full BWR (`17.57 s`, fixed `0x50=0x57` white border), `kUc8151LutFastBwr*` (`9.00 s` nom / `9.07 s` meas @ `50 Hz`, zero start red flash), `kUc8151LutFastBw*` (`3.00 s` nom / `3.05 s` meas), `kUc8151LutPartial*` (`1.36 s` nom / `1.41 s` meas), `kUc8151LutSelBwFast*` (`2.36 s` nom / `2.41 s` meas), Two-Pass `SelG5-BWR` (`P1 2.29 s + P2 6.81 s ≈ 9.2 s`) |
 
 Mode selection lives in [`epd_select_refresh_mode()`](../src/epd/epd_pixel_map.c), and pixel/color-plane polarity mapping lives in [`epd_map_oepl_byte()`](../src/epd/epd_pixel_map.c).
 
@@ -23,8 +23,8 @@ Mode selection lives in [`epd_select_refresh_mode()`](../src/epd/epd_pixel_map.c
 
 Although both `endor0750` and `endor0750-nfc` share the `0x36` OEPL `hwType`, hardware `0x70` (`REV`) and `0xA2` (`ROTP`) dumps showed they use two distinct controller revisions:
 
-- **`endor0750-nfc` (`BOARD_ENDOR_0750_NFC`, `EPD_UC8179_LEGACY_1B_CDI=0`):** `UC8179` / `GD7965` (`REV = FF FF FF FF`), 2-byte `0x50` CDI, 4-bit `0x30` PLL, 60-byte KWR LUTs (`0x20`–`0x24`), and clean `0x02` (`POF`) power-off.
-- **`endor0750` (`BOARD_ENDOR_0750`, `EPD_UC8179_LEGACY_1B_CDI=1`):** older 1-byte-CDI `IL0371`/`EK79655`-family silicon (`REV = FF FF 13 00 00 00 00`), 1-byte `0x50` CDI, `IL0371`-style `M/N` `0x30` PLL, `42 B` `0x23`/`0x24` LUTs in `KWR` mode (verified from `0xA2` OTP dump `0x0100`–`0x01FF`), and a shutdown quirk on `0x02` (`POF`).
+- **`endor0750-nfc` (`BOARD_ENDOR_0750_NFC`, `EPD_UC8179_LEGACY_1B_CDI=0`):** `UC8179` / `GD7965` (`REV = FF FF FF FF`, [`UC8179.pdf`](../reference/endor0750/UC8179.pdf)), 2-byte `0x50` CDI, 4-bit `0x30` PLL, 60-byte KWR LUTs (`0x20`–`0x24`), and clean `0x02` (`POF`) power-off.
+- **`endor0750` (`BOARD_ENDOR_0750`, `EPD_UC8179_LEGACY_1B_CDI=1`):** older 1-byte-CDI `IL0371`-family silicon (`REV = FF FF 13 00 00 00 00`, [`IL0371.pdf`](../reference/endor0750/IL0371.pdf)), 1-byte `0x50` CDI, `IL0371`-style `M/N` `0x30` PLL, `42 B` `0x23`/`0x24` LUTs in `KWR` mode (verified from `0xA2` OTP dump `0x0100`–`0x01FF`), and a shutdown quirk on `0x02` (`POF`).
 
 ### LUT Byte Format (`0x20..0x24`, 6 bytes per group)
 
@@ -68,10 +68,10 @@ Channel register assignments in [`epd_hw_init_panel()`](../src/epd/epd_uc8179.c)
 | `0x06` | `BTST` (Booster Soft Start) | Leave at OTP default (`0x06` overrides can stall `0x04` `PON`) | Leave at OTP default (`57 63 34 00`) |
 | `0x30` | `PLL` (Frame Rate) | 4-bit: **`0x06` = 50 Hz** (Fast B&W, Fast BWR, Partial), `0x07` = 60 Hz, `0x08` = 70 Hz, `0x09` = 80 Hz | `IL0371`-style `M/N`: **`0x3D` = 40 Hz** (Full BWR), **`0x3C` = 50 Hz** (Fast B&W, Fast BWR, Partial); `0x32` (~86 Hz) causes TFT gate-ON charging starvation / switching droop on this silicon (uniformly washed-out neutral-gray Black and pale vertical Red strips even at 2× pulse duration), and `0x09` runs at only **~27 Hz** |
 | `0x40` | `TSC` (Temp Read) | `EPD_WriteCmd(0x40); EPD_CheckStatus(100); EPD_SPI_read();` | Must release `CS=1` after `0x40`, wait `EPD_CheckStatus(100)`, and read 2 bytes with per-byte `CS` + `1 µs` `T_ACC` margin (`uc8179_read_tsc_temp_c()`) |
-| `0x50` | `CDI` (Data Interval) | **2-byte:** `0x20, 0x07` (BWR: `DTM1 0=W/1=B`, `DTM2 1=R/0=NR`); `0x31, 0x07` (`DDX=11` B&W: `0=B/1=W`) | **1-byte:** `0x87` (OTP-native BWR: `DTM2 1=R/0=NR`); `0xB7` (`DDX=11` B&W: `0=B/1=W`). Sending 2-byte `0x20, 0x07` writes `0x20` (`DDX=10`), inverting `DTM2` to active-LOW |
+| `0x50` | `CDI` (Data Interval) | **2-byte:** `0x20, 0x07` (BWR: `DTM1 0=W/1=B`, `DTM2 1=R/0=NR`); **`0xA0, 0x07`** (`BDZ=1` Hi-Z border, `KWR` Pass 2); **`0x21, 0x07`** (Fast B&W, `DDX=01`); **`0xA1, 0x07`** (`BDZ=1` Hi-Z border, Partial/Selective `KW`, `DDX=01`). **Never use `0x31, 0x07` or `0xB1, 0x07`** (`BDV=11` + `DDX[0]=1` selects unloaded `LUTBD` and hangs `BUSY=1`!) | **1-byte:** `0x87` (OTP-native BWR: `DTM2 1=R/0=NR`); `0xB7` (`DDX=11` B&W: `0=B/1=W`). Sending 2-byte `0x20, 0x07` writes `0x20` (`DDX=10`), inverting `DTM2` to active-LOW |
 | `0x60` | `TCON` (Non-Overlap) | Leave at OTP default | Full BWR / Fast BWR / Fast B&W / Partial B&W: **`0x44`** (`13.3 µs` S2G/G2S non-overlap) |
 | `0x70` | `REV` (Chip ID) | `FF FF FF FF` | `FF FF 13 00 00 00 00` |
-| `0x82` | `VCOM_DC` | Fast B&W / Fast BWR: **`0x22` (`-1.80 V`)** (gives `+7.00 V` effective Red with `VDHR=+5.2 V`); leave untouched on Full BWR OTP | Full BWR: **`0x2A` (`-2.20 V`)** (`+8.60 V` eff. Red with `VDHR=+6.4 V`); Fast BWR: **`0x22` (`-1.80 V`)** (`+7.80 V` eff. Red with `VDHR=+6.0 V`); Fast/Partial B&W: `0x1D` (`-1.55 V`, OTP default) |
+| `0x82` | `VCOM_DC` | Fast BWR & Fast B&W: **`0x2F` (`-2.45 V`, exact OTP Bank 4 zero-drift point)** with `VDHR=0x0A` (`+4.4 V` → `+6.85 V` eff. Red); Partial & Selective `KW` (P1/BW/BW-Fast): **`0x38` (`-2.90 V`)** and Selective `KWR` P2: **`0x34` (`-2.70 V`)** to compensate active-row gate kickback; Full BWR OTP untouched | Full BWR: **`0x2A` (`-2.20 V`)** (`+8.60 V` eff. Red with `VDHR=+6.4 V`); Fast BWR: **`0x22` (`-1.80 V`)** (`+7.80 V` eff. Red with `VDHR=+6.0 V`); Fast/Partial B&W: `0x1D` (`-1.55 V`, OTP default) |
 
 ---
 
@@ -141,6 +141,26 @@ Tested live on the real `800×480` dashboard (targeting the indoor/outdoor senso
 
 ---
 
+### Tuned `endor0750-nfc` (`UC8179`, `rev=FFFFFF`) Hardware Verification (`temp = 23 °C`)
+
+Key silicon discoveries from `op 0x11` (`0xA2 ROTP` Bank 4 @ `0x424`: `PLL=0x67`, `VDH=0xBF`, `VDL=0x3F`, `VDHR=0x16`, `VCOM_DC=0x2F`, `1051f = 21.43 s @ 50 Hz`), `op 0x13` (`PTL_Flag` flips `0x13 → 0x53 → 0x13`), and live `0x10`/`0x12`/`0x32` sweeps:
+
+- **Fixed `0x50 CDI` `KW`-mode hang:** Old `0x50=0x31, 0x07` (and `0xB1, 0x07`) set `BDV=11` with `DDX[0]=1`, selecting the unloaded `LUTBD` border waveform and stalling `BUSY=1` until timeout on every Fast/Partial B&W refresh. Switching to **`0x21, 0x07`** (Fast B&W) and **`0xA1, 0x07`** (`BDZ=1` Hi-Z border, Partial/Selective `KW`) restores clean `BUSY=0` completion.
+- **`VCOM_DC` zero-drift calibration:** Sweeping `300f` all-`HOLD` in `KW` mode proved `0x22 (-1.80 V)` drifted Red (`dR = +1.67/-3.09`), while OTP Bank 4's **`0x2F (-2.45 V)`** was dead-zero (`dW = +0.09/+0.33`, `dB = +0.10/-0.02`, `dR = -0.14/+0.10`). Under active `240×240` selective flips, **`0x38 (-2.90 V)`** cut same-row Red drift by `2.5×` (`dR = +1.93/-2.79` vs `+4.64/-6.82` at `0x2F`) with zero White pinking (`dW = -0.51/+0.68`).
+- **Two-Pass `SelG5-BWR` (because `KW` gates `VS=11b +VDHR`):** Even at OTP Bank 4's `+9.25 V` rail (`VDHR=0x16, VCOM=0x2F`), `0x24 LUTKK` ignored `VS=11b` (`B L=129.7, RG=+21.7`) while executing `VS=01b (+VDH)` normally (`B L=18.3`). Selective BWR therefore splits `v2f_vdhr0A` cleanly across two Hi-Z-bordered passes: Pass 1 (`KW 0x3F`, `0x50=0xA1,0x07`, `VCOM=0x38`, `320f ≈ 6.5 s`, `G0..G3` + `42f` KW-only White polish) → Pass 2 (`KWR 0x2F`, `0x50=0xA0,0x07`, `VCOM=0x34`, `VDHR=0x0A`, `373f = 7.67 s`, `DTM1=p1`, `DTM2=p0 & p1`, `LUTW=0 V HOLD`).
+- **Safe shutdown:** Standard `0x02 POF` + `0x07 0xA5` shows zero post-POF washout across 30 s soaks.
+
+| Array ([`epd_uc8179.c`](../src/epd/epd_uc8179.c)) | Mode / Regs | Timing (nom / meas) | Measured Quality (`750-nfc`, `temp = 23 °C`) |
+| :--- | :---: | :---: | :--- |
+| OTP Full BWR | `KWR` `0x00=0x0F`, `0x50=0x20,0x07` | `1051f` = `21.02 s` / `21.43 s` | `L_W=150.8`, `L_B=8.3`, `con=142.5`, `RG_R=130.7` (soak30 `129.2`), `RW=+1.92`, `BW=+6.06`, `RB=-0.30` |
+| **`kUc8179Lut*FastBwr`** (`v2f_vdhr0A`) | `KWR` `0x00=0x2F`, `0x50=0x20,0x07`, `0x01=..0A`, `0x82=0x2F` | `651f` = `13.02 s` / `13.31 s` | `L_W=151.8`, `L_B=9.6`, `con=142.2`, **`RG_R=146.5`** (`WR=146.8, BR=147.6, RR=145.2`), **`RW=+0.76`**, `BW=+5.65`, `RB=+5.25` — beats OTP by `+15.8` Red & `2.5×` cleaner `R→W` while `8.1 s` faster |
+| **`kUc8179Lut*Fast`** (`fbw_c1_244f`) | `KW` `0x00=0x3F`, `0x50=0x21,0x07` (Fast) / `0xA1,0x07` (`SelG5-BW`), `0x82=0x2F`/`0x38` | `244f` = `4.88 s` / `5.05 s` | `W=148.9`, `B=10.8`, `con=138.1`, `R→W dRG=+3.63`, `BUSY=0`; `SelG5-BW` (`876 B`) clears Red with zero pink ghosting |
+| **`kUc8179Lut*Partial`** (`pc_c1_152f`) | `KW` `0x00=0x3F`, `0x50=0xA1,0x07`, `0x82=0x38` | `152f` = `3.04 s` / `3.19 s` | `WB_blk=5.6`, `BB_blk=8.1`, `halo=-2.50`, `rt_con=160.3`, `BUSY=0` |
+| **`kUc8179Lut*SelBwFast`** (`fbw_c3_fast`) | `KW` `0x00=0x3F`, `0x50=0xA1,0x07`, `0x82=0x38` | `168f` = `3.36 s` / `3.51 s` | Crisp dark↔light card flips (`1,173–1,348 B`), zero outside/border flicker |
+| **`kUc8179LutSelBwrP1*` + `P2*`** | P1 `KW 0xA1,0x07`/`0x38` → P2 `KWR 0xA0,0x07`/`0x34` | `320f + 373f` (`P2 7.67 s` / **`~14.2 s` total**) | All 9 transitions verified (`642 B`): **`W/B/R→R RG=122.9/131.2/133.1`** (soak30 `121.2/128.4/130.3`); `02_sel_bwr` outside drift `r1=-0.8, r2L=+0.8, r2R=-1.4, no_row=+0.4`; zero outside/border flicker in 1080p video |
+
+---
+
 ## 4. Diagnosing Post-Refresh Washout vs Optical Relaxation
 
 When colors look saturated immediately after refresh but visibly wash out over the next 10–20 seconds:
@@ -197,18 +217,109 @@ All findings below were verified directly on live `endor0420` (`420-debug`, `tem
 | **`kSsd1683LutFastBwr`** | `0xC7` (3-color, 4ch×8g) | `227 B` | `808f` = `16.16 s` / `~16.39 s` (**Stage 1 `2.00 s`**) | **G0** `35f`: `5×[2f VSH1→5f VSL]` white-biased AC unstick; **G1** `25f`: `W` `25f VSL`, `B/R` `15f VSL + 10f 0V`; **G2** `40f`: `B/R` `40f VSH1` (jet-black B & R-as-B ready at `~1.6–2.0 s`), `W` `40f VSL`; **G3** `224f`: `R` `4×[6f VSL→50f VSH2]`, `W` `6f VSL` polish, `B` `0V`; **G4** `366f`: `R` `6×[3f VSL→58f VSH2]`, `W` `3f VSL` polish, `B` `0V`; **G5** `108f`: `R` `3×[32f VSH2→4f 0V]` red pack; **G6** `10f`: `B` `8f VSH1` snap-back, `W` `8f VSL`, `2f 0V` settle. Spotless across 5-refresh streaks (`R→W dRG ≈ 0`, zero black flash, vivid Red matching/exceeding OTP `0xF7`). |
 | **`kSsd1683LutFastBw`** | `0xCF` (B&W, 5ch×6g) | `227 B` | `180f` = `3.60 s` / `~3.82 s` (**B&W ready `2.00 s`**) | **G0** `35f`: `5×[2f VSH1→5f VSL]`; **G1** `25f`: `W` `25f VSL`, `B` `15f VSL + 10f 0V`; **G2** `40f`: `B` `40f VSH1`, `W` `40f VSL`; **G3** `70f`: `W` `5×[10f VSL→4f 0V]` pulsed white polish, `B` `0V`; **G4** `10f`: `B` `8f VSH1`, `W` `8f VSL`, `2f 0V`. `LUT1/LUT3` share White and `LUT2/LUT4` share Black (independent of `0x26` RAM). Erases heavy 3-color `Pattern A` `R→W` ghosting (`dRG: +14.4 → +0.5`, `+10.5 → +0.2`) in `3.82 s`. |
 | **`kSsd1683LutPartialBw`** | `0xCF` (B&W, 5ch×6g) | `227 B` | `80f` = `1.60 s` / `~1.81 s` | **G0** `16f`: AC unstick **only on changing pixels** (`WB`: `2×[4f VSL→4f VSH1]`, `BW`: `2×[4f VSH1→4f VSL]`), `WW/BB` `0V`; **G1** `30f`: `WB` `VSH1`, `BW` `VSL`, `WW/BB` `0V`; **G2** `20f`: same-polarity eq (`WB/BB` `VSH1`, `BW/WW` `VSL`); **G3** `14f`: `2×[5f VSL→2f 0V]` white polish on `BW/WW`. Eliminates `B→B` outlines in black BG (`edge_p95: +12.19 → -1.40`), holds static regions frozen with zero flicker across 8-refresh streaks (`ΔBB = 0.03`, `ΔWW = 0.45`). |
+| **`kSsd1683LutSelectiveBwr`** | `0xCF` (Mode 2, 5ch×6g) | `227 B` | `808f` = `16.16 s` / `16.38 s` | Lossless 6-group packing of `kSsd1683LutFastBwr` (`G1`+`G2` merged into `G1` phases A/B/C), border `0x3C=0x80`. `LUT1(11)=HOLD (0 V)`, `LUT2(10)=Black (VSH1)`, `LUT3(01)=White (VSL)`, **`LUT4(00)=Red (VSH2)`** — hardware-verified vivid Red directly in `0xCF` mode (`dRG = 126.4 / 124.1 / 118.4`, 30 s soak `126.9 / 124.2 / 118.0`, `B L = 12.9–13.6`), zero outside flicker/disturbance across same-row/same-col W/B/R (`dL = 1.88–2.94`, `dRG = 1.10–3.15`). |
+| **`kSsd1683LutSelectiveBw`** | `0xCF` (Mode 2, 5ch×6g) | `227 B` | `180f` = `3.60 s` / `3.82 s` | Exact timing of `kSsd1683LutFastBw` with `LUT1(HOLD)` and `LUT4(unused)` held at `0 V`, border `0x3C=0x80`. Clears saturated Red inside dirty regions to crisp pure W/B with zero pink `R→W` ghosting and zero outside disturbance (`dL = 1.75–3.75`). |
+| **`kSsd1683LutSelectiveBwFast`** | `0xCF` (Mode 2, 5ch×6g) | `227 B` | `118f` = `2.36 s` / `2.57 s` | Compact 3-state B&W (`G0` `24f` AC unstick, `G1` `20f` scrub, `G2` `36f` B/W drive, `G3` `28f` `2×[10f VSL→4f 0V]` polish, `G4` `10f` snap/settle), `LUT1(HOLD)`/`LUT4` at `0 V`. Crisp light↔dark card flips (`contrast = 107.7` on text card) with zero outside flicker. |
 
 ---
 
-## 6. Fast Iteration & OTA A/B Testing Workflow
+## 6. `UC8276` (`UC8176`-family `rev=000700`, `xl3na` / `420-XL3N`) Waveform Reference
+
+All findings below were verified directly on live `420-XL3N` (`BOARD_HANSHOW_E31PA`, `hwType = 0x63`, `IMAGE_TYPE = 0x0242`, `temp = 24 °C`) hardware via `op 0x10`/`0x11` and Pixel 3 12MP / 1080p@30fps capture.
+
+### Silicon Identity & 7-Byte-Group Register Format
+
+Reading `0x70 REV`, `0x71 FLG`, and `0xA2 ROTP` (`1,536 B`) revealed that `420-XL3N` (`rev=000700`, `flg0=0x13`, `flg1=0x15`) is **UltraChip `UC8276c` (`UC8276c_A0.6`, [`UC8276.pdf`](../reference/xl3na/UC8276.pdf))**, NOT legacy 6-byte-group `UC8176c`:
+
+- **7-byte LUT groups (`56 B` = `8 × 7 B` on `0x20..0x24`, also accepts `42 B`):** `[RP, VS_A|TP_A, VS_B|TP_B, VS_C|TP_C, VS_D|TP_D, SR_AB, SR_CD]` (`VS`: `00=0V`, `01=+VDH`, `10=-VDL`, `11=+VDHR`; `TP`: `0..63`; `RP=0` stops execution).
+- **Frame clock (`0x30 PLL`):** **`0x09` is exact `50.0 Hz`** (`2,055 ms` for `100f`); the old `0x3C` ran at `~167 Hz` (`600 ms` for `100f`).
+- **OTP layout (`0xA2 ROTP`):** Default header `0x000..0x022` (`A5 A5`, `PSR=07 0D`, `BTST=D7 D7 3F`, `CDI=57`, `TCON=22`, `TRES=400×300`, temp bounds `1, 5, 10, 15, 20, 25, 127 °C`), plus **6 temperature banks** spaced by `233 B` (`0x028, 0x111, 0x1FA, 0x2E3, 0x3CC, 0x4B5`). Bank 5 (`20–25 °C`) header: `PLL=0x09`, `PWR=03 00 3F 3F 0D` (`VDHR=+5.0 V`), `VCOM_DC=0x10` (`-0.90 V`), `XON=00 00 00`, 4 × `56 B` LUTs (`834f = 16.68 s` nom / **`17.14 s`** meas).
+- **`KW` plane order (`0x00=0x3F 0x0D`, `0x50=0xD7`, `DDX=01`):** `0x10 = OLD`, `0x13 = NEW` (`{NEW, OLD}`: `(1,1)→0x21 LUTWW`, `(1,0)→0x22 LUTBW`, `(0,1)→0x23 LUTWB`, `(0,0)→0x24 LUTBB`). Older `epd_uc8176.c` had `0x10`/`0x13` swapped.
+- **Safe shutdown:** Standard `0x02 POF` + `CS=1` + `10 ms` + `EPD_CheckStatus(500)` + `0x07 0xA5` shows **zero post-POF washout** across 30 s soaks.
+
+### Hard-Won Rules for `UC8176 rev=000700`
+
+1. **Preserve factory `VDHR=0x0D` (`+5.0 V`) and `VCOM=0x10` (`-0.90 V`):** Pushing `VDHR` to `0x11` (`+5.8 V`) over-drove Red pigment and dropped `RG_R` from **`127.2` to `109.1`**.
+2. **Keep `LUTW = 0 V` during the Red pull (`G5`):** Adding `-VDL` polish to `LUTW` during `G5` slightly lowered `R→W` (`+2.88 → +1.61`), but shared booster load dropped `RG_R` from `127.2` to `121.2` (`120.0` soak). Keep `LUTW=0 V` in `G5` (matching `fa_c3`).
+3. **Two-Pass `SelG5-BWR` (because `KW` mode gates `VS=11b +VDHR`):** Hardware probing confirmed `0x24 LUTBB` executes `VS=01b (+VDH)` normally in `KW` mode (`0x3F 0x0D`), but silently gates off **`VS=11b (+VDHR)`** regardless of `0x01`/`0x82`/`0x50`. Selective BWR therefore runs two seamless passes with zero AP/Hub/wire changes:
+   - **Pass 1 (`KW 0x3F 0x0D`, `0x50=0xD7`, `150f = 3.00 s` nom / `~3.06 s` meas):** `OLD=~p0`, `NEW=~p1` → `0x21 LUTWW=0 V (HOLD)`, `0x22=W`, `0x23=B`, `0x24=R-prep`. Tag waits synchronously for Pass 1 `BUSY` release (10 s cap).
+   - **Pass 2 (`KWR 0x2F 0x0D`, `0x50=0xF7` floating border, `DDX=11`, `598f = 11.96 s` nom / `12.07 s` meas):** `DTM1=~p1`, `DTM2=~(p0 & p1)` → `HOLD/W=(1,1)→0x23 LUTW (0 V)`, `B=(0,1)→0x24 LUTB (0 V + 10f +VDH)`, `R=(0,0)→0x22 LUTR (+VDHR)`. MCU sleeps normally during Pass 2. Total wall time **`~15.2 s`** with zero border or outside flicker.
+
+### Tuned `UC8176 rev=000700` LUT Summary (`50 Hz`, Bank 5 Voltages)
+
+| Array ([`epd_uc8176.c`](../src/epd/epd_uc8176.c)) | Mode / Regs | Timing (nom / meas) | Measured Quality (`420-XL3N`, `temp = 24 °C`) |
+| :--- | :---: | :---: | :--- |
+| OTP Full BWR | `KWR` `0x00=0x0F 0x0D`, `0x50=0x77` | `834f` = `16.68 s` / `17.14 s` | `L_W=161.1`, `L_B=11.2`, `con=149.9`, `RG_R=124.0` (soak30 `123.2`), `RW=+1.53`, `BW=+3.57`, `RB=+1.48` |
+| **`kUc8176LutFastBwr*`** (`fa_c3`) | `KWR` `0x00=0x2F 0x0D`, `0x50=0x77` | `698f` = `13.96 s` / `14.08 s` | `L_W=163.1`, `L_B=12.0`, **`con=151.1`**, **`RG_R=127.2`** (`WR=128.9, BR=128.8, RR=123.8`), `RW=+2.88`, `BW=+3.63`, `RB=+1.17` — beats OTP on both contrast & Red while `3.05 s` faster |
+| **`kUc8176LutFastBw*`** (`fb_c1`) | `KW` `0x00=0x3F 0x0D`, `0x50=0xD7` | `180f` = `3.60 s` / `3.66 s` | `L_W=161.3`, `L_B=11.5`, `con=149.9`, `R→W=+3.14`, `RR→W=+3.37`, `BW=+4.78` — also powers `SelG5-BW` (safe, zero pink tint) |
+| **`kUc8176LutPartial*`** (`pc_c1`) | `KW` `0x00=0x3F 0x0D`, `0x50=0xD7` | `80f` = `1.60 s` / `1.65 s` | `WB_blk=14.2`, `BB_blk=12.7`, `halo=-1.5`, `lt_wht=175.9`, `rt_con=171.9` — spotless zero-halo differential partial |
+| **`kUc8176LutSelBwFast*`** | `KW` `0x00=0x3F 0x0D`, `0x50=0xD7` | `118f` = `2.36 s` / `2.42 s` | Crisp dark↔light card flips (`791–877 B`), solid outside `dL=1.54–4.37` / `dRG=0.97–3.89`, zero outside/border flicker in 1080p video |
+| **`kUc8176LutSelBwrP1*` + `P2*`** | P1 `KW 0x3F 0x0D`/`0xD7` → P2 `KWR 0x2F 0x0D`/`0xF7` | `150f + 598f` (`P2 12.07 s` / **`~15.2 s` total**) | All 9 transitions verified (`466 B`): `W/B/R→W L=176.7/168.2/160.7`, `→B L=12.2/11.9/13.0`, **`→R RG=123.8/121.5/115.3`** (30 s soak `123.8/121.8/115.2`), solid outside `dL=1.53–4.33` / `dRG=0.93–2.48`, zero outside/border flicker in 1080p video |
+
+---
+
+## 7. SSD1680 (`xm3na` / `266-debug`) Waveform Reference
+
+All findings below were verified directly on live `266-debug` (`BOARD_HANSHOW_E31A`, `hwType = 0x56`, `IMAGE_TYPE = 0x0226`, MAC `6E0155E442091FC5`, `temp = 23–24 °C`) via `op 0x10`/`0x11` and Pixel 3 12MP / 1080p@30fps capture.
+
+### OTP Identity, Frame Rates & Key Silicon Findings
+
+- **OTP readout (`op 0x11`):** `temp=23.5 st=0x01 vsel=0x00 vcom=0x46 dm=0000000036 wv=34000000`. The old hardcoded `kSsd1680LutFastBw` / `kSsd1680LutPartialBw` overwrote `0x2C` with `0x36` (`-1.35 V`) instead of factory **`0x46` (`-1.75 V`)** — a **`0.40 V` DC bias error** that caused gray ghosting on Fast B&W and severe bright `B→B` stroke halos inside inverted black backgrounds on Partial B&W. Writing only `0x32` (`153 B`) preserves factory OTP `0x3F/0x03/0x04/0x2C` across both `DEPG0266RWS800F1HPH0` and `YS4266JS064` variants (while keeping explicit `0x01/0x11/0x44/0x45`).
+- **Measured `FR[0..7]` frame rates (`100f` dummy sweep, ~`265 ms` fixed `PON/POF` overhead):** `FR=0: 15 Hz`, `1: 25 Hz`, **`2: 50 Hz`**, **`3: 75 Hz`**, `4: 100 Hz`, `5: 125 Hz`, `6: 150 Hz`, `7: 175 Hz`.
+- **Single-pass 4-state Selective G5 (`0xCF` Mode 2):** Unlike `UC8176`/`UC8179`, `SSD1680` natively drives **`VSH2` (Red)** on `LUT0` in `0xCF` Display Mode 2, with `LUT1=White (VSL)`, `LUT2=Black (VSH1)`, and `LUT3=HOLD (0 V)` — **no Two-Pass required**. Border **`0x3C=0xC0` (Hi-Z)** beats `0x80` (VCOM) on both Partial (`halo95: +2.38 → +1.01`) and Selective (`out_dRGB: 3.33 → 2.72`, `out_R_RG: -1.0 → +0.4`).
+- **Table 6-4 `0xC7` mapping verified:** Production `(0x26=1, 0x24=1)` hits **`LUT3`**, so `kSsd1680LutFastBwr` populates both `LUT2` and `LUT3` identically with the Red waveform.
+- **Macro bipolar clear eliminates `R→B` maroon tint:** Adding `G0 = 4×[10f VSH1 → 10f VSL]` (`80f @ 50 Hz`) + `20f` `VSL` scrub + `60f` `VSH1` park cut `R→B dRG` from `+15.10` (`bwr_c3_75red`) down to **`+5.90`** (`bwr3_mac10_blk`), plateauing cleanly across `mac10/mac12/mac14`, with vivid Red (`RG=140.6` vs OTP `121.8`) and zero post-POF washout on 30 s soaks.
+
+### Tuned `SSD1680` LUT Summary (`0x32` `153 B`, OTP Voltages Preserved)
+
+| Array ([`epd_ssd1680.c`](../src/epd/epd_ssd1680.c)) | Mode / Border | Timing (nom / meas) | Measured Quality (`266-debug`, `temp = 23–24 °C`) |
+| :--- | :---: | :---: | :--- |
+| OTP Full BWR | `0xF7` / `0x05` | `18.65 s` | `con=167.9`, `W=181.9`, `B=14.0`, `RG=121.8` (soak30 `111.95 → 111.67`), `RW_dRG=-1.84`, `BW_dL=+3.5`, `RB_dRG=-0.41` |
+| **`kSsd1680LutFastBwr`** (`bwr3_mac10_blk`) | `0xC7` / `0x05` | `11.29 s` / **`11.54 s`** | `con=167.1`, `W=181.2`, `B=14.2`, **`RG=140.6`** (`+18.8` vs OTP, `7.1 s` faster), **`RW_dRG=+0.31`**, `BW_dL=+2.8`, `RB_dRG=+5.90`; 1080p video shows readable B&W + R-as-B at `~3 s`, zero black flash |
+| **`kSsd1680LutFastBw`** (`fbw_c4_75hz`) | `0xCF` / `0x05` | `2.68 s` / **`2.95 s`** | `201f @ 75 Hz`: `con=152.2`, `W=165.1`, `B=12.9`, **`RW_dRG=+1.04`**, `BW_dL=+1.6`, `RB_dL=+1.7` — zero red ghosting |
+| **`kSsd1680LutPartialBw`** (`pbw_c2_80f_bc0`) | `0xCF` / `0xC0` | `1.60 s` / **`1.87 s`** | `80f @ 50 Hz`: `WB=15.7`, `BB=10.7`, `BB_dL=-4.99`, **`halo95=+1.01`** — `B→B` stroke halos completely eliminated, static half untouched |
+| **`kSsd1680LutSelectiveBwr`** | `0xCF` / `0xC0` | `11.29 s` / **`11.54 s`** | Single-pass 4-state `Hold/W/B/R` (`108 B` `0x32` G5): all 9 transitions clean, **`W/B/R→R RG=133.1/129.0/128.3`** (soak30 **`133.8/130.1/128.8`**), `out_dRGB=2.72`, `out_R_RG: 99.5 → 99.8 (+0.4)`, zero outside/border flicker in 1080p video |
+| **`kSsd1680LutSelectiveBw`** | `0xCF` / `0xC0` | `2.68 s` / **`2.95 s`** | Safe 3-state B&W (`113 B` `0x32` G5): wipes saturated Red cleanly to pure B&W with zero pink ghosting |
+| **`kSsd1680LutSelectiveBwFast`** | `0xCF` / `0xC0` | `1.85 s` / **`2.12 s`** | Compact `139f @ 75 Hz` (`113–115 B` `0x32` G5): crisp dark↔light card flips, zero outside flicker across 5 consecutive refreshes |
+
+---
+
+## 8. `UC8253` (`UC8151D`-family `rev=0008FE`, `m3na` / `213-debug`) Waveform Reference
+
+All findings below were verified directly on live `213-debug` (`BOARD_HANSHOW_E31HA`, `hwType = 0x45`, `IMAGE_TYPE = 0x0231`, MAC `48A06DFFFEF006AB`, `temp = 24–25 °C`) via `op 0x10`/`0x11` and Pixel 3 12MP / 1080p@30fps capture.
+
+### Silicon Identity, Root Causes & Quirks
+
+- **7-byte-group `UC8253c` (`UC8253c_A0.6`, [`UC8253.pdf`](../reference/m3na/UC8253.pdf), `rev=0008FE`), NOT 6-byte `UC8151c` / `IL0373`:** Full 2 KB `0xA2` OTP dump revealed 233 B/bank format matching `UC8276 rev=000700` (`56 B` = 8 × 7 B per channel on `0x20..0x24`, matching `UC8253.pdf` `R20H`–`R24H`). Bank 5 (20–25 °C): `PLL=0x09` (exact **`50.0 Hz`** matching `R30H FRS[4:0]`: `0x09=50 Hz`, `0x0C=65 Hz`, `0x0F=80 Hz`, `0x13=100 Hz`), `PWR=03 00 3F 3F 19` (`VDHR=0x19`), `VCOM_DC=0x13`, `TCON=0x22`, `CDI=0x57`, `BTST=C7 00 C7`.
+- **Root cause of Red border on splash / full refresh:** Legacy `epd_uc8151.c` wrote `0x50=0x97` (`VBD=10` Red border) instead of OTP **`0x50=0x57`** (`VBD=01` white border, `DDX=01`). Fixed across both `FULL_BWR` and `FAST_BWR`.
+- **Root cause of legacy Fast/Partial B&W hang (`TIMEOUT 15,001 ms`):** Legacy driver sent 6-byte `44/42 B` LUTs to a 7-byte `56 B` chip, used `PLL=0x3A` (~175 Hz) / `VDHR=0x03`, and had `epd_hw_start_bw_old` (`0x13`) / `epd_hw_start_bw_new` (`0x10`) swapped. On `UC8151D rev=0008FE`, `KW` mode uses **`0x10=OLD`, `0x13=NEW`**.
+- **Root cause of full-screen red flash at OTP start:** OTP Bank 5 `G0`–`G2` shakes `LUTR` across the panel before clearing. Custom `Fast BWR` (`fa1b`) applies `+VDHR` only after neutral bipolar pre-clear (`G0..G2`), eliminating full-screen red flash completely.
+- **`0x06 BTST = C7 00 C7` hangs `BUSY=1` in `REG=1` mode:** Keeping the post-reset default `BTST` on `REG=1` (`FAST_BWR`/`FAST_BW`/`PARTIAL_BW`/`SelG5`) resolves `BUSY=0` cleanly at the exact frame count; `FULL_BWR` (`REG=0` OTP) continues cleanly with `17 17 17` / factory OTP timing.
+- **`KW` gates `VS=11b (+VDHR)`:** Confirmed with `4×45f` strong `+VDHR` staying pure White. `SelG5-BWR` therefore uses **Two-Pass** (Pass 1 `KW 0xFF 0x0D / 0xD7` → Pass 2 `KWR 0xEF 0x0D / 0xD7`, reusing pre-decoded `p0`/`p1` in `shared_scratch_ram`).
+- **`0x50 CDI` polarity:** Use `DDX=01` (`0x57` white border for `FULL_BWR`/`FAST_BWR`, `0xD7` floating border for `KW` and `SelG5` Pass 2). Never use `0x77`/`0xF7` (`DDX=11` inverts `DTM2` to full Red background).
+
+### Tuned `UC8151D` LUT Summary (`56 B`, `PLL=0x09` `50.0 Hz`, `VCOM=0x13`, `VDHR=0x19`)
+
+| Array ([`epd_uc8151.c`](../src/epd/epd_uc8151.c)) | Mode / `0x50` | Timing (nom / meas) | Measured Quality (`213-debug`, `temp = 24–25 °C`) |
+| :--- | :---: | :---: | :--- |
+| OTP Full BWR | `KWR 0x0F` / `0x57` | `869f` = `17.38 s` / `17.57 s` | `W=181.6`, `B=16.7`, `con=164.9`, `RG_R=109.4` (soak30 `95.61 → 95.65`), `RW=-0.8`, `BW=-3.7`, `RB=+0.5`, white border `(150, +8.3)` |
+| **`kUc8151LutFastBwr*`** (`fa1b`) | `KWR 0xEF 0x0D` / `0x57` | `450f` = `9.00 s` / **`9.07 s`** | `W=179.3`, `B=18.1`, **`con=161.2`**, `RG_R=106.0` (soak30 `104.1`, `dRG=-1.97`), **`RW=-1.1`**, `BW=-4.1`, **`RB=+0.2`** — nearly `2×` faster than OTP, zero start red flash, white border `(149, +8.6)` |
+| **`kUc8151LutFastBw*`** (`fbw1_160_d7`) | `KW 0xFF 0x0D` / `0xD7` | `150f` = `3.00 s` / **`3.05 s`** | From vivid BWR `pat=2`: `W=165.4`, `B=19.5`, `con=146.0`, `RW_RG=+2.8`, `RB_RG=+4.9`, `BW_dL=+5.8` — zero pink ghosting |
+| **`kUc8151LutPartial*`** (`pc2_68`) | `KW 0xFF 0x0D` / `0xD7` | `68f` = `1.36 s` / **`1.41 s`** | `pat=5 → 6`: `WB_blk=25.1`, `BB_blk=18.5`, `halo=-6.57`, `BW_wht=123.2` — spotless Light↔Dark, static half frozen |
+| **`kUc8151LutSelBwFast*`** | `KW 0xFF 0x0D` / `0xD7` | `118f` = `2.36 s` / **`2.41 s`** | `0x32` G5 (`331 B`): crisp B&W↔B&W updates, untouched region completely frozen |
+| **`kUc8151LutSelBwrP1*` + `P2*`** | P1 `KW 0xFF 0x0D`/`0xD7` → P2 `KWR 0xEF 0x0D`/`0xD7` | `112f + 338f` (**`≈ 9.2 s` total**) | `0x32` G5 (`216 B`): pixel-exact Pass 1/Pass 2 alignment, zero border flicker in 1080p video, zero 30 s POF washout |
+
+---
+
+## 9. Fast Iteration & OTA A/B Testing Workflow
 
 ### Wireless Zero-Reflash Loop (`DEBUG_PROTO=1`, recommended for `SSD1683` / `endor0420`)
 
 For boards compiled with `DEBUG_PROTO=1`, custom LUTs can be iterated wirelessly over the AP **without reflashing the tag or AP**—see [`docs/debug-protocol.md`](debug-protocol.md) for the full wire spec and `op 0x10` / `0x11` payload format:
 
-1. **Build cleanly** (`tag/Makefile` caches `.o` across `DEBUG_PROTO` toggles, so clear the build dir when switching `0 ↔ 1`):
+1. **Build with `DEBUG_PROTO=1`** (`tag/Makefile` automatically tracks build flags and rebuilds when toggling `DEBUG_PROTO`, or pass `CLEAN=1` for a forced clean rebuild):
    ```bash
-   rm -rf tag/build/tlsr-oepl-endor0420 && make tag TARGET=endor0420 DEBUG_PROTO=1
+   make tag TARGET=endor0420 DEBUG_PROTO=1
    ```
 2. **Flash once & enable fast-poll (`2 s`):**
    ```bash

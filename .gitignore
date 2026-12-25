@@ -1,12 +1,10 @@
-build/
 **/build/
-bin/
 **/bin/
 *.o
 *.elf
 *.lst
 *.map
 *.bin
-__pycache__/
+!tag/reference/**/*.bin
 **/__pycache__/
 .DS_Store

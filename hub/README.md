@@ -173,10 +173,10 @@ When pushing to a tag that advertises `CAP_SUPPORTS_SELECTIVE` (`0x20`), `HubRun
   - Tag reports `CAP_SUPPORTS_SELECTIVE` (`0x20`), `pending === 0`, and `ap_hash === prevBitmapHash`.
   - Same layout, settings hash, and target AP as the last pushed preview, and consecutive selective pushes are below `binding.selectiveFullInterval` (default `10`; `0` = unlimited).
 - **Tile-clamped dilation & fallback:** `encodeSelectiveG5()` diffs the newly rendered upright preview against the tag's last synced preview PNG, applies a **2 px tile-clamped dirty-mask dilation** (preventing edge seams without bleeding across tile boundaries), and falls back to full `0x31` G5 whenever the dirty ratio exceeds **`65%`** or any precondition is not met.
-- **Automatic waveform tier & UI badges:**
-  - **`SelG5-BW-Fast`** (`0x32`, flag `0x04`): Pure B&W delta (`~3.54 s` on `endor0750`).
-  - **`SelG5-BW`** (`0x32`, no optional flag): Safe B&W delta when clearing prior Red pixels inside the dirty mask (`~4.93 s` on `endor0750`).
-  - **`SelG5-BWR`** (`0x32`, flag `0x02`): 4-state `Hold/W/B/R` delta when dirty pixels include new Red (`~14.65 s` on `endor0750`).
+- **Automatic waveform tier & UI badges** (supported across all 6 tag targets: `m3na`, `xm3na`, `xl3na`, `endor0420`, `endor0750`, `endor0750-nfc`; note `m3na` pads its `250×122` active area to `128×250` on the wire because `encodeG5Plane()` requires widths divisible by 8):
+  - **`SelG5-BW-Fast`** (`0x32`, flag `0x04`): Pure B&W delta (`~2.12–3.54 s` depending on panel).
+  - **`SelG5-BW`** (`0x32`, no optional flag): Safe B&W delta clearing prior Red pixels inside the dirty mask (`~2.95–5.05 s`).
+  - **`SelG5-BWR`** (`0x32`, flag `0x02`): 4-state `Hold/W/B/R` delta when dirty pixels include new Red (`~9.2–16.38 s`; single-pass on `SSD1680`/`SSD1683`/`IL0371`, two-pass on `UC8253`/`UC8276`/`UC8179`).
   - **`G5`** (`0x31`): Standard full-screen refresh.
 
 ### Typography & Icon Pipeline for 1-Bit E-Paper

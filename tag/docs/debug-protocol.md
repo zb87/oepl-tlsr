@@ -58,9 +58,17 @@ Starter opcodes in `tag/src/debug_handler.c`:
 - `0x02`: Return telemetry (`hw`, `vbat`, `temp`, `busy`, `bank`, `refresh`).
 - `0x03`: Trigger EPD splash refresh (emits async `EPD done OK ms=...` log on completion).
 
+Board-specific EPD tuning opcodes (`EPD_CTRL_SSD1680` / `xm3na`, compiled only when `DEBUG_PROTO=1`):
+- `0x10`: On-the-fly SSD1680 waveform refresh test with a **166-byte config payload** (`epd_debug_ssd1680_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
+  - `[0]` `flags`: `0x01` = Display Mode 2 (`0xCF`, else `0xC7` Mode 1), `0x02` = override voltages (`[160..165]`), `0x04` = OTP Full (`0xF7`), `0x08` = apply custom `0x3C` border (`[2]`), `0x10` = write Red pixels with `0x24=0,0x26=1` (`LUT2`, else production `0x24=1,0x26=1` `LUT3`), `0x20` = run compiled `epd_hw_init_panel()` mode from `[6]` (`0=FULL_BWR, 1=FAST_BWR, 2=FAST_BW, 3=PARTIAL_BW, 4=SELECTIVE_BW, 5=SELECTIVE_BW_FAST, 6=SELECTIVE_BWR`), `0x40` = differential partial B&W (`old_pat` → `0x26`, `pat` → `0x24`, forces `0xCF`), `0x80` = selective 4-state region test (outside `(1,1)=LUT3 HOLD`, inside `W=(0,1)=LUT1`, `B=(1,0)=LUT2`, `R=(0,0)=LUT0`; uses `0xCF` unless `[6] & 0x01` forces `0xC7`).
+  - `[1]` `pat` (`0..7`), `[2]` `border_val` (`0x3C`), `[3]` `ctrl1_val` (`0x21` byte 0), `[4]` `timeout_s`, `[5]` `old_pat`, `[6]` `extra_flags`.
+  - `[7..159]` `lut[153]` (`0x32` register payload) · `[160..165]` optional voltage overrides (`0x3F`, `0x03`, `0x04[3]`, `0x2C`).
+  - Emits `"ssd1680_started flags=... pat=... temp=..."` and async `"EPD done OK ms=... busy=0"`.
+- `0x11`: Read SSD1680 OTP metadata (`0x1B` temp, `0x2F` status/chip ID, `0x2D` display options incl. factory `vcom` & display mode, `0x2E` user ID) after `0x22=0xB1` (`epd_debug_ssd1680_read_otp()`).
+
 Board-specific EPD tuning opcodes (`EPD_CTRL_SSD1683` / `endor0420`, compiled only when `DEBUG_PROTO=1`):
 - `0x10`: On-the-fly SSD1683 waveform refresh test with a **240-byte config payload** (`epd_debug_ssd1683_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
-  - `[0]` `flags`: `0x01` = BW mode (`0xCF`, else `0xC7` 3-color), `0x02` = override voltages (`[234..239]`), `0x04` = OTP Full (`0xF7`), `0x08` = apply custom `0x3C` border (`[2]`), `0x10` = write Red pixels with `0x24=0,0x26=1`, `0x20` = run compiled `EPD_REFRESH_FAST_BWR`, `0x40` = differential partial B&W (`old_pat` → `0x26`, `pat` → `0x24`, forces `0xCF` and default border `0x80`).
+  - `[0]` `flags`: `0x01` = BW mode (`0xCF`, else `0xC7` 3-color), `0x02` = override voltages (`[234..239]`), `0x04` = OTP Full (`0xF7`), `0x08` = apply custom `0x3C` border (`[2]`), `0x10` = write Red pixels with `0x24=0,0x26=1`, `0x20` = run compiled `EPD_REFRESH_FAST_BWR`, `0x40` = differential partial B&W (`old_pat` → `0x26`, `pat` → `0x24`, forces `0xCF` and default border `0x80`), `0x80` = selective 4-state `0xCF` region test (updates `[240..399, 0..79]` and `[200..399, 140..299]` from `dbg_pat_pixel(pat)` with `LUT1=HOLD`, `LUT2=B`, `LUT3=W`, `LUT4=R`; forces `0xCF` and default border `0x80`).
   - `[1]` `pat` (new procedural 400×300 pattern): `0` = all White, `1`/`2` = orthogonal 9-transition BWR stress patterns A/B, `3`/`4` = simulated weather dashboards A/B, `5` = partial B&W Light-Left / Static-Right, `6` = partial B&W Dark-Left / Static-Right, `7` = full-screen Dark Mode.
   - `[2]` `border_val` (`0x3C`) · `[3]` `ctrl1_val` (`0x21` byte 0, e.g. `0x40` bypasses Red RAM to `0`) · `[4]` `timeout_s` (`0` = default `35 s`) · `[5]` `old_pat` (for `flags & 0x40`) · `[6]` reserved.
   - `[7..233]` `lut[227]` (`0x32` register payload).
@@ -74,7 +82,7 @@ Board-specific EPD tuning opcodes (`EPD_CTRL_UC8179` / `endor0750` & `endor0750-
   - `[1]` `pat` (`0..7`, scaled from 400×300 to 800×480 with native 2px/4px fine stripes in `y >= 397`), `[2]` `old_pat`, `[3]` `pll_val` (`0` = default `50 Hz`), `[4]` `timeout_s` (`0` = `EPD_REFRESH_TIMEOUT_S`), `[5]` `psr_val` (`0` = default), `[6]` `compiled_mode`, `[7]` reserved.
   - `[8..12]` `pwr[5]` · `[13]` `vcom_dc` · `[14]` `tcon_val` · `[15..16]` `cdi0/cdi1` · `[17..19]` reserved.
   - `[20..79]` `lut0` (`0x20 LUTC`) · `[80..139]` `lut1` (`0x21 LUTWW`) · `[140..199]` `lut2` (`0x22 LUTR/LUTBW`) · `[200..259]` `lut3` (`0x23 LUTW/LUTWB`, `42 B` on 1B-CDI KWR) · `[260..319]` `lut4` (`0x24 LUTK/LUTBB`, `42 B` on 1B-CDI KWR).
-- `0x11`: Read UC8179 / 1-byte-CDI controller info (`0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp) (`epd_debug_uc8179_read_info()`).
+- `0x11`: Empty payload reads UC8179 / 1-byte-CDI controller info (`0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp) (`epd_debug_uc8179_read_info()`); 4-byte `<uint16 offset, uint16 count>` (`count <= 256`) reads raw `0xA2 ROTP` bytes (`epd_debug_uc8179_read_otp()`).
 - `0x12`: UC8179 / 1-byte-CDI partial-window / selective-LUT region refresh (`epd_debug_uc8179_partial_window()`), supporting single-block (`<= 4096 B`) or multi-block streaming into `shared_scratch_ram[16384]`:
   - `[0..319]`: same 320-byte config header as `op 0x10`.
   - `[320..335]`: 16-byte window header `<uint16 x_start, uint16 y_start, uint16 width, uint16 height, uint8 pt_flags, uint8 bg_p0, uint8 bg_p1, uint8 bg_flags, uint8 rsv[4]>` (`x_start` and `width` must be multiples of 8).
@@ -83,20 +91,35 @@ Board-specific EPD tuning opcodes (`EPD_CTRL_UC8179` / `endor0750` & `endor0750-
   - Emits `"uc8179_ptl_started x=... y=... w=... h=... flg=0x..."` and async `"EPD done OK ms=... busy=0"`.
 - `0x13`: UC8179 / 1-byte-CDI 12-state `0x71 FLG` partial-window register probe (`epd_debug_uc8179_probe_ptl()`, no `DRF`). Tests pre/post-`PON` `0x91`/`0x92`, 9-byte and 7-byte `0x90` in both orders, `KW` `0x00=0x3F`, `0x61 TRES` + `0x65 GSST`, and `0x10` + `0x11 DSP`, returning `"uc8179_ptl_probe <12 hex bytes>"`.
 
+Board-specific EPD tuning opcodes (`EPD_CTRL_UC8176` / `xl3na`, `UC8276c rev=000700`, compiled only when `DEBUG_PROTO=1`):
+- `0x10`: On-the-fly UC8276 / UC8176 `rev=000700` (7-byte-group) waveform refresh test with a **320-byte config payload** (`epd_debug_uc8176_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
+  - `[0]` `flags`: `0x01` = `KW` B&W mode (`0x00=0x3F`), `0x02` = override `0x01 PWR` (`[8..12]`), `0x04` = override `0x82 VCOM_DC` (`[13]`), `0x08` = override `0x60 TCON` (`[14]`), `0x10` = run compiled `epd_hw_init_panel()` mode from `[6]` (`0=FULL_BWR, 1=FAST_BWR, 2=FAST_BW, 3=PARTIAL_BW, 4=SELECTIVE_BW, 5=SELECTIVE_BW_FAST, 6=SELECTIVE_BWR`), `0x20` = differential partial B&W (`old_pat` → `0x10`, `pat` → `0x13`), `0x40` = selective region test, `0x80` = override `0x50 CDI` (`[15]`).
+  - `[1]` `pat` (`0..7`), `[2]` `old_pat`, `[3]` `pll_val` (`0x09` = exact `50.0 Hz` on `rev=000700`), `[4]` `timeout_s`, `[5]` `psr_val`, `[6]` `compiled_mode`, `[7]` `lut_len_mode` (`0` = `56 B`, `1` = `42 B`, `2` = `59 B` + 3 B `XON` on `0x20`, `3` = `45 B` + 3 B `XON` on `0x20`).
+  - `[16..18]` `btst[3]` · `[19]` `extra_flags` (`0x01` = override `0x06 BTST`, `0x02` = append `0x0D` second `0x00 PSR` byte).
+  - `[20..79]` `lut0` (`0x20 LUTC`) · `[80..139]` `lut1` (`0x21`) · `[140..199]` `lut2` (`0x22`) · `[200..259]` `lut3` (`0x23`) · `[260..319]` `lut4` (`0x24`).
+- `0x11`: Empty payload reads `0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp, and `OTP 0x000..0x047` (`epd_debug_uc8176_read_info()`); 4-byte `<uint16 offset, uint16 count>` (`count <= 256`) reads raw `0xA2 ROTP` bytes (`epd_debug_uc8176_read_otp()`).
+
+Board-specific EPD tuning opcodes (`EPD_CTRL_UC8151` / `m3na`, `UC8253c rev=0008FE`, compiled only when `DEBUG_PROTO=1`):
+- `0x10`: On-the-fly UC8253 / UC8151D (7-byte-group) waveform refresh test with a **320-byte config payload** (`epd_debug_uc8151_refresh()` in [`tag/src/epd/epd.c`](../src/epd/epd.c)):
+  - `[0]` `flags`: `0x01` = `KW` B&W mode, `0x02` = override `0x01 PWR` (`[8..12]`), `0x04` = override `0x82 VCOM_DC` (`[13]`), `0x08` = override `0x60 TCON` (`[14]`), `0x10` = run compiled `epd_hw_init_panel()` mode from `[6]` (`0=FULL_BWR, 1=FAST_BWR, 2=FAST_BW, 3=PARTIAL_BW, 4=SELECTIVE_BW, 5=SELECTIVE_BW_FAST, 6=SELECTIVE_BWR`), `0x20` = differential partial B&W, `0x40` = selective region test, `0x80` = override `0x50 CDI` (`[15]`).
+  - `[1]` `pat` (`0..7`), `[2]` `old_pat`, `[3]` `pll_val` (`0x09` = exact `50.0 Hz` on `rev=0008FE`), `[4]` `timeout_s`, `[5]` `psr_val`, `[6]` `compiled_mode`, `[7]` `lut_len_mode` (`0` = `44+42 B`, `1` = `56 B`, `2` = `42 B`, `3` = `59+56 B`).
+  - `[16..18]` `btst[3]` · `[19]` `extra_flags` (`0x01` = override `0x06 BTST`, `0x02` = append `0x0D` second `0x00 PSR` byte, `0x04` = swap `KW` `0x10`/`0x13` planes, `0x08` = invert `DTM2`).
+  - `[20..79]` `lut0` (`0x20`) · `[80..139]` `lut1` (`0x21`) · `[140..199]` `lut2` (`0x22`) · `[200..259]` `lut3` (`0x23`) · `[260..319]` `lut4` (`0x24`).
+- `0x11`: Empty payload reads `0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp (continuous `CS=0` hold across read bytes), and `OTP 0x000..0x047` (`epd_debug_uc8151_read_info()`); 4-byte `<uint16 offset, uint16 count>` (`count <= 256`) reads raw `0xA2 ROTP` bytes (`epd_debug_uc8151_read_otp()`).
+
 > Note: On TLSR8258 (`-nostdlib`), `mini_vsnprintf` supports `%s`, `%c`, `%d`, `%u`, `%ld`, `%lu`, `%x`, `%X`, `%lx`, `%lX` (avoid `%llx` and `%zu`).
 
 ---
 
 ## Agent Looping Workflow (`tools/tag_debug.py`)
 
-> Note: `--json` is a **top-level flag** and must be placed before the subcommand. Also, `tag/Makefile` does not automatically rebuild cached `.o` files when toggling `DEBUG_PROTO=0/1`, so clear `tag/build/tlsr-oepl-<target>` before switching build modes.
+> Note: `--json` is a **top-level flag** and must be placed before the subcommand. `tag/Makefile` automatically tracks build flags (`DEBUG`, `DEBUG_PROTO`, `CFLAGS_EXTRA`) and rebuilds when switching modes; pass `CLEAN=1` (or run `make tag-clean TARGET=<target>`) for a forced clean rebuild.
 
 ```bash
 export OEPL_AP_URL=http://oepl-ap.local
 export OEPL_TAG_MAC=AABBCCFEFF010203
 
-# 1. Edit tag/src/debug_handler.c, then clean-build ONLY the tag with DEBUG_PROTO=1
-rm -rf tag/build/tlsr-oepl-endor0420
+# 1. Edit tag/src/debug_handler.c, then build ONLY the tag with DEBUG_PROTO=1
 make tag TARGET=endor0420 DEBUG_PROTO=1
 
 # 2. Push tag firmware over OTA (AP stays untouched)

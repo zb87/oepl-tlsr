@@ -83,7 +83,7 @@ All multi-byte fields in OEPL headers are **little-endian**. `struct oepl_mac_fc
 | `0x21` | `DATATYPE_IMG_RAW_2BPP` | Raw 2-bit-per-pixel dual-plane (Black/White plane followed by Red/Color plane) |
 | `0x24` | `DATATYPE_IMG_ZLIB` | Compressed image format (reserved in protocol; not used by `tlsr-oepl`) |
 | `0x31` | `DATATYPE_IMG_G5` | Streaming 2D scanline compressed image format (see [Flash Wear & Compression](flash-wear-and-compression.md)) |
-| `0x32` | `DATATYPE_IMG_SELECTIVE_G5` | Full-screen 2-bit masked multi-region selective update compressed with G5 (`(0,0)=HOLD`, `(1,0)=W`, `(0,1)=B`, `(1,1)=R`); requires `CAP_SUPPORTS_SELECTIVE` (`0x20`) |
+| `0x32` | `DATATYPE_IMG_SELECTIVE_G5` | Full-screen 2-bit masked multi-region selective update compressed with G5 (`(0,0)=HOLD`, `(1,0)=W`, `(0,1)=B`, `(1,1)=R`); requires `CAP_SUPPORTS_SELECTIVE` (`0x20`, enabled on `m3na`, `xm3na`, `endor0750`, `endor0750-nfc`, `endor0420`, and `xl3na`) |
 | `0xAF` | `DATATYPE_COMMAND_DATA` | Direct tag control command (`CMD_DO_*` in `dataTypeArgument`) |
 | `0xB0` | `DATATYPE_CUSTOM_LUT_OTA` | Custom waveform LUT download (for LUT-capable panels) |
 
@@ -310,7 +310,7 @@ In `PKT_AVAIL_DATA_INFO`, `dataTypeArgument` carries the requested waveform mode
 | `EPD_LUT_NO_REPEATS` | `0x01` | Reduced clearing cycles for faster update |
 | `EPD_LUT_FAST_NO_REDS` | `0x02` | Fast B/W-only LUT (`endor0420`: `~3.8 s` OTP-voltage zero-flash clear with pulsed white polish; `~1.5–2.5 s` on other boards) skipping red voltage pulses |
 | `EPD_LUT_FAST` | `0x03` | Ultra-fast / partial differential update (`endor0420`: `~1.8 s` with AC unstick & same-polarity equalization; `~0.4–1.5 s` on other boards) |
-| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`endor0420` `SSD1683`: `~16.4 s`, readable B&W + R-as-B in `2.0 s`, zero black flash; `endor0750` 1-byte CDI: `~14.64 s`, Stage 1 `~2.8 s`, zero mid-refresh Black fade; `endor0750-nfc`: `~11.3 s`, readable B&W + R-as-B at `5.08 s`; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
+| `EPD_LUT_FAST_BWR` | `0x04` | Fast 3-color BWR register LUT (`xm3na` `SSD1680`: `~11.54 s`, readable B&W + R-as-B in `~3 s`, zero black flash; `endor0420` `SSD1683`: `~16.4 s`, readable B&W + R-as-B in `2.0 s`, zero black flash; `endor0750` 1-byte CDI: `~14.64 s`, Stage 1 `~2.8 s`, zero mid-refresh Black fade; `endor0750-nfc`: `~13.31 s`; `xl3na`: `~14.08 s`; 1bpp falls back to Fast B&W; unsupported boards fall back to Full BWR OTP) |
 
 For controllers that support register-loaded waveforms without OTP limitations, OEPL also defines `DATATYPE_CUSTOM_LUT_OTA` (`0xB0`) to push custom LUT tables over the air.
 
@@ -340,12 +340,14 @@ To support fast updates without giving up 3-color capability:
 
 Instead of passing a single `(x, y, w, h)` rectangle command over the air, `DATATYPE_IMG_SELECTIVE_G5` (`0x32`) encodes a **full-screen 2-bit mask** compressed with G5, enabling arbitrarily many disjoint rectangles or pixel-level dirty updates in one tiny transfer:
 
-- **Capability gating:** Tags advertise support via `CAP_SUPPORTS_SELECTIVE` (`1 << 5 = 0x20`, enabled on `endor0750` via `EPD_SUPPORTS_SELECTIVE_G5`). The AP rejects `0x32` uploads to unsupported tags with HTTP `400`.
+- **Capability gating:** Tags advertise support via `CAP_SUPPORTS_SELECTIVE` (`1 << 5 = 0x20`, enabled on `xm3na`, `xl3na`, `endor0750`, `endor0750-nfc`, and `endor0420` via `EPD_SUPPORTS_SELECTIVE_G5`). The AP rejects `0x32` uploads to unsupported tags with HTTP `400`.
 - **Header & waveform flags:** Reuses the 16-byte `oepl_g5_hdr_t` container (`magic="G5"`). `flags` always sets `OEPL_G5_FLAG_2BPP` (`0x01`):
-  - `OEPL_G5_FLAG_SELECTIVE_BWR` (`0x02`): 4-state `Hold/W/B/R` update (`~14.65 s` on `endor0750`).
-  - `OEPL_G5_FLAG_SELECTIVE_FAST` (`0x04`): 3-state compact `Hold/W/B` update (`~3.54 s` on `endor0750`, ideal for pure B&W deltas).
-  - Neither flag set: 3-state safe B&W update (`~4.93 s` on `endor0750`, clears prior Red inside dirty regions).
-- **2-bit per-pixel wire encoding `(p0, p1)`:** `(0,0)=HOLD (0 V)`, `(1,0)=WHITE`, `(0,1)=BLACK`, `(1,1)=RED`. Because unchanged regions are all zeros, G5 compresses sparse multi-region deltas to a few hundred bytes. On `endor0750`, the tag inverts pairs on the fly via `epd_map_selective_pair()` for `KW` mode `DDX=11` (keeping untouched White, Black, and Red pixels strictly at `0 V`).
+  - `OEPL_G5_FLAG_SELECTIVE_BWR` (`0x02`): 4-state `Hold/W/B/R` update (`~14.65 s` on `endor0750`, `~16.38 s` on `endor0420`).
+  - `OEPL_G5_FLAG_SELECTIVE_FAST` (`0x04`): 3-state compact `Hold/W/B` update (`~3.54 s` on `endor0750`, `~2.57 s` on `endor0420`, ideal for pure B&W deltas).
+  - Neither flag set: 3-state safe B&W update (`~4.93 s` on `endor0750`, `~3.82 s` on `endor0420`, clears prior Red inside dirty regions).
+- **2-bit per-pixel wire encoding `(p0, p1)`:** `(0,0)=HOLD (0 V)`, `(1,0)=WHITE`, `(0,1)=BLACK`, `(1,1)=RED`. Because unchanged regions are all zeros, G5 compresses sparse multi-region deltas to a few hundred bytes. In `stream_g5_selective_staged()`, the tag inverts both planes on the fly (`~p0` → `0x10`/`0x26`, `~p1` → `0x13`/`0x24`), keeping untouched White, Black, and Red pixels strictly at `0 V`:
+  - `endor0750` (`UC8179` `KW` `DDX=11`): `(1,1)`=`0x21 LUTWW (HOLD)`, `(0,1)`=`0x22 LUTBW (W)`, `(1,0)`=`0x23 LUTWB (B)`, `(0,0)`=`0x24 LUTBB (R / 0 V)`.
+  - `endor0420` (`SSD1683` `0xCF` Mode 2): `(1,1)`=`LUT1 (HOLD)`, `(1,0)`=`LUT2 (B)`, `(0,1)`=`LUT3 (W)`, `(0,0)`=`LUT4 (R / 0 V)`.
 - **Tag streaming & cache behavior:** In `epd.c` (`stream_g5_selective_staged()`), `0x32` bypasses `epd_cache_find()` lookup and does not commit a cache record because selective masks are ephemeral deltas against the current screen rather than standalone full frames, leaving the full-frame flash cache intact.
 
 ---

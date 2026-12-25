@@ -83,8 +83,30 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
             break;
 
         case 0x10:
-            // On-the-fly waveform test (SSD1683: 240 B, UC8179: 320 B)
-#if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
+            // On-the-fly waveform test (SSD1680: 166 B, SSD1683: 240 B, UC8151/UC8179/UC8176: 320 B)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8151)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 320U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else if (epd_debug_uc8151_refresh(data, len)) {
+                debug_proto_send_resp_fmt(ver, "uc8151_started flags=0x%02X pat=%u temp=%d",
+                                          (unsigned)data[0], (unsigned)data[1], (int)epd_get_temp());
+            } else {
+                debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1680)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 166U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else if (epd_debug_ssd1680_refresh(data, len)) {
+                debug_proto_send_resp_fmt(ver, "ssd1680_started flags=0x%02X pat=%u temp=%d",
+                                          (unsigned)data[0], (unsigned)data[1], (int)epd_get_temp());
+            } else {
+                debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
             if (epd_is_busy()) {
                 debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
             } else if (!data || len < 240U) {
@@ -106,6 +128,17 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
             } else {
                 debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
             }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8176)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 320U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else if (epd_debug_uc8176_refresh(data, len)) {
+                debug_proto_send_resp_fmt(ver, "uc8176_started flags=0x%02X pat=%u temp=%d",
+                                          (unsigned)data[0], (unsigned)data[1], (int)epd_get_temp());
+            } else {
+                debug_proto_send_resp_fmt(ver, "ERR:refresh_failed");
+            }
 #else
             debug_proto_send_resp_fmt(ver, "ERR:not_supported");
 #endif
@@ -113,7 +146,67 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
 
         case 0x11:
             // Read controller OTP / revision metadata
-#if !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8151)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (data && len >= 4U) {
+                uint16_t off = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+                uint16_t cnt = (uint16_t)data[2] | ((uint16_t)data[3] << 8);
+                static uint8_t otp_buf[256];
+                if (cnt == 0U || cnt > sizeof(otp_buf)) {
+                    debug_proto_send_resp_fmt(ver, "ERR:bad_cnt=%u", (unsigned)cnt);
+                } else {
+                    uint16_t n = epd_debug_uc8151_read_otp(off, otp_buf, cnt);
+                    if (n == 0U) {
+                        debug_proto_send_resp_fmt(ver, "ERR:otp_read_failed");
+                    } else {
+                        debug_proto_send_resp(ver, otp_buf, n);
+                    }
+                }
+            } else {
+                uint8_t info[84];
+                uint16_t n = epd_debug_uc8151_read_info(info, sizeof(info));
+                if (n < 78U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:info_read_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8151 rev=%02X%02X%02X flg0=0x%02X flg1=0x%02X temp=%u "
+                        "otp0=%02X%02X tb=%02X%02X%02X%02X%02X%02X%02X%02X "
+                        "def=%02X%02X%02X%02X%02X%02X%02X%02X%02X",
+                        (unsigned)info[0], (unsigned)info[1], (unsigned)info[2],
+                        (unsigned)info[3], (unsigned)info[5], (unsigned)info[4],
+                        (unsigned)info[6], (unsigned)info[7],
+                        (unsigned)info[8], (unsigned)info[9], (unsigned)info[10], (unsigned)info[11],
+                        (unsigned)info[12], (unsigned)info[13], (unsigned)info[14], (unsigned)info[15],
+                        (unsigned)info[6+0x20], (unsigned)info[6+0x21], (unsigned)info[6+0x22],
+                        (unsigned)info[6+0x23], (unsigned)info[6+0x24], (unsigned)info[6+0x25],
+                        (unsigned)info[6+0x26], (unsigned)info[6+0x27], (unsigned)info[6+0x28]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1680)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else {
+                uint8_t otp[24];
+                uint16_t n = epd_debug_ssd1680_read_otp(otp, sizeof(otp));
+                if (n < 24U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:otp_read_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "otp temp=%u.%u st=0x%02X vsel=0x%02X vcom=0x%02X "
+                        "dm=%02X%02X%02X%02X%02X wv=%02X%02X%02X%02X",
+                        (unsigned)otp[0], (unsigned)(otp[1] ? 5U : 0U),
+                        (unsigned)otp[2],
+                        (unsigned)otp[3], (unsigned)otp[4],
+                        (unsigned)otp[5], (unsigned)otp[6], (unsigned)otp[7],
+                        (unsigned)otp[8], (unsigned)otp[9],
+                        (unsigned)otp[10], (unsigned)otp[11], (unsigned)otp[12],
+                        (unsigned)otp[13]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
             if (epd_is_busy()) {
                 debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
             } else {
@@ -138,6 +231,20 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
 #elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
             if (epd_is_busy()) {
                 debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (data && len >= 4U) {
+                uint16_t off = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+                uint16_t cnt = (uint16_t)data[2] | ((uint16_t)data[3] << 8);
+                static uint8_t otp_buf[256];
+                if (cnt == 0U || cnt > sizeof(otp_buf)) {
+                    debug_proto_send_resp_fmt(ver, "ERR:bad_cnt=%u", (unsigned)cnt);
+                } else {
+                    uint16_t n = epd_debug_uc8179_read_otp(off, otp_buf, cnt);
+                    if (n == 0U) {
+                        debug_proto_send_resp_fmt(ver, "ERR:otp_read_failed");
+                    } else {
+                        debug_proto_send_resp(ver, otp_buf, n);
+                    }
+                }
             } else {
                 uint8_t info[12];
                 uint16_t n = epd_debug_uc8179_read_info(info, sizeof(info));
@@ -149,6 +256,44 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
                         "uc8179 rev=%02X%02X%02X flg0=0x%02X flg1=0x%02X temp=%u",
                         (unsigned)info[0], (unsigned)info[1], (unsigned)info[2],
                         (unsigned)info[7], (unsigned)info[9], (unsigned)info[8]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8176)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (data && len >= 4U) {
+                uint16_t off = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+                uint16_t cnt = (uint16_t)data[2] | ((uint16_t)data[3] << 8);
+                static uint8_t otp_buf[256];
+                if (cnt == 0U || cnt > sizeof(otp_buf)) {
+                    debug_proto_send_resp_fmt(ver, "ERR:bad_cnt=%u", (unsigned)cnt);
+                } else {
+                    uint16_t n = epd_debug_uc8176_read_otp(off, otp_buf, cnt);
+                    if (n == 0U) {
+                        debug_proto_send_resp_fmt(ver, "ERR:otp_read_failed");
+                    } else {
+                        debug_proto_send_resp(ver, otp_buf, n);
+                    }
+                }
+            } else {
+                uint8_t info[84];
+                uint16_t n = epd_debug_uc8176_read_info(info, sizeof(info));
+                if (n < 78U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:info_read_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8176 rev=%02X%02X%02X flg0=0x%02X flg1=0x%02X temp=%u "
+                        "otp0=%02X%02X tb=%02X%02X%02X%02X%02X%02X%02X%02X "
+                        "def=%02X%02X%02X%02X%02X%02X%02X%02X%02X",
+                        (unsigned)info[0], (unsigned)info[1], (unsigned)info[2],
+                        (unsigned)info[3], (unsigned)info[5], (unsigned)info[4],
+                        (unsigned)info[6], (unsigned)info[7],
+                        (unsigned)info[8], (unsigned)info[9], (unsigned)info[10], (unsigned)info[11],
+                        (unsigned)info[12], (unsigned)info[13], (unsigned)info[14], (unsigned)info[15],
+                        (unsigned)info[6+0x20], (unsigned)info[6+0x21], (unsigned)info[6+0x22],
+                        (unsigned)info[6+0x23], (unsigned)info[6+0x24], (unsigned)info[6+0x25],
+                        (unsigned)info[6+0x26], (unsigned)info[6+0x27], (unsigned)info[6+0x28]);
                 }
             }
 #else

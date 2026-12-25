@@ -90,10 +90,10 @@ Stellar - XM   3   [T]   N   @   (E31 P A)
 | Code | Display Size | Typical Resolution | Typical Controller | Known `oepl-tlsr` / Reference Model |
 | :--- | :---: | :---: | :--- | :--- |
 | **`S`** | 1.54" | 152 × 152 *(Holitech `HINK-E0154A07-A1`)* or 200 × 200 | `SSD1675`/`SSD1681` or `UC8151` | `Stellar-S3TN@` (`TLSR8359`, NFC + RGB LED) |
-| **`M`** | 2.13" | 250 × 122 | `UC8151` / `IL0373` | `Stellar-M3N@` (`E31HA`, [`m3na`](./m3na/README.md)) |
+| **`M`** | 2.13" | 250 × 122 | `UC8253` (`UC8151D`-family, 7-byte LUT) | `Stellar-M3N@` (`E31HA`, [`m3na`](./m3na/README.md)) |
 | **`XM`** | 2.66" | 296 × 152 | `SSD1680` | `Stellar-XM3N@` (`E31A`, [`xm3na`](./xm3na/README.md)) |
 | **`L`** | 2.9" | 296 × 128 | `SSD1680` / `IL0373` family | `Stellar-L3N@` (`TLSR8359`) |
-| **`XL`** | 4.2" | 400 × 300 | `UC8176` | `Stellar-XL3N@` (`E31PA`, [`xl3na`](./xl3na/README.md)) |
+| **`XL`** | 4.2" | 400 × 300 | `UC8276` (`UC8176`-family, 7-byte LUT) | `Stellar-XL3N@` (`E31PA`, [`xl3na`](./xl3na/README.md)) |
 
 #### Quick Visual & Hardware Checks for Telink `E31` Hanshow Tags
 - **Model string:** Look for **`3N@`** (e.g., `S3TN@`, `M3N@`, `XM3N@`, `L3N@`, `XL3N@`) and platform code **`E31`** (NFC NDEF typically reads `"汉朔科技E31"`).
