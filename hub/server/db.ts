@@ -909,41 +909,6 @@ export class HubDatabase {
       this.db.exec('ALTER TABLE display_bindings ADD COLUMN live_push_cooldown_sec INTEGER NOT NULL DEFAULT 60;');
     }
 
-    // Seamless migration from legacy interruptions tables / columns
-    if (this.hasTable('interruptions')) {
-      this.db.exec(`
-        INSERT OR IGNORE INTO triggers (
-          id, name, description, priority, max_active_sec, ha_rule_json, active, source,
-          reason, activated_at, expires_at, created_at, updated_at
-        )
-        SELECT id, name, description, priority, max_active_sec, NULL, active, source,
-               reason, activated_at, expires_at, created_at, updated_at
-        FROM interruptions;
-      `);
-    }
-    if (bindingCols.some((c) => c.name === 'interruption_bindings_json')) {
-      const legacyBindings = this.db
-        .prepare("SELECT mac, interruption_bindings_json, trigger_bindings_json FROM display_bindings WHERE interruption_bindings_json != '[]' AND interruption_bindings_json != ''")
-        .all() as Array<{ mac: string; interruption_bindings_json: string; trigger_bindings_json: string }>;
-      const updMigrated = this.db.prepare('UPDATE display_bindings SET trigger_bindings_json = ? WHERE mac = ?');
-      for (const lb of legacyBindings) {
-        if (lb.trigger_bindings_json && lb.trigger_bindings_json !== '[]') continue;
-        try {
-          const parsed = JSON.parse(lb.interruption_bindings_json);
-          const migrated = normalizeTagTriggerBindings(parsed, DEFAULT_TIMEZONE);
-          updMigrated.run(JSON.stringify(migrated), lb.mac);
-        } catch {
-          // ignore malformed legacy row
-        }
-      }
-    }
-    if (this.hasTable('tag_interruption_state')) {
-      this.db.exec('DROP TABLE IF EXISTS tag_interruption_state;');
-    }
-    if (this.hasTable('interruptions')) {
-      this.db.exec('DROP TABLE IF EXISTS interruptions;');
-    }
-
     // If upgrading layouts from schema that had schedule_json/enabled/interruption_config_json:
     // copy each layout's old schedule onto bound display_bindings (if not set) and recreate clean layouts table.
     const layoutCols = this.db.prepare('PRAGMA table_info(layouts)').all() as Array<{ name: string }>;

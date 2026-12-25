@@ -26,6 +26,20 @@ Ultra-low-power, bare-metal native IEEE 802.15.4 **OpenEPaperLink (OEPL)** firmw
 | `endor0750` | BLOZI Endor 7.5" (`Endor-0750`) | 7.5" 800×480 BWR (`IL0371`-family, 1-byte CDI) | `0x36` | `0x0244` | `bin/tlsr-oepl-endor0750.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
 | `endor0750-nfc` | BLOZI Endor 7.5" NFC (`Endor-0750-NFC`) | 7.5" 800×480 BWR (`UC8179`, 2-byte CDI) | `0x36` | `0x0245` | `bin/tlsr-oepl-endor0750-nfc.bin` | [`reference/endor0750/README.md`](reference/endor0750/README.md) |
 
+### Display Physical Dimensions & Pixel Density
+
+| Size | Make Target(s) | Controller | Resolution (Pixels) | Active Area (mm) | Area (Ratio) | Pixel Pitch (mm) | Pixel Density (Nom. / Active Area) |
+| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| **2.13"** | `m3na` | `UC8253` / `UC8151D`-family (`IL0373`) | 250×122 (30,500) | 48.55 × 23.70 | 11.5 cm² (1.0×) | 0.194 × 0.194 | **130.6 / 130.8 PPI** |
+| **2.66"** | `xm3na` | `SSD1680` | 296×152 (44,992) | 60.09 × 30.70 | 18.4 cm² (1.6×) | 0.203 × 0.202 | **125.1 / 125.3 PPI** |
+| **4.2"** | `xl3na`, `endor0420` | `UC8276` (`UC8176`) / `SSD1683` | 400×300 (120,000) | 84.80 × 63.60 | 53.9 cm² (4.7×) | 0.212 × 0.212 | **119.0 / 119.8 PPI** |
+| **5.83"\*** | `endor0583` *(reference datasheet only)* | `JD79686AB` | 648×480 (311,040) | 119.23 × 88.32 | 105.3 cm² (9.2×) | 0.184 × 0.184 | **138.3 / 138.0 PPI** |
+| **7.5"** | `endor0750`, `endor0750-nfc` | `IL0371`-family / `UC8179` (`GD7965`) | 800×480 (384,000) | 163.20 × 97.92 | 159.8 cm² (13.9×) | 0.204 × 0.204† | **124.4 / 124.5 PPI** |
+
+- **Density ranking:** `5.83"` (~138 PPI, highest) > `2.13"` (~131 PPI) > `2.66"` (~125 PPI) ≈ `7.5"` (~124.5 PPI) > `4.2"` (~120 PPI, lowest). `xl3na` and `endor0420` share identical 4.2" 4:3 physical dimensions.
+- `*` `endor0583` (`JD79686AB`) is listed in [`reference/README.md`](reference/README.md) as a reference datasheet/controller entry and is not yet a buildable Make target.
+- `†` 7.5" active area and pitch are from [`reference/endor0750/GDEY075Z08.pdf`](reference/endor0750/GDEY075Z08.pdf) (0.204×0.204 mm, 124 DPI) and [`reference/endor0750/GDEW075Z08.pdf`](reference/endor0750/GDEW075Z08.pdf) (0.205×0.204 mm, 125 DPI); other sizes use typical BWR panel active-area specs (within <1 PPI of nominal-diagonal calculations).
+
 ---
 
 ## Compiling

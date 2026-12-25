@@ -1,4 +1,3 @@
-import { Cron } from 'croner';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +12,7 @@ import {
 import { PluginFetchCache } from './engine/fetchCache.js';
 import { LiveCaptureStore } from './engine/liveCaptureStore.js';
 import { HubRunner } from './engine/runner.js';
-import { TagScheduler } from './engine/scheduler.js';
+import { ScheduledCronJob, TagScheduler } from './engine/scheduler.js';
 import {
   HA_PLUGIN_ID,
   HomeAssistantService,
@@ -92,7 +91,7 @@ export async function createHubApp(options?: {
 
   let syncTimer: NodeJS.Timeout | null = null;
   let triggerTimer: NodeJS.Timeout | null = null;
-  let cleanupJob: Cron | null = null;
+  let cleanupJob: ScheduledCronJob | null = null;
 
   const executeDailyCleanup = (opts?: DailyCleanupOptions): DailyCleanupReport =>
     runDailyCleanupTask(
@@ -109,7 +108,7 @@ export async function createHubApp(options?: {
       cleanupJob = null;
     }
     const tz = db.getSettings().timezone || DEFAULT_TIMEZONE;
-    cleanupJob = new Cron(DEFAULT_CLEANUP_CRON, { timezone: tz, protect: true }, () => {
+    cleanupJob = new ScheduledCronJob(DEFAULT_CLEANUP_CRON, { timezone: tz }, () => {
       try {
         executeDailyCleanup();
       } catch (err) {
