@@ -436,9 +436,14 @@ export function renderCurrentTodayTile(
 
   const bodyH = Math.max(12, H - padY - topY);
   const layoutMode =
-    cfg.layoutMode === 'horizontal' || cfg.layoutMode === 'vertical' ? cfg.layoutMode : 'auto';
+    cfg.layoutMode === 'horizontal' ||
+    cfg.layoutMode === 'horizontal-stacked' ||
+    cfg.layoutMode === 'vertical'
+      ? cfg.layoutMode
+      : 'auto';
+  const isStackedRows = layoutMode === 'horizontal-stacked';
   const isWideAspect =
-    layoutMode === 'horizontal'
+    layoutMode === 'horizontal' || isStackedRows
       ? true
       : layoutMode === 'vertical'
         ? false
@@ -506,7 +511,290 @@ export function renderCurrentTodayTile(
 
     const contentAvailW = Math.max(24, contentRightX - contentLeftX);
 
-    const metaAutoPx =
+    if (isStackedRows) {
+      const hasMeta = hasRain || hasWarn;
+      const activeRowCount = (hasCurr ? 1 : 0) + (hasMinMax ? 1 : 0) + (hasMeta ? 1 : 0);
+      const stackedMetaAutoPx =
+        legacyScale === 'lg'
+          ? 16
+          : legacyScale === 'sm'
+            ? 10
+            : activeRowCount >= 3
+              ? bodyH >= 180 && contentAvailW >= 200
+                ? 24
+                : bodyH >= 135 && contentAvailW >= 160
+                  ? 18
+                  : bodyH >= 100 && contentAvailW >= 120
+                    ? 16
+                    : bodyH >= 74
+                      ? 12
+                      : 10
+              : bodyH >= 110 && innerW >= 320
+                ? 24
+                : bodyH >= 84 && innerW >= 240
+                  ? 18
+                  : bodyH >= 56 && innerW >= 120
+                    ? 12
+                    : 10;
+
+      const rainTxt = `${precip}mm`;
+      const effRain = resolveEffectiveFont(rainFont, stackedMetaAutoPx, rainTxt);
+      const rainTextW = hasRain ? measureUnifiedTextWidth(rainTxt, rainFont, stackedMetaAutoPx) : 0;
+      const rainDropSz = rainDropletSize(effRain.fontSize);
+      const rainBlockW = hasRain ? rainDropSz + 3 + Math.ceil(rainTextW) + 1 : 0;
+
+      const effWarn = resolveEffectiveFont(safeWarnFont, stackedMetaAutoPx, warnText || '×1');
+      const warnTextW = hasWarn ? measureUnifiedTextWidth(warnText, safeWarnFont, stackedMetaAutoPx) : 0;
+      const warnTriSz = warningIconSize(effWarn.fontSize);
+      const warnBlockW = hasWarn ? warnTriSz + 3 + Math.ceil(warnTextW) + 1 : 0;
+
+      const canInlineRainAndAlert = hasRain && hasWarn && rainBlockW + 8 + warnBlockW <= contentAvailW;
+      const rainRowH = hasRain ? Math.max(rainDropSz, effRain.fontSize) + 2 : 0;
+      const warnRowH = hasWarn ? Math.max(warnTriSz, effWarn.fontSize) + 2 : 0;
+      const metaRowH = canInlineRainAndAlert
+        ? Math.max(rainRowH, warnRowH)
+        : rainRowH + warnRowH + (hasRain && hasWarn ? 4 : 0);
+
+      const numGaps = Math.max(0, activeRowCount - 1);
+      const baseGap = bodyH >= 100 ? 4 : 2;
+      const availTempH = Math.max(12, bodyH - metaRowH - numGaps * baseGap);
+      const allTempCands = [64, 56, 48, 40, 36, 32, 28, 24, 20, 16, 12];
+
+      let cf = 0;
+      let currBoxW = 0;
+      let currRowH = 0;
+      if (hasCurr) {
+        currBoxW =
+          currFont.widthMode === 'fixed' && currFont.fixedWidth
+            ? Math.min(contentAvailW, currFont.fixedWidth)
+            : contentAvailW;
+        const currCapH = hasMinMax
+          ? Math.max(12, Math.floor(availTempH * 0.54))
+          : Math.max(12, Math.floor(availTempH * (hasMeta ? 0.85 : 0.78)));
+        const baseCands =
+          legacyScale === 'lg'
+            ? [34, 28, 22, 16]
+            : legacyScale === 'sm'
+              ? [20, 16, 14, 12]
+              : allTempCands;
+        const filtered = baseCands.filter((c) => c <= currCapH);
+        cf = fitFontSize(currStr, currBoxW, currFont, filtered.length ? filtered : [12]);
+        currRowH = resolveLineHeightPx(currFont, cf);
+      }
+
+      let rf = 0;
+      let rangeBoxW = 0;
+      let rangeRowH = 0;
+      if (hasMinMax) {
+        rangeBoxW =
+          rangeFont.widthMode === 'fixed' && rangeFont.fixedWidth
+            ? Math.min(contentAvailW, rangeFont.fixedWidth)
+            : contentAvailW;
+        const rangeCapH = hasCurr
+          ? Math.max(12, availTempH - currRowH)
+          : Math.max(12, Math.floor(availTempH * (hasMeta ? 0.85 : 0.78)));
+        const baseCands =
+          legacyScale === 'lg'
+            ? [28, 24, 20, 16]
+            : legacyScale === 'sm'
+              ? [18, 15, 13, 11]
+              : allTempCands;
+        const filtered = baseCands.filter((c) => c <= rangeCapH);
+        rf = fitFontSize(rangeStr, rangeBoxW, rangeFont, filtered.length ? filtered : [12]);
+        rangeRowH = resolveLineHeightPx(rangeFont, rf);
+      }
+
+      const contentOnlyH = currRowH + rangeRowH + metaRowH;
+      const rowGap =
+        numGaps > 0 ? Math.max(0, Math.min(baseGap, Math.floor((bodyH - contentOnlyH) / numGaps))) : 0;
+      const totalStackH = contentOnlyH + numGaps * rowGap;
+      let curY = topY + Math.max(0, Math.round((bodyH - totalStackH) / 2));
+
+      if (hasCurr && curY < H - padY) {
+        const boxX = alignBlockX(contentLeftX, contentAvailW, currBoxW, currFont.align);
+        const baselineY = Math.round(curY + (currRowH - cf) / 2 + cf * 0.86);
+        parts.push(
+          renderUnifiedText({
+            boxX,
+            boxY: curY,
+            boxW: currBoxW,
+            boxH: currRowH,
+            baselineY,
+            text: currStr,
+            font: currFont,
+            autoSizePx: cf,
+            background: bg,
+            colorMode,
+          }).svg
+        );
+        hitBoxes.push({
+          fieldKey: 'currentTempFont',
+          label: 'Current Temp Font',
+          x: boxX,
+          y: curY,
+          width: currBoxW,
+          height: currRowH,
+        });
+        curY += currRowH + rowGap;
+      }
+
+      if (hasMinMax && curY < H - padY) {
+        const boxX = alignBlockX(contentLeftX, contentAvailW, rangeBoxW, rangeFont.align);
+        const baselineY = Math.round(curY + (rangeRowH - rf) / 2 + rf * 0.86);
+        const rangeInk = resolveInkHex(rangeFont.color, bg, colorMode);
+        const rawInner = makeRangeInnerSvg(minStr, maxStr, rangeInk, accent, rangeFont.color);
+        parts.push(
+          renderUnifiedText({
+            boxX,
+            boxY: curY,
+            boxW: rangeBoxW,
+            boxH: rangeRowH,
+            baselineY,
+            text: rangeStr,
+            rawSvgInner: rawInner,
+            font: rangeFont,
+            autoSizePx: rf,
+            background: bg,
+            colorMode,
+          }).svg
+        );
+        hitBoxes.push({
+          fieldKey: 'minMaxFont',
+          label: 'Today Range Font',
+          x: boxX,
+          y: curY,
+          width: rangeBoxW,
+          height: rangeRowH,
+        });
+        curY += rangeRowH + rowGap;
+      }
+
+      if (hasMeta && curY < H - padY) {
+        const rainColorHex = resolveInkHex(rainFont.color === 'auto' ? 'red' : rainFont.color, bg, colorMode);
+        const warnColorHex = resolveInkHex(safeWarnFont.color === 'auto' ? 'red' : safeWarnFont.color, bg, colorMode);
+
+        if (canInlineRainAndAlert) {
+          const rowCenterY = curY + Math.round(metaRowH / 2);
+          const { rainX: rainAreaX, warnX: warnAreaX } = layoutInlineMetaPair(
+            contentLeftX,
+            contentAvailW,
+            rainBlockW,
+            rainFont.align,
+            warnBlockW,
+            safeWarnFont.align,
+            8
+          );
+
+          parts.push(
+            renderIconWithTextRow({
+              x: rainAreaX,
+              centerY: rowCenterY,
+              maxW: rainBlockW,
+              iconSz: rainDropSz,
+              renderIcon: (ix, iy, sz) => renderDropletIcon(ix, iy, sz, rainColorHex),
+              text: rainTxt,
+              font: rainFont,
+              autoSizePx: stackedMetaAutoPx,
+              background: bg,
+              colorMode,
+              fallbackColor: 'red',
+            })
+          );
+          hitBoxes.push({
+            fieldKey: 'rainFont',
+            label: 'Rain Text Font',
+            x: rainAreaX,
+            y: curY,
+            width: rainBlockW,
+            height: metaRowH,
+          });
+
+          parts.push(
+            renderIconWithTextRow({
+              x: warnAreaX,
+              centerY: rowCenterY,
+              maxW: warnBlockW,
+              iconSz: warnTriSz,
+              renderIcon: (ix, iy, sz) => renderWarningIcon(ix, iy, sz, warnColorHex, bgHex),
+              text: warnText,
+              font: safeWarnFont,
+              autoSizePx: stackedMetaAutoPx,
+              background: bg,
+              colorMode,
+              fallbackColor: 'red',
+            })
+          );
+          hitBoxes.push({
+            fieldKey: 'warningFont',
+            label: 'Weather Alert Font',
+            x: warnAreaX,
+            y: curY,
+            width: warnBlockW,
+            height: metaRowH,
+          });
+        } else {
+          if (hasRain && curY < H - padY) {
+            const drawRainW = Math.min(contentAvailW, rainBlockW);
+            const rainAreaX = alignBlockX(contentLeftX, contentAvailW, drawRainW, rainFont.align);
+            const rowCenterY = curY + Math.round(rainRowH / 2);
+            parts.push(
+              renderIconWithTextRow({
+                x: rainAreaX,
+                centerY: rowCenterY,
+                maxW: drawRainW,
+                iconSz: rainDropSz,
+                renderIcon: (ix, iy, sz) => renderDropletIcon(ix, iy, sz, rainColorHex),
+                text: rainTxt,
+                font: rainFont,
+                autoSizePx: stackedMetaAutoPx,
+                background: bg,
+                colorMode,
+                fallbackColor: 'red',
+              })
+            );
+            hitBoxes.push({
+              fieldKey: 'rainFont',
+              label: 'Rain Text Font',
+              x: rainAreaX,
+              y: curY,
+              width: drawRainW,
+              height: rainRowH,
+            });
+            curY += rainRowH + 4;
+          }
+
+          if (hasWarn && curY < H - padY) {
+            const drawWarnW = Math.min(contentAvailW, warnBlockW);
+            const warnAreaX = alignBlockX(contentLeftX, contentAvailW, drawWarnW, safeWarnFont.align);
+            const rowCenterY = curY + Math.round(warnRowH / 2);
+            parts.push(
+              renderIconWithTextRow({
+                x: warnAreaX,
+                centerY: rowCenterY,
+                maxW: drawWarnW,
+                iconSz: warnTriSz,
+                renderIcon: (ix, iy, sz) => renderWarningIcon(ix, iy, sz, warnColorHex, bgHex),
+                text: warnText,
+                font: safeWarnFont,
+                autoSizePx: stackedMetaAutoPx,
+                background: bg,
+                colorMode,
+                fallbackColor: 'red',
+              })
+            );
+            hitBoxes.push({
+              fieldKey: 'warningFont',
+              label: 'Weather Alert Font',
+              x: warnAreaX,
+              y: curY,
+              width: drawWarnW,
+              height: warnRowH,
+            });
+          }
+        }
+      }
+    } else {
+      const metaAutoPx =
       legacyScale === 'lg'
         ? 16
         : legacyScale === 'sm'
@@ -799,6 +1087,7 @@ export function renderCurrentTodayTile(
           });
         }
       }
+    }
     }
   } else {
     // Vertical / Square compact card
@@ -1734,6 +2023,93 @@ export function renderUpcomingHorizontalTile(
 }
 
 /**
+ * Computes tight integer Y-axis bounds for the 24h temperature chart.
+ * Guarantees minTempAxis <= floor(minT) <= minT and maxTempAxis >= ceil(maxT) >= maxT,
+ * with tempDiff = step * rowCount for integer step >= 1.
+ */
+export function computeTempAxisBounds(
+  minT: number,
+  maxT: number,
+  rowCount: number
+): { minTempAxis: number; maxTempAxis: number; tempDiff: number; step: number } {
+  const safeRows = Math.max(1, Math.floor(rowCount));
+  const minInt = Math.floor(minT);
+  const maxInt = Math.ceil(maxT);
+  const step = Math.max(1, Math.ceil((maxInt - minInt) / safeRows));
+  const tempDiff = step * safeRows;
+  const idealMin = Math.round((minT + maxT - tempDiff) / 2);
+  const minTempAxis = Math.max(maxInt - tempDiff, Math.min(minInt, idealMin)) || 0;
+  const maxTempAxis = (minTempAxis + tempDiff) || 0;
+  return { minTempAxis, maxTempAxis, tempDiff, step };
+}
+
+/**
+ * Builds an SVG path using Fritsch-Carlson monotone cubic Hermite interpolation
+ * converted to cubic Bezier segments so the curve never overshoots data extrema.
+ */
+function buildMonotoneSplinePath(
+  temps: number[],
+  gx: number,
+  gy: number,
+  gw: number,
+  gh: number,
+  maxTempAxis: number,
+  tempDiff: number
+): string {
+  const n = temps.length;
+  if (n < 2) return '';
+
+  const d: number[] = new Array(n - 1);
+  for (let k = 0; k < n - 1; k++) {
+    d[k] = temps[k + 1] - temps[k];
+  }
+
+  const m: number[] = new Array(n).fill(0);
+  if (n === 2) {
+    m[0] = d[0];
+    m[1] = d[0];
+  } else {
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    }
+  }
+
+  for (let k = 0; k < n - 1; k++) {
+    if (d[k] === 0) {
+      m[k] = 0;
+      m[k + 1] = 0;
+    } else {
+      const a = m[k] / d[k];
+      const b = m[k + 1] / d[k];
+      const r = Math.hypot(a, b);
+      if (r > 3) {
+        const scale = 3 / r;
+        m[k] = scale * a * d[k];
+        m[k + 1] = scale * b * d[k];
+      }
+    }
+  }
+
+  const colW = gw / (n - 1);
+  const toY = (val: number) => gy + ((maxTempAxis - val) / tempDiff) * gh;
+
+  let path = `M${gx.toFixed(1)} ${toY(temps[0]).toFixed(1)}`;
+  for (let k = 0; k < n - 1; k++) {
+    const x0 = gx + k * colW;
+    const x3 = gx + (k + 1) * colW;
+    const x1 = x0 + colW / 3;
+    const x2 = x3 - colW / 3;
+    const y1 = toY(temps[k] + m[k] / 3);
+    const y2 = toY(temps[k + 1] - m[k + 1] / 3);
+    const y3 = toY(temps[k + 1]);
+    path += ` C${x1.toFixed(1)} ${y1.toFixed(1)},${x2.toFixed(1)} ${y2.toFixed(1)},${x3.toFixed(1)} ${y3.toFixed(1)}`;
+  }
+  return path;
+}
+
+/**
  * Tile 4: 24-Hour Temperature & Precipitation Chart
  */
 export function renderChart24hTile(
@@ -1861,7 +2237,14 @@ export function renderChart24hTile(
   // 2. Temperature spline (0..24h)
   const rawTemps = (graph.temperatureMean1h ?? []).slice(0, 25);
   if (rawTemps.length === 24) rawTemps.push(rawTemps[23]);
-  let validTemps = rawTemps.map((t, idx, arr) => (t > 100 || t < -100 ? (idx > 0 ? arr[idx - 1] : 0) : t));
+  let lastValid = 0;
+  let validTemps = rawTemps.map((t) => {
+    if (!Number.isFinite(t) || t > 100 || t < -100) {
+      return lastValid;
+    }
+    lastValid = t;
+    return t;
+  });
   if (validTemps.length === 0) {
     const today = data.forecast[0];
     validTemps = today ? [today.temperatureMin, today.temperatureMax] : [0, 5];
@@ -1869,27 +2252,8 @@ export function renderChart24hTile(
 
   const maxT = Math.max(...validTemps);
   const minT = Math.min(...validTemps);
-  let tempDiff = Math.max(Math.ceil(maxT) - Math.floor(minT), rowCount);
-  tempDiff = Math.ceil(tempDiff / rowCount) * rowCount;
-  const tempAdj = Math.round((tempDiff - (maxT - minT)) / 2);
-  const maxTempAxis = Math.ceil(maxT + tempAdj);
-
-  let tempPath = '';
-  if (validTemps.length > 1) {
-    const colW = gw / (validTemps.length - 1);
-    for (let i = 0; i < validTemps.length; i++) {
-      const t = validTemps[i];
-      const prev = i > 0 ? validTemps[i - 1] : t;
-      const next = i < validTemps.length - 1 ? validTemps[i + 1] : t;
-      const t1 = t + prev / 6 - next / 6;
-      const px = gx + i * colW;
-      const py = gy + ((maxTempAxis - t) / tempDiff) * gh;
-      const x1 = gx + (i - 1 / 3) * colW;
-      const y1 = gy + ((maxTempAxis - t1) / tempDiff) * gh;
-      if (i === 0) tempPath += `M${px.toFixed(1)} ${py.toFixed(1)}`;
-      else tempPath += ` S${x1.toFixed(1)} ${y1.toFixed(1)},${px.toFixed(1)} ${py.toFixed(1)}`;
-    }
-  }
+  const { maxTempAxis, tempDiff, step } = computeTempAxisBounds(minT, maxT, rowCount);
+  const tempPath = buildMonotoneSplinePath(validTemps, gx, gy, gw, gh, maxTempAxis, tempDiff);
 
   // 3. Precipitation bars
   let barsSvg = '';
@@ -1944,7 +2308,7 @@ export function renderChart24hTile(
   let gridSvg = '';
   for (let i = 0; i <= rowCount; i++) {
     const y = Math.round(gy + i * rowH);
-    const tVal = Math.round(maxTempAxis - (tempDiff / rowCount) * i);
+    const tVal = maxTempAxis - step * i;
     const isBottom = i === rowCount;
     gridSvg += `<line x1="${gx}" y1="${y}" x2="${gx + gw}" y2="${y}" stroke="${ink}" stroke-width="1"${isBottom ? '' : ' stroke-dasharray="2,3"'} shape-rendering="crispEdges"/>`;
     const labelY = y + Math.round(effTempAxis.fontSize * 0.35);

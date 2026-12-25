@@ -17,6 +17,7 @@ import { renderWeatherIcon } from '../server/plugins/swiss-weather/icons.js';
 import swissWeatherPlugin from '../server/plugins/swiss-weather/index.js';
 import { SWISS_WEATHER_MOCK_SCENARIOS } from '../server/plugins/swiss-weather/mocks.js';
 import { mapMeteoSwissIconToArchetype } from '../server/plugins/swiss-weather/pixel-icons.js';
+import { computeTempAxisBounds } from '../server/plugins/swiss-weather/tiles.js';
 
 const TILE_TEST_RECTS = [
   { width: 380, height: 260 },
@@ -905,5 +906,270 @@ describe('Swiss Weather fine-grained tiles & multi-color rendering', () => {
     if (shrinkOut.kind === 'svg') {
       expect(shrinkOut.svg).not.toContain('…');
     }
+  });
+
+  it('computes tight integer Y-axis bounds that always contain the temperature range', () => {
+    expect(computeTempAxisBounds(6.4, 9.1, 4)).toEqual({
+      minTempAxis: 6,
+      maxTempAxis: 10,
+      tempDiff: 4,
+      step: 1,
+    });
+    expect(computeTempAxisBounds(6.9, 9.9, 4)).toEqual({
+      minTempAxis: 6,
+      maxTempAxis: 10,
+      tempDiff: 4,
+      step: 1,
+    });
+    expect(computeTempAxisBounds(6.1, 7.9, 4)).toEqual({
+      minTempAxis: 5,
+      maxTempAxis: 9,
+      tempDiff: 4,
+      step: 1,
+    });
+    expect(computeTempAxisBounds(5.2, 9.8, 4)).toEqual({
+      minTempAxis: 4,
+      maxTempAxis: 12,
+      tempDiff: 8,
+      step: 2,
+    });
+    expect(computeTempAxisBounds(7.0, 7.0, 4)).toEqual({
+      minTempAxis: 5,
+      maxTempAxis: 9,
+      tempDiff: 4,
+      step: 1,
+    });
+    expect(computeTempAxisBounds(-20.3, -14.7, 4)).toEqual({
+      minTempAxis: -21,
+      maxTempAxis: -13,
+      tempDiff: 8,
+      step: 2,
+    });
+    expect(computeTempAxisBounds(-4, 0, 4)).toEqual({
+      minTempAxis: -4,
+      maxTempAxis: 0,
+      tempDiff: 4,
+      step: 1,
+    });
+
+    // Sweep rowCount = 2, 3, 4 across fractional and integer ranges
+    for (const rowCount of [2, 3, 4]) {
+      for (const minT of [-15.7, -4.0, -0.2, 0, 6.1, 6.4, 12.8]) {
+        for (const span of [0, 0.3, 1.8, 2.7, 4.0, 5.5, 11.2]) {
+          const maxT = minT + span;
+          const { minTempAxis, maxTempAxis, tempDiff, step } = computeTempAxisBounds(minT, maxT, rowCount);
+          expect(minTempAxis).toBeLessThanOrEqual(minT);
+          expect(maxTempAxis).toBeGreaterThanOrEqual(maxT);
+          expect(Number.isInteger(step) && step >= 1).toBe(true);
+          expect(tempDiff).toBe(step * rowCount);
+          expect(maxTempAxis - minTempAxis).toBe(tempDiff);
+          for (let i = 0; i <= rowCount; i++) {
+            expect(Number.isInteger(maxTempAxis - step * i)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps chart-24h temperature axis and monotone spline strictly within grid boundaries', async () => {
+    const chartTile = swissWeatherPlugin.tiles.find((t) => t.id === 'chart-24h')!;
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS[0];
+    const fetched = await scenario.getData({ postalCode: '800100' }, { timezone: 'Europe/Zurich' });
+    const now = new Date('2026-12-25T14:10:00Z');
+
+    const extractGridAndPathYs = (svg: string) => {
+      const lineYs = [...svg.matchAll(/<line[^>]*y1="(-?\d+(?:\.\d+)?)"[^>]*y2="(-?\d+(?:\.\d+)?)"[^>]*>/g)]
+        .filter((m) => m[1] === m[2])
+        .map((m) => Number(m[1]));
+      expect(lineYs.length).toBeGreaterThanOrEqual(2);
+      const gridTop = Math.min(...lineYs);
+      const gridBottom = Math.max(...lineYs);
+
+      const pathMatches = [...svg.matchAll(/<path d="(M[^"]+)"[^>]*stroke-width="2\.4"/g)];
+      expect(pathMatches.length).toBe(1);
+      const dAttr = pathMatches[0][1];
+      const coords = [...dAttr.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)];
+      expect(coords.length).toBeGreaterThan(2);
+      const ys = coords.map((m) => Number(m[2]));
+      return { gridTop, gridBottom, ys };
+    };
+
+    // Screenshot repro: 6.4..9.1 should produce 6°..10° (not 7°..11°) and stay inside the chart
+    const reproData = structuredClone(fetched.data);
+    reproData.graph.temperatureMean1h = [
+      8.1, 8.3, 8.6, 7.6, 7.2, 7.4, 7.0, 6.7, 6.4, 6.6,
+      7.0, 7.6, 8.0, 8.7, 9.1, 8.9, 8.6, 8.3, 8.0, 7.6,
+      7.3, 7.0, 6.7, 6.5, 6.4,
+    ];
+    const reproOut = chartTile.render(
+      reproData,
+      { width: 380, height: 180, colorMode: 'bwr', background: 'white' },
+      { showRightPrecipAxis: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(reproOut.kind).toBe('svg');
+    if (reproOut.kind === 'svg') {
+      for (const lbl of ['6°', '7°', '8°', '9°', '10°']) {
+        expect(reproOut.svg).toContain(`>${lbl}<`);
+      }
+      expect(reproOut.svg).not.toContain('>11°<');
+      const { gridTop, gridBottom, ys } = extractGridAndPathYs(reproOut.svg);
+      for (const y of ys) {
+        expect(y).toBeGreaterThanOrEqual(gridTop - 0.1);
+        expect(y).toBeLessThanOrEqual(gridBottom + 0.1);
+      }
+    }
+
+    // Sharp flat-trough / flat-peak overshoot case: [10, 6, 6, 10, ...]
+    const overshootData = structuredClone(fetched.data);
+    overshootData.graph.temperatureMean1h = Array.from({ length: 25 }, (_, i) => {
+      const m = i % 4;
+      return m === 1 || m === 2 ? 6 : 10;
+    });
+    const overshootOut = chartTile.render(
+      overshootData,
+      { width: 380, height: 180, colorMode: 'bwr', background: 'white' },
+      { showRightPrecipAxis: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(overshootOut.kind).toBe('svg');
+    if (overshootOut.kind === 'svg') {
+      for (const lbl of ['6°', '7°', '8°', '9°', '10°']) {
+        expect(overshootOut.svg).toContain(`>${lbl}<`);
+      }
+      const { gridTop, gridBottom, ys } = extractGridAndPathYs(overshootOut.svg);
+      for (const y of ys) {
+        expect(y).toBeGreaterThanOrEqual(gridTop - 0.1);
+        expect(y).toBeLessThanOrEqual(gridBottom + 0.1);
+      }
+    }
+  });
+
+  it('supports layoutMode="horizontal-stacked" on current-today with 3 rows (current, range, rain+alerts)', async () => {
+    const currTile = swissWeatherPlugin.tiles.find((t) => t.id === 'current-today')!;
+    const layoutField = currTile.configSchema.find((f) => f.key === 'layoutMode');
+    expect(layoutField?.type).toBe('select');
+    if (layoutField?.type === 'select') {
+      expect(layoutField.options.some((o) => o.value === 'horizontal-stacked')).toBe(true);
+    }
+
+    const scenario = SWISS_WEATHER_MOCK_SCENARIOS.find((s) => s.id === 'extreme-cold')!;
+    const fetched = await scenario.getData({ postalCode: '800100' }, { timezone: 'Europe/Zurich' });
+    const data = structuredClone(fetched.data);
+    data.currentWeather.temperature = -18.5;
+    data.forecast[0].temperatureMin = -20;
+    data.forecast[0].temperatureMax = -15;
+    data.forecast[0].precipitation = 18.4;
+    data.warnings = [{ warnLevel: 3, warnType: 1 }, { warnLevel: 2, warnType: 2 }];
+    const now = new Date('2026-12-25T14:26:00Z');
+
+    const hStacked = currTile.computeContentHash!(
+      data,
+      { layoutMode: 'horizontal-stacked', showCurrentTemp: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    const hHoriz = currTile.computeContentHash!(
+      data,
+      { layoutMode: 'horizontal', showCurrentTemp: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    const hVert = currTile.computeContentHash!(
+      data,
+      { layoutMode: 'vertical', showCurrentTemp: true },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(hStacked).not.toBe(hHoriz);
+    expect(hStacked).not.toBe(hVert);
+
+    const out = currTile.render(
+      data,
+      { width: 380, height: 125, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'horizontal-stacked',
+        showCurrentTemp: true,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(out.kind).toBe('svg');
+    if (out.kind === 'svg') {
+      expect(out.svg).toContain('-18.5°');
+      expect(out.svg).toContain('-20°');
+      expect(out.svg).toContain('-15°');
+      expect(out.svg).toContain('18.4mm');
+      expect(out.svg).toContain('×2');
+      expect(out.svg).not.toContain('…');
+    }
+    const iconBox = out.hitBoxes!.find((h) => h.fieldKey === 'iconSize')!;
+    const currBox = out.hitBoxes!.find((h) => h.fieldKey === 'currentTempFont')!;
+    const rangeBox = out.hitBoxes!.find((h) => h.fieldKey === 'minMaxFont')!;
+    const rainBox = out.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    const warnBox = out.hitBoxes!.find((h) => h.fieldKey === 'warningFont')!;
+    expect(iconBox.x + iconBox.width).toBeLessThan(currBox.x);
+    expect(currBox.y + currBox.height).toBeLessThanOrEqual(rangeBox.y + 1);
+    expect(rangeBox.y + rangeBox.height).toBeLessThanOrEqual(rainBox.y + 1);
+    expect(Math.abs(rainBox.y - warnBox.y)).toBeLessThanOrEqual(4);
+    expect(
+      rainBox.x + rainBox.width <= warnBox.x || warnBox.x + warnBox.width <= rainBox.x
+    ).toBe(true);
+
+    // iconAlign='right' puts all 3 rows to the left of the icon
+    const rightIconOut = currTile.render(
+      data,
+      { width: 380, height: 125, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'horizontal-stacked',
+        iconAlign: 'right',
+        showCurrentTemp: true,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    const rIcon = rightIconOut.hitBoxes!.find((h) => h.fieldKey === 'iconSize')!;
+    const rCurr = rightIconOut.hitBoxes!.find((h) => h.fieldKey === 'currentTempFont')!;
+    expect(rCurr.x + rCurr.width).toBeLessThanOrEqual(rIcon.x);
+
+    // showIcon=false omits icon hitbox and spans full inner width
+    const noIconOut = currTile.render(
+      data,
+      { width: 380, height: 125, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'horizontal-stacked',
+        showIcon: false,
+        showCurrentTemp: true,
+        showMinMax: true,
+        showPrecipitation: true,
+        showWarning: true,
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(noIconOut.hitBoxes?.some((h) => h.fieldKey === 'iconSize')).toBe(false);
+    const nCurr = noIconOut.hitBoxes!.find((h) => h.fieldKey === 'currentTempFont')!;
+    expect(nCurr.x).toBe(6);
+    expect(nCurr.width).toBe(380 - 12);
+
+    // Subset with showMinMax=false stacks current temp cleanly above inline rain + alerts
+    const noRangeOut = currTile.render(
+      data,
+      { width: 380, height: 125, colorMode: 'bwr', background: 'white' },
+      {
+        layoutMode: 'horizontal-stacked',
+        showCurrentTemp: true,
+        showMinMax: false,
+        showPrecipitation: true,
+        showWarning: true,
+      },
+      { now, timezone: 'Europe/Zurich' }
+    );
+    expect(noRangeOut.hitBoxes?.some((h) => h.fieldKey === 'minMaxFont')).toBe(false);
+    const nrCurr = noRangeOut.hitBoxes!.find((h) => h.fieldKey === 'currentTempFont')!;
+    const nrRain = noRangeOut.hitBoxes!.find((h) => h.fieldKey === 'rainFont')!;
+    const nrWarn = noRangeOut.hitBoxes!.find((h) => h.fieldKey === 'warningFont')!;
+    expect(nrCurr.y + nrCurr.height).toBeLessThanOrEqual(nrRain.y + 1);
+    expect(Math.abs(nrRain.y - nrWarn.y)).toBeLessThanOrEqual(4);
   });
 });

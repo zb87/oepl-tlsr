@@ -135,6 +135,7 @@ const swissWeatherPlugin: EpaperPlugin<SwissWeatherConfig, SwissWeatherData> = {
           options: [
             { value: 'auto', label: 'Auto (By Aspect Ratio)' },
             { value: 'horizontal', label: 'Horizontal (Side-by-Side)' },
+            { value: 'horizontal-stacked', label: 'Horizontal (Stacked Rows)' },
             { value: 'vertical', label: 'Vertical (Stacked)' },
           ],
         },
