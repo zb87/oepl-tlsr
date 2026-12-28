@@ -316,4 +316,41 @@ END:VCALENDAR]]></C:calendar-data></D:prop></D:propstat>
     expect(yTop).toBeLessThan(yCenter);
     expect(yCenter).toBeLessThan(yBottom);
   }, 20_000);
+
+  it('formats completed and upcoming task dates consistently in zh-CN and compact modes', async () => {
+    const sampleData = {
+      listName: '待办事项',
+      items: [
+        { id: 't1', title: '买回国机票', completed: false, dueDate: '2027-01-01' },
+        { id: 't2', title: '年度报税', completed: true, dueDate: '2026-12-27' },
+      ],
+    };
+    const ctx = { now: new Date('2026-12-28T01:00:00Z'), timezone: 'Europe/Zurich' };
+    const cfg = { groupBy: 'due', showCompleted: true, locale: 'zh-CN' };
+
+    const wide = await tile.render(
+      sampleData,
+      { width: 240, height: 220, colorMode: 'bwr', background: 'white' },
+      cfg,
+      ctx
+    );
+    expect(wide.kind).toBe('svg');
+    if (wide.kind === 'svg') {
+      expect(wide.svg).toContain('>1月1日<');
+      expect(wide.svg).toContain('>12月27日<');
+      expect(wide.svg).not.toContain('>12/27<');
+    }
+
+    const compact = await tile.render(
+      sampleData,
+      { width: 170, height: 220, colorMode: 'bwr', background: 'white' },
+      cfg,
+      ctx
+    );
+    expect(compact.kind).toBe('svg');
+    if (compact.kind === 'svg') {
+      expect(compact.svg).toContain('>1/1<');
+      expect(compact.svg).toContain('>12/27<');
+    }
+  });
 });

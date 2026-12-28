@@ -203,6 +203,25 @@ function classifyAndSortTasks(
   return { visible: prepared, openCount, overdueCount };
 }
 
+function formatCalendarDate(
+  dueParsed: CalendarDateParts,
+  copy: TasksCopy,
+  locale: TasksLocale,
+  compact: boolean
+): string {
+  if (compact) {
+    return `${dueParsed.month}/${dueParsed.day}`;
+  }
+  if (locale === 'zh-CN') {
+    return `${dueParsed.month}月${dueParsed.day}日`;
+  }
+  const mon = copy.monthsShort[dueParsed.month - 1] ?? String(dueParsed.month);
+  if (locale === 'de') {
+    return `${dueParsed.day}. ${mon}`;
+  }
+  return `${mon} ${dueParsed.day}`;
+}
+
 function formatDueBadge(
   task: PreparedTask,
   copy: TasksCopy,
@@ -212,7 +231,7 @@ function formatDueBadge(
   if (!task.dueParsed || task.dueDelta === null) return null;
   if (task.item.completed) {
     return {
-      text: `${task.dueParsed.month}/${task.dueParsed.day}`,
+      text: formatCalendarDate(task.dueParsed, copy, locale, compact),
       kind: 'upcoming',
     };
   }
@@ -231,17 +250,10 @@ function formatDueBadge(
   if (task.dueDelta === 1 && !compact) {
     return { text: copy.tomorrow, kind: 'upcoming' };
   }
-  if (compact) {
-    return { text: `${task.dueParsed.month}/${task.dueParsed.day}`, kind: 'upcoming' };
-  }
-  if (locale === 'zh-CN') {
-    return { text: `${task.dueParsed.month}月${task.dueParsed.day}日`, kind: 'upcoming' };
-  }
-  const mon = copy.monthsShort[task.dueParsed.month - 1] ?? String(task.dueParsed.month);
-  if (locale === 'de') {
-    return { text: `${task.dueParsed.day}. ${mon}`, kind: 'upcoming' };
-  }
-  return { text: `${mon} ${task.dueParsed.day}`, kind: 'upcoming' };
+  return {
+    text: formatCalendarDate(task.dueParsed, copy, locale, compact),
+    kind: 'upcoming',
+  };
 }
 
 type RenderEntry =
