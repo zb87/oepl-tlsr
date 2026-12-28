@@ -15,6 +15,16 @@
 #define RF_RX_RING_SLOTS    8
 #define LOGIC_CH_TO_PHYS(c) ((signed char)(((c) - 10) * 5))
 
+// Pre-TX CCA Mode 3 (Carrier Sense OR Energy Detection).
+// 4 x 128 us = 512 us (exact multiple of 802.15.4 8-symbol CCA period) bridges
+// the ~340-440 us inter-frame + preamble/SFD blind gap on weak (< -75 dBm) AP bursts.
+// -75 dBm ED avoids Wi-Fi noise floor false-busy on ch 11/15/20/25/26, while
+// is_rf_receiving_pkt() / s_rx_irq_count catch active 802.15.4 frames down to ~-95 dBm.
+// Cold-RX wakeups landing mid-payload on a weak (-79 dBm) frame rely on the next frame boundary.
+#define RF_CCA_SUBWINDOWS          4U
+#define RF_CCA_SUBWINDOW_US        128U
+#define RF_CCA_RSSI_THRESHOLD_DBM  (-75)
+
 struct rx_pkt_slot {
     uint8_t len;
     int8_t  rssi;
@@ -30,10 +40,13 @@ static volatile uint8_t s_rx_head = 0;
 static volatile uint8_t s_rx_tail = 0;
 
 static volatile bool s_tx_busy = false;
-static uint8_t s_cur_channel = OEPL_DEFAULT_CHANNEL;
+static volatile uint8_t s_cur_channel = OEPL_DEFAULT_CHANNEL;
 static int8_t s_cur_tx_power = OEPL_NORMAL_TX_DBM;
 static bool s_radio_active = false;
-static bool s_radio_in_rx = false;
+static volatile bool s_radio_in_rx = false;
+static volatile bool s_rx_settled = false;
+static volatile uint32_t s_rx_enter_tick = 0;
+static volatile uint32_t s_rx_irq_count = 0;
 
 RAM static uint8_t s_xtal_cap = 0xFF;
 RAM static bool s_xtal_cap_loaded = false;
@@ -63,11 +76,14 @@ static uint8_t rssi_to_lqi(int8_t rssi) {
     return (uint8_t)((255 * (ed + 99)) / 84);
 }
 
-static void apply_xtal_cap_safe(void) {
+static void preload_xtal_cap(void) {
     if (!s_xtal_cap_loaded) {
         flash_read(FLASH_XTAL_CAP_ADDR, 1, &s_xtal_cap);
         s_xtal_cap_loaded = true;
     }
+}
+
+static void apply_xtal_cap_safe(void) {
     // Endor-0420 stock firmware overwrote 0x77000 with 0x00; skip both 0xFF and 0x00
     if (s_xtal_cap != 0xFF && s_xtal_cap != 0x00) {
         uint8_t cap = s_xtal_cap & 0x3F;
@@ -76,11 +92,17 @@ static void apply_xtal_cap_safe(void) {
 }
 
 void radio_hw_init(uint8_t channel, int8_t tx_power_dbm) {
+    // Preload XTAL trim from flash before disabling IRQs
+    preload_xtal_cap();
+
+    unsigned char r = irq_disable();
     s_rx_head = 0;
     s_rx_tail = 0;
     s_tx_busy = false;
     s_cur_channel = channel;
     s_cur_tx_power = tx_power_dbm;
+    s_radio_in_rx = false;
+    s_rx_settled = false;
 
     reg_clk_en1 |= (FLD_CLK1_ZB_EN | FLD_CLK1_DMA_EN);
 
@@ -96,12 +118,13 @@ void radio_hw_init(uint8_t channel, int8_t tx_power_dbm) {
 
     dma_irq_disable(FLD_DMA_CHN_RF_RX | FLD_DMA_CHN_RF_TX);
     rf_irq_disable(FLD_RF_IRQ_ALL);
+    rf_irq_clr_src(FLD_RF_IRQ_ALL);
     rf_irq_enable(FLD_RF_IRQ_RX | FLD_RF_IRQ_TX);
     irq_set_mask(FLD_IRQ_ZB_RT_EN);
 
     rf_trx_state_set(RF_MODE_OFF, LOGIC_CH_TO_PHYS(s_cur_channel));
     s_radio_active = true;
-    s_radio_in_rx = false;
+    irq_restore(r);
 }
 
 void radio_hw_sleep(void) {
@@ -115,6 +138,7 @@ void radio_hw_sleep(void) {
     rf_trx_state_set(RF_MODE_OFF, LOGIC_CH_TO_PHYS(s_cur_channel));
     s_tx_busy = false;
     s_radio_in_rx = false;
+    s_rx_settled = false;
     s_radio_active = false;
     irq_restore(r);
 }
@@ -125,8 +149,12 @@ void radio_hw_suspend_pause(void) {
     }
     unsigned char r = irq_disable();
     RFDMA_RX_DISABLE;
+    rf_irq_disable(FLD_RF_IRQ_ALL);
+    irq_clr_mask(FLD_IRQ_ZB_RT_EN);
+    rf_irq_clr_src(FLD_RF_IRQ_ALL);
     rf_trx_state_set(RF_MODE_OFF, LOGIC_CH_TO_PHYS(s_cur_channel));
     s_radio_in_rx = false;
+    s_rx_settled = false;
     irq_restore(r);
 }
 
@@ -139,18 +167,31 @@ void radio_hw_suspend_resume_rx(void) {
     unsigned char r = irq_disable();
     s_rf_rx_dma[0] = 0;
     s_rf_rx_dma[4] = 0;
+    rf_rx_finish_clear_flag();
     RFDMA_RX_ENABLE;
     rf_trx_state_set(RF_MODE_RX, LOGIC_CH_TO_PHYS(s_cur_channel));
     s_radio_in_rx = true;
+    s_rx_settled = false;
+    s_rx_enter_tick = (uint32_t)clock_time();
     irq_restore(r);
     sleep_us(130);
+    s_rx_settled = true;
 }
 
 void radio_hw_set_channel(uint8_t channel) {
-    s_cur_channel = channel;
     unsigned char r = irq_disable();
+    if (channel == s_cur_channel) {
+        irq_restore(r);
+        return;
+    }
+    s_cur_channel = channel;
+    s_rx_settled = false;
     if (s_radio_active && s_radio_in_rx && !s_tx_busy) {
+        s_rf_rx_dma[0] = 0;
+        s_rf_rx_dma[4] = 0;
+        rf_rx_finish_clear_flag();
         rf_trx_state_set(RF_MODE_RX, LOGIC_CH_TO_PHYS(s_cur_channel));
+        s_rx_enter_tick = (uint32_t)clock_time();
     }
     irq_restore(r);
 }
@@ -233,6 +274,7 @@ bool radio_hw_tx_start(const uint8_t *mpdu, uint8_t mpdu_len) {
     unsigned char r = irq_disable();
     s_tx_busy = true;
     s_radio_in_rx = false;
+    s_rx_settled = false;
     s_rf_rx_dma[0] = 0;
     s_rf_rx_dma[4] = 0;
     RFDMA_RX_ENABLE;
@@ -243,6 +285,59 @@ bool radio_hw_tx_start(const uint8_t *mpdu, uint8_t mpdu_len) {
     rf_tx_pkt(s_rf_tx_dma);
     irq_restore(r);
 
+    return true;
+}
+
+bool radio_hw_cca_clear(void) {
+    unsigned char r = irq_disable();
+    if (!s_radio_active || s_tx_busy) {
+        irq_restore(r);
+        return false;
+    }
+    if (!s_radio_in_rx) {
+        s_rf_rx_dma[0] = 0;
+        s_rf_rx_dma[4] = 0;
+        rf_rx_finish_clear_flag();
+        RFDMA_RX_ENABLE;
+        rf_trx_state_set(RF_MODE_RX, LOGIC_CH_TO_PHYS(s_cur_channel));
+        s_radio_in_rx = true;
+        s_rx_settled = false;
+        s_rx_enter_tick = (uint32_t)clock_time();
+        irq_restore(r);
+        sleep_us(130);
+        s_rx_settled = true;
+    } else if (!s_rx_settled) {
+        // Already in RF_MODE_RX on s_cur_channel: do not reset DMA/baseband or abort in-flight RX.
+        uint32_t enter_tick = s_rx_enter_tick;
+        irq_restore(r);
+        uint32_t guard_t0 = (uint32_t)clock_time();
+        while (!clock_time_exceed(enter_tick, 130U) && !clock_time_exceed(guard_t0, 130U)) {
+        }
+        s_rx_settled = true;
+    } else {
+        irq_restore(r);
+    }
+
+    uint32_t rx_irq_before = s_rx_irq_count;
+    for (uint8_t w = 0; w < RF_CCA_SUBWINDOWS; w++) {
+        uint32_t t0 = (uint32_t)clock_time();
+        int32_t rssi_sum = 0;
+        int32_t samples = 0;
+        while (!clock_time_exceed(t0, RF_CCA_SUBWINDOW_US)) {
+            if (is_rf_receiving_pkt() || s_rx_irq_count != rx_irq_before) {
+                return false;
+            }
+            rssi_sum += (int32_t)rf_rssi_get_154();
+            samples++;
+        }
+        if (samples > 0 && rssi_sum > ((int32_t)RF_CCA_RSSI_THRESHOLD_DBM * samples)) {
+            return false;
+        }
+    }
+
+    if (is_rf_receiving_pkt() || s_rx_irq_count != rx_irq_before) {
+        return false;
+    }
     return true;
 }
 
@@ -266,10 +361,13 @@ _attribute_ram_code_ void radio_hw_tx_irq(void) {
     rf_tx_finish_clear_flag();
     s_tx_busy = false;
     s_radio_in_rx = true;
+    s_rx_settled = false;
     rf_trx_state_set(RF_MODE_RX, LOGIC_CH_TO_PHYS(s_cur_channel));
+    s_rx_enter_tick = (uint32_t)clock_time();
 }
 
 _attribute_ram_code_ void radio_hw_rx_irq(void) {
+    s_rx_irq_count++;
     if (is_rf_receiving_pkt()) {
         return;
     }

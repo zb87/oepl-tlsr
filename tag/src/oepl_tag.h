@@ -22,6 +22,19 @@ extern "C" {
 #define OEPL_SCAN_BACKOFF_STEPS        3UL
 #define OEPL_SCAN_BACKOFF_MAX_SEC      1800UL
 
+// Pre-TX Clear Channel Assessment (CCA) & randomized backoff profiles
+#define OEPL_CCA_ASYNC_MAX_BACKOFFS    4U
+#define OEPL_CCA_ASYNC_MIN_MS          50UL
+#define OEPL_CCA_ASYNC_MAX_MS          150UL
+
+#define OEPL_CCA_SCAN_MAX_BACKOFFS     2U
+#define OEPL_CCA_SCAN_MIN_MS           40UL
+#define OEPL_CCA_SCAN_MAX_MS           120UL
+
+#define OEPL_CCA_SYNC_MAX_BACKOFFS     2U
+#define OEPL_CCA_SYNC_MIN_MS           2UL
+#define OEPL_CCA_SYNC_MAX_MS           4UL
+
 typedef enum {
     OEPL_STAGE_IMAGE = 0,
     OEPL_STAGE_OTA   = 1,
@@ -36,6 +49,7 @@ typedef struct {
     uint8_t  (*rf_rx)(uint8_t *mpdu_out, uint8_t max_len, int8_t *rssi_out, uint8_t *lqi_out);
     void     (*rf_sleep)(void);
     void     (*rf_wake)(void);
+    bool     (*rf_cca_clear)(void);
 
     // Time & sleep HAL
     uint32_t (*millis)(void);
@@ -81,9 +95,12 @@ typedef struct {
     uint32_t offline_sec;          // Cumulative timed retry seconds since first missed check-in
     uint32_t pending_offline_sec;  // Retry sleep scheduled on previous linked miss (credited on next TIMED wakeup)
     uint32_t scan_misses;          // Consecutive failed cycles in AP scanning mode
+    uint32_t prng_state;           // Per-tag xorshift32 PRNG state for CCA backoff jitter
+    uint32_t cca_backoffs;         // Cumulative CCA busy backoffs since cold boot
     uint64_t current_ver;
     uint64_t tx_ok_mask;     // Sliding bitmask of last <=64 ACK-required TX attempts (bit 0 = newest)
     uint16_t sw_version;
+    uint16_t cca_forced_tx;  // Cumulative TX attempts forced after exhausting CCA max_backoffs
     uint8_t  tx_sample_cnt;  // Number of valid samples in tx_ok_mask (0..64)
     uint8_t  channel;
     bool     ap_linked;

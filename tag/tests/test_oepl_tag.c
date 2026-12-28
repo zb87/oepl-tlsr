@@ -43,6 +43,17 @@ static int      s_part_tx_counter = 0;
 static int      s_drop_next_t2a_pkts = 0;
 static bool     s_drop_avail_data_req = false;
 
+// CCA mock state
+#define MAX_DELAY_HIST 64
+static int      s_cca_busy_remaining = 0;
+static bool     s_cca_always_busy = false;
+static int      s_cca_calls = 0;
+static bool     s_cca_inject_stale_rx = false;
+static uint32_t s_delay_hist[MAX_DELAY_HIST];
+static int      s_delay_hist_len = 0;
+static int      s_flush_ret_calls = 0;
+static bool     s_flush_ret_rf_asleep = false;
+
 uint32_t g_radio_rx_frames = 0;
 uint32_t g_radio_tx_frames = 0;
 
@@ -302,6 +313,50 @@ static bool tag_rf_tx_busy(void) { return false; }
 static void tag_rf_sleep(void) { s_rf_asleep = true; s_rf_sleep_calls++; }
 static void tag_rf_wake(void) { s_rf_asleep = false; s_rf_wake_calls++; }
 
+static void inject_stale_foreign_frame(void) {
+    uint8_t foreign[sizeof(struct oepl_mac_frame_normal) + 1];
+    memset(foreign, 0, sizeof(foreign));
+    struct oepl_mac_frame_normal *hdr = (struct oepl_mac_frame_normal *)foreign;
+    hdr->fcs.frameType = OEPL_FRAME_TYPE_DATA;
+    hdr->fcs.panIdCompressed = 1;
+    hdr->fcs.destAddrType = OEPL_ADDR_MODE_LONG;
+    hdr->fcs.srcAddrType = OEPL_ADDR_MODE_LONG;
+    hdr->pan = OEPL_PROTO_PAN_ID;
+    memset(hdr->dst, 0xEE, 8);
+    memset(hdr->src, 0xDD, 8);
+    foreign[sizeof(struct oepl_mac_frame_normal)] = PKT_PONG;
+    int next = (s_a2t_head + 1) % AIR_QUEUE_CAP;
+    if (next != s_a2t_tail) {
+        s_ap_to_tag[s_a2t_head].channel = s_tag_channel;
+        s_ap_to_tag[s_a2t_head].len = (uint8_t)sizeof(foreign);
+        memcpy(s_ap_to_tag[s_a2t_head].data, foreign, sizeof(foreign));
+        s_a2t_head = next;
+    }
+}
+
+static bool tag_rf_cca_clear(void) {
+    assert(!s_rf_asleep);
+    s_cca_calls++;
+    if (s_cca_inject_stale_rx) {
+        inject_stale_foreign_frame();
+    }
+    if (s_cca_always_busy) {
+        return false;
+    }
+    if (s_cca_busy_remaining > 0) {
+        s_cca_busy_remaining--;
+        return false;
+    }
+    return true;
+}
+
+static void tag_on_flush_return_check_awake(void *ctx, const void *hal) {
+    (void)ctx;
+    (void)hal;
+    s_flush_ret_calls++;
+    s_flush_ret_rf_asleep = s_rf_asleep;
+}
+
 static bool tag_rf_tx(const uint8_t *mpdu, uint8_t len) {
     assert(!s_rf_asleep);
     if (s_drop_avail_data_req && len > sizeof(struct oepl_mac_frame_bcast) &&
@@ -343,9 +398,14 @@ static uint8_t tag_rf_rx(uint8_t *mpdu_out, uint8_t max_len, int8_t *rssi_out, u
 
 static uint32_t tag_millis(void) { return s_now_ms; }
 static void tag_delay_ms(uint32_t ms) {
-    uint32_t end = s_now_ms + ms;
-    while (s_now_ms < end) {
-        s_now_ms += 5;
+    if (s_delay_hist_len < MAX_DELAY_HIST) {
+        s_delay_hist[s_delay_hist_len++] = ms;
+    }
+    uint32_t rem = ms;
+    while (rem > 0U) {
+        uint32_t step = (rem > 5U) ? 5U : rem;
+        s_now_ms += step;
+        rem -= step;
         pump_air();
     }
 }
@@ -450,6 +510,13 @@ static void reset_sim(uint8_t ap_ch) {
     s_rf_asleep = false;
     s_rf_sleep_calls = 0;
     s_rf_wake_calls = 0;
+    s_cca_busy_remaining = 0;
+    s_cca_always_busy = false;
+    s_cca_calls = 0;
+    s_cca_inject_stale_rx = false;
+    s_delay_hist_len = 0;
+    s_flush_ret_calls = 0;
+    s_flush_ret_rf_asleep = false;
 
     static const uint8_t ap_mac[8] = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
     oepl_mac_init(ap_mac, ap_ch, 10);
@@ -467,6 +534,7 @@ static oepl_tag_hal_t make_hal(void) {
         .rf_rx = tag_rf_rx,
         .rf_sleep = tag_rf_sleep,
         .rf_wake = tag_rf_wake,
+        .rf_cca_clear = tag_rf_cca_clear,
         .millis = tag_millis,
         .delay_ms = tag_delay_ms,
         .watchdog_clear = tag_wd_clear,
@@ -2489,6 +2557,261 @@ static void test_selective_g5_m3na_uc8151(void) {
     printf("PASS: test_selective_g5_m3na_uc8151 (8000B -> %luB)\n", (unsigned long)total_sz);
 }
 
+// ---------------------------------------------------------------------------
+// CCA & Randomized Backoff Tests
+// ---------------------------------------------------------------------------
+
+static void test_cca_idle_checkin(void) {
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    oepl_tag_hal_t hal = make_hal();
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_cca_calls == 1);
+    assert(s_delay_hist_len == 0);
+    assert(ctx.cca_backoffs == 0);
+    assert(ctx.cca_forced_tx == 0);
+    assert(s_tag_tx_power == 3);
+    assert(oepl_tag_tx_success_pct(&ctx) == 100);
+    printf("PASS: test_cca_idle_checkin\n");
+}
+
+static void test_cca_busy_backoff_and_recover(void) {
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    oepl_tag_hal_t hal = make_hal();
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    s_cca_busy_remaining = 2;
+    s_cca_inject_stale_rx = true;
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_cca_calls == 3);
+    assert(s_delay_hist_len == 2);
+    for (int i = 0; i < 2; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_ASYNC_MIN_MS && s_delay_hist[i] <= OEPL_CCA_ASYNC_MAX_MS);
+    }
+    assert(ctx.cca_backoffs == 2);
+    assert(ctx.cca_forced_tx == 0);
+    // Backoff must NOT escalate TX power or record TX failure
+    assert(s_tag_tx_power == 3);
+    assert(s_tag_tx_power_hist_len == 1 && s_tag_tx_power_history[0] == 3);
+    assert(oepl_tag_tx_success_pct(&ctx) == 100);
+    // Stale RX frames injected during CCA must have been drained before TX
+    assert(s_a2t_head == s_a2t_tail);
+    printf("PASS: test_cca_busy_backoff_and_recover\n");
+}
+
+static void test_cca_persistent_busy_forces_tx(void) {
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    oepl_tag_hal_t hal = make_hal();
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    s_cca_always_busy = true;
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_cca_calls == (int)(OEPL_CCA_ASYNC_MAX_BACKOFFS + 1U));
+    assert(s_delay_hist_len == (int)OEPL_CCA_ASYNC_MAX_BACKOFFS);
+    for (int i = 0; i < s_delay_hist_len; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_ASYNC_MIN_MS && s_delay_hist[i] <= OEPL_CCA_ASYNC_MAX_MS);
+    }
+    assert(ctx.cca_backoffs == OEPL_CCA_ASYNC_MAX_BACKOFFS);
+    assert(ctx.cca_forced_tx == 1);
+    assert(s_tag_tx_power == 3);
+    assert(oepl_tag_tx_success_pct(&ctx) == 100);
+    printf("PASS: test_cca_persistent_busy_forces_tx\n");
+}
+
+static void test_cca_prng_mac_divergence_and_zero_guard(void) {
+    // Close homelab MACs: 6E0155E442F979C5 vs 6E0155E442091FC5 (little-endian)
+    const uint8_t mac_a[8] = {0xC5, 0x79, 0xF9, 0x42, 0xE4, 0x55, 0x01, 0x6E};
+    const uint8_t mac_b[8] = {0xC5, 0x1F, 0x09, 0x42, 0xE4, 0x55, 0x01, 0x6E};
+    const uint8_t ap_mac[8] = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    oepl_tag_hal_t hal = make_hal();
+
+    uint32_t seq_a[4], seq_b[4];
+    oepl_tag_ctx_t ctx_a, ctx_b;
+
+    reset_sim(27);
+    s_now_ms = 5000;
+    s_cca_always_busy = true;
+    oepl_tag_init(&ctx_a, mac_a, 0x56, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    assert(ctx_a.prng_state != 0UL);
+    oepl_tag_run_cycle(&ctx_a, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(s_delay_hist_len == 4);
+    memcpy(seq_a, s_delay_hist, sizeof(seq_a));
+
+    reset_sim(27);
+    s_now_ms = 5000;
+    s_cca_always_busy = true;
+    oepl_tag_init(&ctx_b, mac_b, 0x56, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    assert(ctx_b.prng_state != 0UL);
+    assert(ctx_b.prng_state != ctx_a.prng_state);
+    oepl_tag_run_cycle(&ctx_b, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(s_delay_hist_len == 4);
+    memcpy(seq_b, s_delay_hist, sizeof(seq_b));
+
+    bool differs = false;
+    for (int i = 0; i < 4; i++) {
+        if (seq_a[i] != seq_b[i]) differs = true;
+    }
+    assert(differs);
+
+    // Zero-state guard: force prng_state = 0 and millis = 0, verify recovery & varying delays
+    reset_sim(27);
+    s_now_ms = 0;
+    s_last_hb_ms = 0;
+    s_cca_always_busy = true;
+    oepl_tag_init(&ctx_a, mac_a, 0x56, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    ctx_a.prng_state = 0UL;
+    oepl_tag_run_cycle(&ctx_a, &hal, WAKEUP_REASON_TIMED, block_buf);
+    assert(ctx_a.prng_state != 0UL);
+    assert(s_delay_hist_len == 4);
+    bool varies = false;
+    for (int i = 1; i < 4; i++) {
+        if (s_delay_hist[i] != s_delay_hist[0]) varies = true;
+    }
+    assert(varies);
+    printf("PASS: test_cca_prng_mac_divergence_and_zero_guard\n");
+}
+
+static bool tag_stage_begin_fail(uint64_t ver, uint32_t size, uint8_t datatype, uint8_t lut) {
+    (void)ver; (void)size; (void)datatype; (void)lut;
+    assert(s_rf_asleep);
+    return false;
+}
+
+static void test_cca_profiles_scan_sync_return_and_fail_flush(void) {
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_hal_t hal = make_hal();
+    oepl_tag_ctx_t ctx;
+
+    // 1. Scan profile: persistent busy across 6 channels (no AP on channel 11/etc. if AP on 27? set AP ch=27, busy forces PING on 27 after 2 backoffs)
+    reset_sim(27);
+    s_cca_always_busy = true;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 0, NULL, 0ULL);
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    // First 2 delays are Scan profile [40, 120]; next 4 are Async check-in [50, 150]
+    assert(s_delay_hist_len == 6);
+    for (int i = 0; i < 2; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_SCAN_MIN_MS && s_delay_hist[i] <= OEPL_CCA_SCAN_MAX_MS);
+    }
+    for (int i = 2; i < 6; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_ASYNC_MIN_MS && s_delay_hist[i] <= OEPL_CCA_ASYNC_MAX_MS);
+    }
+    assert(ctx.cca_forced_tx == 2);
+
+    // 2. Return data (Async profile): 1 busy backoff in [50, 150]
+    reset_sim(27);
+    s_ap_tag_ret_cnt = 0;
+    s_cca_busy_remaining = 1;
+    s_cca_inject_stale_rx = true;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    const uint8_t payload[] = "hello-cca";
+    assert(oepl_tag_send_return_data(&ctx, &hal, 0x1234ULL, TAG_RET_DEBUG_RESP, payload, sizeof(payload) - 1));
+    assert(s_delay_hist_len == 1);
+    assert(s_delay_hist[0] >= OEPL_CCA_ASYNC_MIN_MS && s_delay_hist[0] <= OEPL_CCA_ASYNC_MAX_MS);
+    assert(s_ap_tag_ret_cnt == 1);
+
+    // 3. Sync profile (download_one_block + send_xfer_complete): delays strictly in [2, 4] + stale RX drain
+    reset_sim(27);
+    static uint8_t img[512];
+    for (size_t i = 0; i < sizeof(img); i++) img[i] = (uint8_t)(i * 13U);
+    s_ap_pending_payload = img;
+    s_ap_pending_size = sizeof(img);
+    s_ap_pending_ver = 0xCAFE0001ULL;
+    struct v2SetPending sp;
+    memset(&sp, 0, sizeof(sp));
+    memcpy(sp.mac, tag_mac, 8);
+    sp.dataVer = s_ap_pending_ver;
+    sp.dataSize = sizeof(img);
+    sp.dataType = DATATYPE_IMG_RAW_1BPP;
+    sp.dataTypeArg = 0;
+    sp.ttlMin = 10;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+
+    // Busy for check-in (0), then test Sync path by setting s_cca_busy_remaining right on block/xfer:
+    // Actually trigger busy=2 on check-in + verify normal flow, then test download_one_block+xfer_complete directly via persistent busy=0?
+    // Better: make s_cca_always_busy=true during image download so EVERY Sync call backs off 2x in [2, 4] ms!
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    s_cca_always_busy = true;
+    s_cca_inject_stale_rx = true;
+    uint32_t t_before = s_now_ms;
+    res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in && res.image_updated);
+    assert(s_img_committed && memcmp(s_img_flash, img, sizeof(img)) == 0);
+    // 4 async delays (check-in) + 2 sync delays (PKT_BLOCK_REQUEST) + 2 sync delays (PKT_XFER_COMPLETE) = 8
+    assert(s_delay_hist_len == 8);
+    for (int i = 0; i < 4; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_ASYNC_MIN_MS && s_delay_hist[i] <= OEPL_CCA_ASYNC_MAX_MS);
+    }
+    for (int i = 4; i < 8; i++) {
+        assert(s_delay_hist[i] >= OEPL_CCA_SYNC_MIN_MS && s_delay_hist[i] <= OEPL_CCA_SYNC_MAX_MS);
+    }
+    assert(s_now_ms >= t_before + 4 * 50 + 4 * 2);
+
+    // 4. Image download failure must wake RF before calling on_flush_return_data
+    reset_sim(27);
+    s_ap_pending_payload = img;
+    s_ap_pending_size = sizeof(img);
+    s_ap_pending_ver = 0xCAFE0002ULL;
+    sp.dataVer = s_ap_pending_ver;
+    ap_send_v2_cmd(V2_SET_PENDING, &sp, sizeof(sp));
+    oepl_tag_hal_t hal_fail = make_hal();
+    hal_fail.image_stage_begin = tag_stage_begin_fail;
+    hal_fail.on_flush_return_data = tag_on_flush_return_check_awake;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    res = oepl_tag_run_cycle(&ctx, &hal_fail, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in && !res.image_updated);
+    assert(s_flush_ret_calls == 1);
+    assert(!s_flush_ret_rf_asleep);
+    assert(ctx.cca_forced_tx == 0);
+    printf("PASS: test_cca_profiles_scan_sync_return_and_fail_flush\n");
+}
+
+static void test_cca_null_callback_compat(void) {
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xC1, 0xA4};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x011F, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    oepl_tag_hal_t hal = make_hal();
+    hal.rf_cca_clear = NULL;
+    s_cca_always_busy = true; // Should be ignored when callback is NULL
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_cca_calls == 0);
+    assert(s_delay_hist_len == 0);
+    assert(ctx.cca_backoffs == 0);
+    assert(ctx.cca_forced_tx == 0);
+    printf("PASS: test_cca_null_callback_compat\n");
+}
+
 int main(void) {
     test_pixel_mapping();
     test_sleep_and_backoff();
@@ -2507,6 +2830,12 @@ int main(void) {
     test_selective_g5_endor0750_nfc_uc8179();
     test_selective_g5_xm3na_ssd1680();
     test_selective_g5_m3na_uc8151();
+    test_cca_idle_checkin();
+    test_cca_busy_backoff_and_recover();
+    test_cca_persistent_busy_forces_tx();
+    test_cca_prng_mac_divergence_and_zero_guard();
+    test_cca_profiles_scan_sync_return_and_fail_flush();
+    test_cca_null_callback_compat();
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }

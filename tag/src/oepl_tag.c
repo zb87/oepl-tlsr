@@ -54,11 +54,37 @@ static uint8_t tx_stats_encode_adr(const oepl_tag_ctx_t *ctx) {
     return (uint8_t)(OEPL_ADR_TX_SUCCESS_OFFSET + (uint8_t)pct);
 }
 
+static uint32_t cca_prng_seed(const uint8_t mac[8]) {
+    uint32_t h = 0x811C9DC5UL;
+    for (int i = 0; i < 8; i++) {
+        h ^= mac[i];
+        h *= 16777619UL;
+    }
+    if (h == 0UL) h = 0x6D2B79F5UL;
+    for (int r = 0; r < 4; r++) {
+        h ^= h << 13;
+        h ^= h >> 17;
+        h ^= h << 5;
+    }
+    return (h != 0UL) ? h : 0x6D2B79F5UL;
+}
+
+static uint32_t cca_next_rand(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal) {
+    uint32_t x = ctx->prng_state ^ (hal->millis ? hal->millis() : 0UL) ^ ((uint32_t)ctx->seq << 16);
+    if (x == 0UL) x = 0xA3C59AC3UL;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    ctx->prng_state = x;
+    return x;
+}
+
 void oepl_tag_init(oepl_tag_ctx_t *ctx, const uint8_t self_mac[8], uint8_t hw_type,
                    uint16_t sw_version, uint8_t capabilities,
                    uint8_t saved_channel, const uint8_t saved_ap_mac[8], uint64_t current_ver) {
     memset(ctx, 0, sizeof(*ctx));
     memcpy(ctx->self_mac, self_mac, 8);
+    ctx->prng_state = cca_prng_seed(self_mac);
     ctx->hw_type = hw_type;
     ctx->sw_version = sw_version;
     ctx->capabilities = capabilities;
@@ -223,6 +249,28 @@ static void sleep_wait_ms(const oepl_tag_hal_t *hal, uint32_t ms) {
     }
 }
 
+static bool cca_wait_clear(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
+                           uint8_t max_backoffs, uint32_t min_ms, uint32_t max_ms) {
+    if (!hal->rf_cca_clear) {
+        return true;
+    }
+    for (uint8_t b = 0; b <= max_backoffs; b++) {
+        if (hal->watchdog_clear) hal->watchdog_clear();
+        if (hal->rf_cca_clear()) {
+            return true;
+        }
+        if (b == max_backoffs) {
+            ctx->cca_forced_tx++;
+            return false;
+        }
+        uint32_t span = (max_ms >= min_ms) ? (max_ms - min_ms + 1UL) : 1UL;
+        uint32_t wait_ms = min_ms + (cca_next_rand(ctx, hal) % span);
+        ctx->cca_backoffs++;
+        sleep_wait_ms(hal, wait_ms);
+    }
+    return false;
+}
+
 static bool scan_channels(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal) {
     hal->rf_set_tx_power(10);
     uint8_t mpdu[sizeof(struct oepl_mac_frame_bcast) + 1];
@@ -231,6 +279,9 @@ static bool scan_channels(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal) {
     for (int i = 0; i < OEPL_NUM_CHANNELS; i++) {
         uint8_t ch = k_scan_channels[i];
         hal->rf_set_channel(ch);
+
+        cca_wait_clear(ctx, hal, OEPL_CCA_SCAN_MAX_BACKOFFS,
+                       OEPL_CCA_SCAN_MIN_MS, OEPL_CCA_SCAN_MAX_MS);
 
         // Drain stale RX
         while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
@@ -284,6 +335,9 @@ static bool send_avail_data_req(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
         const int8_t base_dbm = clamp_tx_dbm(ctx->baseline_tx_dbm);
         hal->rf_set_channel(ctx->channel);
         hal->rf_set_tx_power((attempt == 0 && ctx->ap_linked) ? base_dbm : OEPL_TX_POWER_MAX_DBM);
+
+        cca_wait_clear(ctx, hal, OEPL_CCA_ASYNC_MAX_BACKOFFS,
+                       OEPL_CCA_ASYNC_MIN_MS, OEPL_CCA_ASYNC_MAX_MS);
 
         while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
 
@@ -354,6 +408,9 @@ static bool send_xfer_complete(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal) {
     for (int attempt = 0; attempt < 3; attempt++) {
         build_normal_hdr((struct oepl_mac_frame_normal *)mpdu, ctx->seq++, ctx->ap_mac, ctx->self_mac);
         mpdu[sizeof(struct oepl_mac_frame_normal)] = PKT_XFER_COMPLETE;
+        cca_wait_clear(ctx, hal, OEPL_CCA_SYNC_MAX_BACKOFFS,
+                       OEPL_CCA_SYNC_MIN_MS, OEPL_CCA_SYNC_MAX_MS);
+        while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
         send_and_wait_tx(hal, mpdu, (uint8_t)sizeof(mpdu));
 
         uint32_t t0 = hal->millis();
@@ -402,6 +459,8 @@ bool oepl_tag_send_return_data(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
         for (int attempt = 0; attempt < 3; attempt++) {
             hal->rf_set_channel(ctx->channel);
             hal->rf_set_tx_power((attempt == 0) ? base_dbm : OEPL_TX_POWER_MAX_DBM);
+            cca_wait_clear(ctx, hal, OEPL_CCA_ASYNC_MAX_BACKOFFS,
+                           OEPL_CCA_ASYNC_MIN_MS, OEPL_CCA_ASYNC_MAX_MS);
             while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
 
             build_bcast_hdr((struct oepl_mac_frame_bcast *)mpdu, ctx->seq++, ctx->self_mac);
@@ -474,6 +533,9 @@ static bool download_one_block(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
         memcpy(req->requestedParts, req_bitmap, sizeof(req_bitmap));
         oepl_add_crc(req, sizeof(*req));
 
+        cca_wait_clear(ctx, hal, OEPL_CCA_SYNC_MAX_BACKOFFS,
+                       OEPL_CCA_SYNC_MIN_MS, OEPL_CCA_SYNC_MAX_MS);
+        while (hal->rf_rx(rx, sizeof(rx), NULL, NULL) > 0) {}
         send_and_wait_tx(hal, mpdu, (uint8_t)sizeof(mpdu));
 
         // Wait for PKT_BLOCK_REQUEST_ACK
@@ -719,7 +781,10 @@ oepl_cycle_result_t oepl_tag_run_cycle(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t
             }
             res.image_updated = true;
         } else {
-            if (hal->on_flush_return_data) hal->on_flush_return_data(ctx, hal);
+            if (hal->on_flush_return_data) {
+                hal_rf_wake(hal);
+                hal->on_flush_return_data(ctx, hal);
+            }
         }
         hal_rf_sleep(hal);
         res.next_checkin_sec = resolve_next_checkin_sec(ctx, info.nextCheckIn);

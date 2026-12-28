@@ -36,6 +36,14 @@ static uint16_t dp_get_fw(void) {
     return s_dp_ctx ? s_dp_ctx->sw_version : 0U;
 }
 
+static unsigned long dp_get_cca_backoffs(void) {
+    return s_dp_ctx ? (unsigned long)s_dp_ctx->cca_backoffs : 0UL;
+}
+
+static unsigned dp_get_cca_forced(void) {
+    return s_dp_ctx ? (unsigned)s_dp_ctx->cca_forced_tx : 0U;
+}
+
 #if !DEBUG_PROTO
 
 #ifdef HOST_TEST
@@ -49,7 +57,7 @@ DP_PROD_BSS static struct {
     bool pending;
     uint64_t ver;
     uint16_t len;
-    char text[64];
+    char text[80];
 } s_prod_reply;
 
 void debug_proto_init(void) {
@@ -72,9 +80,10 @@ void debug_proto_handle_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, u
     (void)data;
     (void)len;
     if (opcode == DEBUG_OP_PING) {
-        prod_format_reply(ver, "pong proto=0 hw=0x%02X fw=0x%04X vbat=%u temp=%d",
+        prod_format_reply(ver, "pong proto=0 hw=0x%02X fw=0x%04X vbat=%u temp=%d cca=%lu/%u",
                           (unsigned)dp_get_hw(), (unsigned)dp_get_fw(),
-                          (unsigned)dp_get_vbat(), dp_get_temp());
+                          (unsigned)dp_get_vbat(), dp_get_temp(),
+                          dp_get_cca_backoffs(), dp_get_cca_forced());
     } else {
         prod_format_reply(ver, "ERR:DEBUG_PROTO=0 op=0x%02X", (unsigned)opcode);
     }
@@ -333,10 +342,11 @@ void debug_proto_handle_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, u
         case DEBUG_OP_PING: {
             char buf[160];
             int n = dp_snprintf(buf, sizeof(buf),
-                                "pong proto=1 hw=0x%02X fw=0x%04X vbat=%u temp=%d q=%u",
+                                "pong proto=1 hw=0x%02X fw=0x%04X vbat=%u temp=%d q=%u cca=%lu/%u",
                                 (unsigned)dp_get_hw(), (unsigned)dp_get_fw(),
                                 (unsigned)dp_get_vbat(), dp_get_temp(),
-                                (unsigned)s_q_msgs);
+                                (unsigned)s_q_msgs,
+                                dp_get_cca_backoffs(), dp_get_cca_forced());
             if (n < 0) n = 0;
             if (len > 0U && data && n + 2 < (int)sizeof(buf)) {
                 buf[n++] = ' ';

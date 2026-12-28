@@ -15,6 +15,7 @@ void radio_hw_get_mac(uint8_t mac_out[8]);
 
 bool radio_hw_tx_busy(void);
 bool radio_hw_tx_start(const uint8_t *mpdu, uint8_t mpdu_len);
+bool radio_hw_cca_clear(void);
 uint8_t radio_hw_rx_dequeue(uint8_t *mpdu_out, uint8_t max_len, int8_t *rssi_out, uint8_t *lqi_out);
 
 void radio_hw_tx_irq(void);

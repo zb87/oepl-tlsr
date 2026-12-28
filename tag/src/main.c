@@ -52,6 +52,7 @@ static uint32_t hal_millis(void) {
 
 static void hal_delay_ms(uint32_t ms) {
     if (ms >= 5UL) {
+        (void)hal_millis();
         radio_hw_suspend_pause();
         uint32_t sleep_rem = ms - 2UL;
         while (sleep_rem > 0UL) {
@@ -151,6 +152,7 @@ static const oepl_tag_hal_t s_hal = {
     .rf_rx                   = radio_hw_rx_dequeue,
     .rf_sleep                = hal_rf_sleep,
     .rf_wake                 = hal_rf_wake,
+    .rf_cca_clear            = radio_hw_cca_clear,
     .millis                  = hal_millis,
     .delay_ms                = hal_delay_ms,
     .watchdog_clear          = hal_wd_clear,
@@ -374,12 +376,14 @@ int main(void) {
 
         oepl_cycle_result_t res = oepl_tag_run_cycle(&s_tag_ctx, &s_hal, wakeup_reason, s_block_buf);
         radio_hw_sleep();
-        DEBUG_LOG("TAG", "cycle chk=%u upd=%u next=%lu last=%lu off=%lu scan=%lu",
+        DEBUG_LOG("TAG", "cycle chk=%u upd=%u next=%lu last=%lu off=%lu scan=%lu cca=%lu/%u",
                   res.checked_in ? 1U : 0U, res.image_updated ? 1U : 0U,
                   (unsigned long)res.next_checkin_sec,
                   (unsigned long)s_tag_ctx.last_checkin_sec,
                   (unsigned long)s_tag_ctx.offline_sec,
-                  (unsigned long)s_tag_ctx.scan_misses);
+                  (unsigned long)s_tag_ctx.scan_misses,
+                  (unsigned long)s_tag_ctx.cca_backoffs,
+                  (unsigned)s_tag_ctx.cca_forced_tx);
         wakeup_reason = WAKEUP_REASON_TIMED;
 
         if (s_pending_splash && !res.image_updated && !res.deepsleep_requested) {

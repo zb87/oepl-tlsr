@@ -117,10 +117,16 @@ Once linked, each wakeup triggers `oepl_tag_poll()`:
    - `capabilities`: Bitmask (`CAP_HAS_NFC`, `CAP_NFC_WAKE`, `CAP_SUPPORTS_COMPRESSION`, `CAP_SUPPORTS_SELECTIVE`, etc.).
    - `currentSoftwareVersion`: 16-bit firmware version.
    - `tagSoftwareType`: `IMAGE_TYPE` identifier (`0x0226`..`0x0244`) for OTA matching.
-2. **Tag transmits `PKT_AVAIL_DATA_REQ`** and opens an RX window for **`60 ms`**:
+2. **Tag performs pre-TX CCA Mode 3 + randomized backoff** before every transmission:
+   - `radio_hw_cca_clear()` checks Carrier Sense (`is_rf_receiving_pkt()` / `s_rx_irq_count`) OR Energy Detection (`rf_rssi_get_154() > -75 dBm`) across `4 × 128 µs = 512 µs` (bridging inter-frame + preamble gaps in AP `PKT_BLOCK_PART` bursts even on weak links).
+   - **Async frames** (`PKT_AVAIL_DATA_REQ`, `PKT_TAG_RETURN_DATA`): up to `4` randomized backoffs in `50–150 ms` (`SUSPEND_MODE`).
+   - **Scan frames** (`PKT_PING`): up to `2` randomized backoffs in `40–120 ms` (`SUSPEND_MODE`).
+   - **Sync transfer frames** (`PKT_BLOCK_REQUEST`, `PKT_XFER_COMPLETE`): up to `2` randomized backoffs in `2–4 ms` (stays awake, far under AP `CONCURRENT_REQ_DELAY_MS = 1500 ms`).
+   - Randomization uses a per-tag `xorshift32` PRNG seeded from all 8 bytes of `self_mac` (FNV-1a + 4 avalanche rounds), mixed with `millis()` and `seq`. After exhausting `max_backoffs`, the tag transmits anyway to avoid starvation; CCA backoffs do not count as TX failures or escalate TX power.
+3. **Tag transmits `PKT_AVAIL_DATA_REQ`** and opens an RX window for **`60 ms`**:
    - Attempt 0 uses **`+3 dBm`** to save battery if already linked.
    - If no `PKT_AVAIL_DATA_INFO` arrives within `60 ms`, Attempt 1 retries immediately at **`+10 dBm`**.
-3. **AP responds with `PKT_AVAIL_DATA_INFO`**:
+4. **AP responds with `PKT_AVAIL_DATA_INFO`**:
    - Inside `oepl_mac.c`, the AP forwards check-in telemetry to the ESP32 host via `V2_CHECKIN` over UART v2 and immediately looks up its local slot table for that tag MAC.
    - If nothing is queued (or if `nextCheckIn` is updated), the AP fills `struct oepl_avail_data_info`: `checksum`, `dataVer` (`uint64_t`), `dataSize` (`uint32_t`), `dataType`, `dataTypeArgument`, and `nextCheckIn` (`uint16_t`).
 
