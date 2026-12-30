@@ -31,18 +31,22 @@ void epd_display_splash(const epd_splash_info_t *info);
 bool epd_debug_uc8151_refresh(const uint8_t *cfg, uint16_t len);
 uint16_t epd_debug_uc8151_read_info(uint8_t *out, uint16_t max_len);
 uint16_t epd_debug_uc8151_read_otp(uint16_t offset, uint8_t *out, uint16_t count);
+uint16_t epd_debug_uc8151_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len);
 #endif
 
 #if DEBUG_PROTO && defined(EPD_CTRL_SSD1680)
 // On-the-fly SSD1680 waveform tuning & OTP inspection helpers
 bool epd_debug_ssd1680_refresh(const uint8_t *cfg, uint16_t len);
 uint16_t epd_debug_ssd1680_read_otp(uint8_t *out, uint16_t max_len);
+uint16_t epd_debug_ssd1680_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len);
+bool epd_debug_ssd1680_skip_nfc_sleep(void);
 #endif
 
 #if DEBUG_PROTO && defined(EPD_CTRL_SSD1683)
 // On-the-fly SSD1683 waveform tuning & OTP inspection helpers
 bool epd_debug_ssd1683_refresh(const uint8_t *cfg, uint16_t len);
 uint16_t epd_debug_ssd1683_read_otp(uint8_t *out, uint16_t max_len);
+uint16_t epd_debug_ssd1683_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len);
 #endif
 
 #if DEBUG_PROTO && defined(EPD_CTRL_UC8179)
@@ -52,6 +56,7 @@ bool epd_debug_uc8179_partial_window(const uint8_t *buf, uint16_t len, uint8_t *
 uint16_t epd_debug_uc8179_read_info(uint8_t *out, uint16_t max_len);
 uint16_t epd_debug_uc8179_read_otp(uint16_t offset, uint8_t *out, uint16_t count);
 uint16_t epd_debug_uc8179_probe_ptl(uint8_t *out, uint16_t max_len);
+uint16_t epd_debug_uc8179_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len);
 #endif
 
 #if DEBUG_PROTO && defined(EPD_CTRL_UC8176)

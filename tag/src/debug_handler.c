@@ -351,6 +351,83 @@ void debug_handler_on_cmd(uint8_t opcode, uint64_t ver, const uint8_t *data, uin
 #endif
             break;
 
+        case 0x14:
+            // Controller sleep command & pin-state probe
+#if !defined(HOST_TEST) && defined(EPD_CTRL_UC8151)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 2U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else {
+                uint8_t r[4] = {0};
+                uint16_t n = epd_debug_uc8151_sleep_probe(data, len, r, sizeof(r));
+                if (n < 4U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:sleep_probe_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8151_sleep busy0=%u busy1=%u pm=%u flg=0x%02X",
+                        (unsigned)r[0], (unsigned)r[1], (unsigned)r[2], (unsigned)r[3]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1680)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 2U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else {
+                uint8_t r[4] = {0};
+                uint16_t n = epd_debug_ssd1680_sleep_probe(data, len, r, sizeof(r));
+                if (n < 4U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:sleep_probe_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "ssd1680_sleep mode=%u nfc=%u pins=0x%02X pc=0x%02X",
+                        (unsigned)r[0], (unsigned)r[1], (unsigned)r[2], (unsigned)r[3]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_SSD1683)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 3U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else {
+                uint8_t r[4] = {0};
+                uint16_t n = epd_debug_ssd1683_sleep_probe(data, len, r, sizeof(r));
+                if (n < 4U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:sleep_probe_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "ssd1683_sleep busy0=%u busy1=%u arg=0x%02X pm=%u",
+                        (unsigned)r[0], (unsigned)r[1], (unsigned)r[2], (unsigned)r[3]);
+                }
+            }
+#elif !defined(HOST_TEST) && defined(EPD_CTRL_UC8179)
+            if (epd_is_busy()) {
+                debug_proto_send_resp_fmt(ver, "ERR:epd_busy");
+            } else if (!data || len < 3U) {
+                debug_proto_send_resp_fmt(ver, "ERR:bad_len=%u", (unsigned)len);
+            } else {
+                uint8_t r[8] = {0};
+                uint16_t n = epd_debug_uc8179_sleep_probe(data, len, r, sizeof(r));
+                if (n < 8U) {
+                    debug_proto_send_resp_fmt(ver, "ERR:sleep_probe_failed");
+                } else {
+                    debug_proto_send_resp_fmt(
+                        ver,
+                        "uc8179_sleep hit=%u cmd=0x%02X arg=0x%02X rev=%02X%02X%02X flg=0x%02X busy=%u pm=%u",
+                        (unsigned)r[0], (unsigned)r[1], (unsigned)r[2],
+                        (unsigned)r[3], (unsigned)r[4], (unsigned)r[5],
+                        (unsigned)r[6], (unsigned)r[7], (unsigned)data[1]);
+                }
+            }
+#else
+            debug_proto_send_resp_fmt(ver, "ERR:not_supported");
+#endif
+            break;
+
         default:
             debug_proto_send_resp_fmt(ver, "ERR:unhandled_op=0x%02X len=%u",
                                       (unsigned)opcode, (unsigned)len);

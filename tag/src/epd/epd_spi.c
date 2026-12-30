@@ -58,7 +58,7 @@ void EPD_isolate_pins(void) {
     gpio_set_input_en(GPIO_EPD_BUSY, 0);
     gpio_setup_up_down_resistor(GPIO_EPD_BUSY, PM_PIN_UP_DOWN_FLOAT);
 
-#ifdef GPIO_EPD_PWR_ENABLE
+#if defined(GPIO_EPD_PWR_ENABLE) && !defined(EPD_CTRL_SSD1680) && !defined(EPD_CTRL_UC8151)
     gpio_setup_up_down_resistor(GPIO_EPD_PWR_ENABLE, EPD_PWR_OFF_PULL_MODE);
     gpio_setup_up_down_resistor(GPIO_EPD_RESET, PM_PIN_UP_DOWN_FLOAT);
     gpio_setup_up_down_resistor(GPIO_EPD_DC,    PM_PIN_UP_DOWN_FLOAT);
@@ -78,29 +78,45 @@ void EPD_isolate_pins(void) {
     gpio_write(GPIO_EPD_CLK, 0);
     gpio_write(GPIO_EPD_MOSI, 0);
 #else
-    // Always-powered EPD (Endor-0420/0750): keep RESET# & CS# weakly pulled HIGH
-    // so MCU deep sleep never produces a LOW->HIGH edge that wakes the EPD from Deep Sleep.
+#ifdef GPIO_EPD_PWR_ENABLE
+    gpio_setup_up_down_resistor(GPIO_EPD_PWR_ENABLE, EPD_PWR_OFF_PULL_MODE);
+#endif
+    // Always-powered EPD (Endor-0420/0750 & Hanshow M3Na/XM3Na): match factory stock.bin pull levels.
+    // Floating CMOS inputs (DC/CLK/MOSI) or pulling RESET# LOW on always-powered SSD1680/SSD1683/UC8151/UC8179
+    // causes shoot-through leakage (7-457 uA), and RESET#/CS# must stay HIGH to keep Deep Sleep.
+    // - SSD1680 (XM3Na) & SSD1683 (Endor-0420): BUSY stays driven HIGH in Deep Sleep (0x10 0x01);
+    //   match xm3na stock.bin vt[13] (0x3D4E0) / endor0420 stock.bin (0x5D4A) with PULLUP_10K.
+    // - 1-byte-CDI IL0371-family silicon (Endor-0750): keep BUSY floating (IE=0) to avoid any
+    //   pull-resistor leak regardless of BUSY_N level.
+    // - UC8151/UC8253c (M3Na) & UC8179 (Endor-0750-NFC): BUSY_N stays LOW in Deep Sleep (0x07 0xA5);
+    //   use PULLDOWN_100K (matching endor0750 stock.bin 0x5D6A).
+#if defined(EPD_CTRL_SSD1683) || defined(EPD_CTRL_SSD1680)
+    gpio_setup_up_down_resistor(GPIO_EPD_BUSY, PM_PIN_PULLUP_10K);
+#elif !defined(EPD_UC8179_LEGACY_1B_CDI) || !EPD_UC8179_LEGACY_1B_CDI
+    gpio_setup_up_down_resistor(GPIO_EPD_BUSY, PM_PIN_PULLDOWN_100K);
+#endif
+
     gpio_write(GPIO_EPD_RESET, 1);
     gpio_set_output_en(GPIO_EPD_RESET, 0);
     gpio_set_input_en(GPIO_EPD_RESET, 0);
-    gpio_setup_up_down_resistor(GPIO_EPD_RESET, PM_PIN_PULLUP_1M);
+    gpio_setup_up_down_resistor(GPIO_EPD_RESET, PM_PIN_PULLUP_10K);
 
     gpio_write(GPIO_EPD_CS, 1);
     gpio_set_output_en(GPIO_EPD_CS, 0);
     gpio_set_input_en(GPIO_EPD_CS, 0);
-    gpio_setup_up_down_resistor(GPIO_EPD_CS, PM_PIN_PULLUP_1M);
+    gpio_setup_up_down_resistor(GPIO_EPD_CS, PM_PIN_PULLUP_10K);
 
     gpio_set_output_en(GPIO_EPD_DC, 0);
     gpio_set_input_en(GPIO_EPD_DC, 0);
-    gpio_setup_up_down_resistor(GPIO_EPD_DC, PM_PIN_UP_DOWN_FLOAT);
+    gpio_setup_up_down_resistor(GPIO_EPD_DC, PM_PIN_PULLUP_10K);
 
     gpio_set_output_en(GPIO_EPD_CLK, 0);
     gpio_set_input_en(GPIO_EPD_CLK, 0);
-    gpio_setup_up_down_resistor(GPIO_EPD_CLK, PM_PIN_UP_DOWN_FLOAT);
+    gpio_setup_up_down_resistor(GPIO_EPD_CLK, PM_PIN_PULLUP_10K);
 
     gpio_set_output_en(GPIO_EPD_MOSI, 0);
     gpio_set_input_en(GPIO_EPD_MOSI, 0);
-    gpio_setup_up_down_resistor(GPIO_EPD_MOSI, PM_PIN_UP_DOWN_FLOAT);
+    gpio_setup_up_down_resistor(GPIO_EPD_MOSI, PM_PIN_PULLUP_10K);
 #endif
 }
 

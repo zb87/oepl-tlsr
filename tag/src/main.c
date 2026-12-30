@@ -208,12 +208,25 @@ static void render_splash_now(void) {
 static void enter_retention_sleep(uint32_t sleep_s) {
     radio_hw_sleep();
     ext_flash_sleep();
+#if DEBUG_PROTO && defined(EPD_CTRL_SSD1680)
+    bool skip_nfc = epd_debug_ssd1680_skip_nfc_sleep();
+    if (!skip_nfc) {
+        nfc_wake_arm_sleep();
+    }
+#else
     nfc_wake_arm_sleep();
+#endif
 
     SleepWakeupSrc_TypeDef wake_src = (SleepWakeupSrc_TypeDef)(PM_WAKEUP_TIMER);
+#if DEBUG_PROTO && defined(EPD_CTRL_SSD1680)
+    if (nfc_wake_is_present() && !skip_nfc) {
+        wake_src = (SleepWakeupSrc_TypeDef)(wake_src | PM_WAKEUP_PAD);
+    }
+#else
     if (nfc_wake_is_present()) {
         wake_src = (SleepWakeupSrc_TypeDef)(wake_src | PM_WAKEUP_PAD);
     }
+#endif
 
     // Keep digital GPIO outputs (EPD RESET#, CS#, power gate) latched
     // in SUSPEND_MODE while the display controller is actively refreshing.

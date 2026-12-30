@@ -107,6 +107,9 @@ Board-specific EPD tuning opcodes (`EPD_CTRL_UC8151` / `m3na`, `UC8253c rev=0008
   - `[20..79]` `lut0` (`0x20`) · `[80..139]` `lut1` (`0x21`) · `[140..199]` `lut2` (`0x22`) · `[200..259]` `lut3` (`0x23`) · `[260..319]` `lut4` (`0x24`).
 - `0x11`: Empty payload reads `0x70 REV`, pre/post-`PON` `0x71 FLG`, `0x40 TSC` temp (continuous `CS=0` hold across read bytes), and `OTP 0x000..0x047` (`epd_debug_uc8151_read_info()`); 4-byte `<uint16 offset, uint16 count>` (`count <= 256`) reads raw `0xA2 ROTP` bytes (`epd_debug_uc8151_read_otp()`).
 
+Cross-controller sleep & pin-state probe opcode (compiled only when `DEBUG_PROTO=1` in [`tag/src/debug_handler.c`](../src/debug_handler.c)):
+- `0x14`: Runs controller-specific `epd_debug_*_sleep_probe()` (`UC8151`, `SSD1680`, `SSD1683`, `UC8179`) to test deep-sleep commands, `BUSY` polarity, and GPIO pull/power-gate configurations without reflashing. Returns `uc8151_sleep busy0=... busy1=... pm=... flg=0x...`, `ssd1680_sleep mode=... nfc=... pins=0x... pc=0x...`, `ssd1683_sleep busy0=... busy1=... arg=0x... pm=...`, or `uc8179_sleep hit=... cmd=0x... arg=0x... rev=... flg=0x... busy=... pm=...`.
+
 > Note: On TLSR8258 (`-nostdlib`), `mini_vsnprintf` supports `%s`, `%c`, `%d`, `%u`, `%ld`, `%lu`, `%x`, `%X`, `%lx`, `%lX` (avoid `%llx` and `%zu`).
 
 ---

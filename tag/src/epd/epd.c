@@ -38,8 +38,8 @@ RAM static uint8_t  s_prev_type = 0;
 
 void epd_init(void) {
     EPD_init_pins();
-#ifndef GPIO_EPD_PWR_ENABLE
-    // Always-powered EPD: ensure controller enters deep sleep even if splash is skipped
+#if !defined(GPIO_EPD_PWR_ENABLE) || defined(EPD_CTRL_SSD1680) || defined(EPD_CTRL_UC8151)
+    // Always-powered EPD (incl. m3na UC8151 & xm3na SSD1680): enter deep sleep even if splash is skipped
     epd_hw_set_sleep();
 #endif
     EPD_POWER_OFF();
@@ -1606,6 +1606,150 @@ uint16_t epd_debug_uc8151_read_otp(uint16_t offset, uint8_t *out, uint16_t count
     EPD_isolate_pins();
     return count;
 }
+
+static void uc8151_dbg_cfg_pin(GPIO_PinTypeDef pin, uint8_t spec) {
+    GPIO_PullTypeDef pull = (GPIO_PullTypeDef)(spec & 0x03U);
+    gpio_set_func(pin, AS_GPIO);
+    if (spec & 0x40U) {
+        gpio_write(pin, 1);
+        gpio_set_output_en(pin, 1);
+        gpio_set_input_en(pin, 0);
+    } else if (spec & 0x20U) {
+        gpio_write(pin, 0);
+        gpio_set_output_en(pin, 1);
+        gpio_set_input_en(pin, 0);
+    } else {
+        gpio_write(pin, (pull == PM_PIN_PULLUP_10K || pull == PM_PIN_PULLUP_1M) ? 1 : 0);
+        gpio_set_output_en(pin, 0);
+        gpio_set_input_en(pin, (spec & 0x10U) ? 1 : 0);
+    }
+    gpio_setup_up_down_resistor(pin, pull);
+}
+
+uint16_t epd_debug_uc8151_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len) {
+    if (!cfg || len < 2U || !out || max_len < 4U || epd_is_busy()) {
+        return 0U;
+    }
+
+    uint8_t flags = cfg[0];
+    uint8_t pin_mode = cfg[1];
+    uint8_t pc5_spec = (len >= 3U) ? cfg[2] : 0U;
+    uint8_t pb7_spec = (len >= 4U) ? cfg[3] : 0U;
+
+    if (flags & 0x0FU) {
+        EPD_init_pins();
+        EPD_POWER_ON();
+        epd_delay_ms(5);
+    }
+
+    if (flags & 0x01U) {
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(20);
+        EPD_CheckStatus(200);
+    }
+
+    if (flags & 0x02U) {
+        EPD_WriteCmd(0x04);
+        gpio_write(GPIO_EPD_CS, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(500);
+    }
+
+    gpio_set_func(GPIO_EPD_BUSY, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_BUSY, 0);
+    gpio_set_input_en(GPIO_EPD_BUSY, 1);
+    gpio_setup_up_down_resistor(GPIO_EPD_BUSY, PM_PIN_UP_DOWN_FLOAT);
+    sleep_us(20);
+    uint8_t busy_before = gpio_read(GPIO_EPD_BUSY) ? 1U : 0U;
+
+    if (flags & 0x04U) {
+        epd_hw_set_sleep();
+    } else if (flags & 0x08U) {
+        EPD_WriteCmd(0x07);
+        EPD_WriteData(0xA5);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_CS, 1);
+    }
+
+    sleep_us(20);
+    uint8_t busy_after = gpio_read(GPIO_EPD_BUSY) ? 1U : 0U;
+
+    if (flags & 0x0FU) {
+        EPD_POWER_OFF();
+    }
+
+    switch (pin_mode) {
+        case 0U: // Production EPD_isolate_pins() (all float / OUT=0)
+            EPD_isolate_pins();
+            break;
+        case 1U: // All 6 EPD pins PULLUP_10K (OUT=1, OE=0, IE=0; matches stock.bin vt[13])
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  3U);
+            break;
+        case 2U: // RST#/CS#/DC/CLK/MOSI=PU_10K, BUSY=PD_100K (UC8179 style)
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  2U);
+            break;
+        case 3U: // RST#/CS#/DC/CLK/MOSI=PU_10K, BUSY=FLOAT (IE=0)
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  3U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  0U);
+            break;
+        case 4U: // All 6 EPD pins PULLDOWN_100K (vt[15])
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 2U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    2U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    2U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   2U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  2U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  2U);
+            break;
+        case 5U: // All 6 EPD pins PULLUP_1M
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 1U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    1U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    1U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   1U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  1U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  1U);
+            break;
+        case 6U: // All 6 EPD pins FLOAT (OE=0, IE=0)
+            uc8151_dbg_cfg_pin(GPIO_EPD_RESET, 0U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CS,    0U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_DC,    0U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_CLK,   0U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_MOSI,  0U);
+            uc8151_dbg_cfg_pin(GPIO_EPD_BUSY,  0U);
+            break;
+        case 7U: // Keep current EPD pins untouched
+        default:
+            break;
+    }
+
+    if (flags & 0x10U) {
+        uc8151_dbg_cfg_pin(GPIO_PC5, pc5_spec);
+    }
+    if (flags & 0x20U) {
+        uc8151_dbg_cfg_pin(GPIO_PB7, pb7_spec);
+    }
+
+    out[0] = busy_before;
+    out[1] = busy_after;
+    out[2] = pin_mode;
+    out[3] = flags;
+    return 4U;
+}
 #endif // defined(EPD_CTRL_UC8151)
 
 #if defined(EPD_CTRL_SSD1680)
@@ -1947,6 +2091,164 @@ uint16_t epd_debug_ssd1680_read_otp(uint8_t *out, uint16_t max_len) {
     EPD_isolate_pins();
     return 24U;
 }
+
+#include "nfc_wake.h"
+
+RAM static bool s_ssd1680_dbg_skip_nfc = false;
+
+bool epd_debug_ssd1680_skip_nfc_sleep(void) {
+    return s_ssd1680_dbg_skip_nfc;
+}
+
+static GPIO_PullTypeDef ssd1680_dbg_pull(uint8_t v) {
+    return (GPIO_PullTypeDef)(v & 0x03U);
+}
+
+static void ssd1680_dbg_cfg_pin(GPIO_PinTypeDef pin, uint8_t spec) {
+    GPIO_PullTypeDef pull = ssd1680_dbg_pull(spec);
+    gpio_set_func(pin, AS_GPIO);
+    if (spec & 0x40U) {
+        gpio_write(pin, 1);
+        gpio_set_output_en(pin, 1);
+        gpio_set_input_en(pin, 0);
+    } else if (spec & 0x20U) {
+        gpio_write(pin, 0);
+        gpio_set_output_en(pin, 1);
+        gpio_set_input_en(pin, 0);
+    } else {
+        gpio_set_output_en(pin, 0);
+        gpio_set_input_en(pin, (spec & 0x10U) ? 1 : 0);
+    }
+    gpio_setup_up_down_resistor(pin, pull);
+}
+
+static uint8_t ssd1680_dbg_read_pin_in(GPIO_PinTypeDef pin) {
+    gpio_set_input_en(pin, 1);
+    sleep_us(5);
+    uint8_t v = gpio_read(pin) ? 1U : 0U;
+    gpio_set_input_en(pin, 0);
+    return v;
+}
+
+uint16_t epd_debug_ssd1680_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len) {
+    if (!cfg || len < 2U || !out || max_len < 4U || epd_is_busy()) {
+        return 0U;
+    }
+
+    uint8_t mode = cfg[0];
+    uint8_t p1 = cfg[1];
+    uint8_t p2 = (len >= 3U) ? cfg[2] : 0U;
+    uint8_t p3 = (len >= 4U) ? cfg[3] : 0U;
+    uint8_t pins = 0U;
+    uint8_t pc_bits = 0U;
+
+    switch (mode) {
+        case 0U: { // Reset override, restore normal isolation & report pin levels
+            s_ssd1680_dbg_skip_nfc = false;
+            EPD_isolate_pins();
+            nfc_wake_arm_sleep();
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PB7) << 0);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PC5) << 1);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PC6) << 2);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PC4) << 3);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PC0) << 4);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PC1) << 5);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PA1) << 6);
+            pins |= (uint8_t)(ssd1680_dbg_read_pin_in(GPIO_PA7) << 7);
+            for (uint8_t b = 0; b < 8U; b++) {
+                if (ssd1680_dbg_read_pin_in((GPIO_PinTypeDef)(GPIO_GROUPC | (1U << b)))) {
+                    pc_bits |= (uint8_t)(1U << b);
+                }
+            }
+            break;
+        }
+        case 1U: // Test PB7 (GPIO_EPD_PWR_ENABLE) pull mode
+            ssd1680_dbg_cfg_pin(GPIO_PB7, p1);
+            break;
+        case 2U: // Test PC5 pull mode, PB7 = p2 (default 3 = PU_10K)
+            ssd1680_dbg_cfg_pin(GPIO_PC5, p1);
+            ssd1680_dbg_cfg_pin(GPIO_PB7, (len >= 3U) ? p2 : 3U);
+            break;
+        case 3U: // Test NFC pins: PC6=p1, PC0/PC1=p2, PC4=p3 (skip nfc_wake_arm_sleep)
+            s_ssd1680_dbg_skip_nfc = true;
+            cpu_set_gpio_wakeup(GPIO_NFC_IRQ, Level_Low, 0);
+            ssd1680_dbg_cfg_pin(GPIO_PC6, p1);
+            ssd1680_dbg_cfg_pin(GPIO_PC0, p2);
+            ssd1680_dbg_cfg_pin(GPIO_PC1, p2);
+            ssd1680_dbg_cfg_pin(GPIO_PC4, p3);
+            break;
+        case 4U: // Test EPD pins (PB4/PB5/PB6/PD4/PD7/PA1); p2&1 sends 0x10 0x01 first
+            if (p2 & 0x01U) {
+                EPD_init_pins();
+                EPD_POWER_ON();
+                epd_delay_ms(5);
+                gpio_write(GPIO_EPD_RESET, 0);
+                epd_delay_ms(10);
+                gpio_write(GPIO_EPD_RESET, 1);
+                epd_delay_ms(10);
+                EPD_CheckStatus(200);
+                EPD_WriteCmd(0x10);
+                EPD_WriteData(0x01);
+                epd_delay_ms(5);
+                EPD_POWER_OFF();
+            }
+            ssd1680_dbg_cfg_pin(GPIO_EPD_CS, p1);
+            ssd1680_dbg_cfg_pin(GPIO_EPD_CLK, p1);
+            ssd1680_dbg_cfg_pin(GPIO_EPD_MOSI, p1);
+            ssd1680_dbg_cfg_pin(GPIO_EPD_RESET, p1);
+            ssd1680_dbg_cfg_pin(GPIO_EPD_DC, p1);
+            ssd1680_dbg_cfg_pin(GPIO_EPD_BUSY, p1);
+            break;
+        case 5U: // Test LED & misc pins: PD2/PD3/PA7=p1, PB0/PB1/PA0=p2
+            ssd1680_dbg_cfg_pin(GPIO_PD2, p1);
+            ssd1680_dbg_cfg_pin(GPIO_PD3, p1);
+            ssd1680_dbg_cfg_pin(GPIO_PA7, p1);
+            ssd1680_dbg_cfg_pin(GPIO_PB0, p2);
+            ssd1680_dbg_cfg_pin(GPIO_PB1, p2);
+            ssd1680_dbg_cfg_pin(GPIO_PA0, p2);
+            break;
+        case 6U: { // Nuclear: isolate all PA/PB/PC/PD pins to p1; optionally keep PB7=p2
+            s_ssd1680_dbg_skip_nfc = true;
+            cpu_set_gpio_wakeup(GPIO_NFC_IRQ, Level_Low, 0);
+            static const uint16_t groups[4] = { GPIO_GROUPA, GPIO_GROUPB, GPIO_GROUPC, GPIO_GROUPD };
+            for (uint8_t g = 0; g < 4U; g++) {
+                for (uint8_t b = 0; b < 8U; b++) {
+                    GPIO_PinTypeDef pin = (GPIO_PinTypeDef)(groups[g] | (1U << b));
+                    ssd1680_dbg_cfg_pin(pin, p1);
+                }
+            }
+            if (p2 != 0U) {
+                ssd1680_dbg_cfg_pin(GPIO_PB7, p2);
+            }
+            break;
+        }
+        case 7U: { // Single-pin / port-mask override: p1=port(0..3), p2=mask, p3=spec
+            if (p1 == 2U) {
+                s_ssd1680_dbg_skip_nfc = true;
+                if (p2 & 0x10U) {
+                    cpu_set_gpio_wakeup(GPIO_NFC_IRQ, Level_Low, 0);
+                }
+            }
+            uint16_t grp = (p1 == 0U) ? GPIO_GROUPA :
+                           (p1 == 1U) ? GPIO_GROUPB :
+                           (p1 == 2U) ? GPIO_GROUPC : GPIO_GROUPD;
+            for (uint8_t b = 0; b < 8U; b++) {
+                if (p2 & (1U << b)) {
+                    ssd1680_dbg_cfg_pin((GPIO_PinTypeDef)(grp | (1U << b)), p3);
+                }
+            }
+            break;
+        }
+        default:
+            return 0U;
+    }
+
+    out[0] = mode;
+    out[1] = nfc_wake_is_present() ? 1U : 0U;
+    out[2] = pins;
+    out[3] = pc_bits;
+    return 4U;
+}
 #endif // defined(EPD_CTRL_SSD1680)
 
 #if defined(EPD_CTRL_SSD1683)
@@ -2244,6 +2546,124 @@ uint16_t epd_debug_ssd1683_read_otp(uint8_t *out, uint16_t max_len) {
     EPD_POWER_OFF();
     EPD_isolate_pins();
     return 24U;
+}
+
+static void ssd1683_dbg_iso_pin(GPIO_PinTypeDef pin, uint8_t out_val, GPIO_PullTypeDef pull) {
+    gpio_set_func(pin, AS_GPIO);
+    gpio_write(pin, out_val);
+    gpio_set_output_en(pin, 0);
+    gpio_set_input_en(pin, 0);
+    gpio_setup_up_down_resistor(pin, pull);
+}
+
+uint16_t epd_debug_ssd1683_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len) {
+    if (!cfg || len < 3U || !out || max_len < 4U || epd_is_busy()) {
+        return 0U;
+    }
+
+    uint8_t flags = cfg[0];
+    uint8_t pin_mode = cfg[1];
+    uint8_t sleep_arg = cfg[2];
+
+    EPD_init_pins();
+    EPD_POWER_ON();
+    epd_delay_ms(5);
+
+    if (flags & 0x01U) {
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(200);
+        EPD_WriteCmd(0x12);
+        EPD_CheckStatus(200);
+    }
+
+    if (flags & 0x04U) {
+        EPD_WriteCmd(0x18);
+        EPD_WriteData(0x80);
+        EPD_WriteCmd(0x22);
+        EPD_WriteData(0xB1);
+        EPD_WriteCmd(0x20);
+        EPD_CheckStatus(200);
+    }
+
+    gpio_set_func(GPIO_EPD_BUSY, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_BUSY, 0);
+    gpio_set_input_en(GPIO_EPD_BUSY, 1);
+    gpio_setup_up_down_resistor(GPIO_EPD_BUSY, PM_PIN_UP_DOWN_FLOAT);
+    sleep_us(20);
+    uint8_t busy_before = gpio_read(GPIO_EPD_BUSY) ? 1U : 0U;
+
+    if (flags & 0x02U) {
+        EPD_WriteCmd(0x10);
+        EPD_WriteData(sleep_arg);
+        epd_delay_ms(5);
+    }
+
+    uint8_t busy_after = gpio_read(GPIO_EPD_BUSY) ? 1U : 0U;
+
+    EPD_POWER_OFF();
+    switch (pin_mode) {
+        case 1U: // Legacy pre-fix
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_1M);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_1M);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_UP_DOWN_FLOAT);
+            break;
+        case 2U: // endor0420 stock.bin (0x5CD4): all 6 EPD pins PULLUP_10K
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_10K);
+            break;
+        case 3U: // SPI PULLUP_10K, BUSY FLOAT (IE=0)
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_10K);
+            break;
+        case 4U: // SPI PULLUP_10K, BUSY PULLDOWN_100K (current uncommitted regression)
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_PULLDOWN_100K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_10K);
+            break;
+        case 5U: // RESET#/CS#/BUSY PULLUP_10K, DC/CLK/MOSI PULLDOWN_100K
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_PULLDOWN_100K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_PULLDOWN_100K);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_PULLDOWN_100K);
+            break;
+        case 6U: // All 6 EPD pins FLOAT (IE=0)
+            ssd1683_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_RESET, 0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CS,    0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_UP_DOWN_FLOAT);
+            ssd1683_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_UP_DOWN_FLOAT);
+            break;
+        case 0U:
+        default:
+            EPD_isolate_pins();
+            break;
+    }
+
+    out[0] = busy_before;
+    out[1] = busy_after;
+    out[2] = sleep_arg;
+    out[3] = pin_mode;
+    return 4U;
 }
 #endif // defined(EPD_CTRL_SSD1683)
 
@@ -2938,6 +3358,255 @@ uint16_t epd_debug_uc8179_probe_ptl(uint8_t *out, uint16_t max_len) {
     EPD_POWER_OFF();
     EPD_isolate_pins();
     return 12U;
+}
+
+static void uc8179_dbg_iso_pin(GPIO_PinTypeDef pin, uint8_t out_val, GPIO_PullTypeDef pull) {
+    gpio_set_func(pin, AS_GPIO);
+    gpio_write(pin, out_val);
+    gpio_set_output_en(pin, 0);
+    gpio_set_input_en(pin, 0);
+    gpio_setup_up_down_resistor(pin, pull);
+}
+
+static void uc8179_dbg_init_no_reset(void) {
+    gpio_write(GPIO_EPD_RESET, 1);
+    gpio_set_func(GPIO_EPD_RESET, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_RESET, 1);
+    gpio_set_input_en(GPIO_EPD_RESET, 0);
+    gpio_setup_up_down_resistor(GPIO_EPD_RESET, PM_PIN_PULLUP_1M);
+
+    gpio_write(GPIO_EPD_CS, 1);
+    gpio_set_func(GPIO_EPD_CS, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_CS, 1);
+    gpio_set_input_en(GPIO_EPD_CS, 0);
+    gpio_setup_up_down_resistor(GPIO_EPD_CS, PM_PIN_PULLUP_1M);
+
+    gpio_write(GPIO_EPD_DC, 1);
+    gpio_set_func(GPIO_EPD_DC, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_DC, 1);
+    gpio_set_input_en(GPIO_EPD_DC, 0);
+    gpio_setup_up_down_resistor(GPIO_EPD_DC, PM_PIN_PULLUP_1M);
+
+    gpio_write(GPIO_EPD_CLK, 0);
+    gpio_set_func(GPIO_EPD_CLK, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_CLK, 1);
+    gpio_set_input_en(GPIO_EPD_CLK, 0);
+    gpio_setup_up_down_resistor(GPIO_EPD_CLK, PM_PIN_PULLUP_1M);
+
+    gpio_write(GPIO_EPD_MOSI, 0);
+    gpio_set_func(GPIO_EPD_MOSI, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_MOSI, 1);
+    gpio_set_input_en(GPIO_EPD_MOSI, 0);
+    gpio_setup_up_down_resistor(GPIO_EPD_MOSI, PM_PIN_PULLUP_1M);
+
+    gpio_set_func(GPIO_EPD_BUSY, AS_GPIO);
+    gpio_set_output_en(GPIO_EPD_BUSY, 0);
+    gpio_set_input_en(GPIO_EPD_BUSY, 1);
+    gpio_setup_up_down_resistor(GPIO_EPD_BUSY, EPD_BUSY_PULL_MODE);
+}
+
+uint16_t epd_debug_uc8179_sleep_probe(const uint8_t *cfg, uint16_t len, uint8_t *out, uint16_t max_len) {
+    if (!cfg || len < 3U || !out || max_len < 8U || epd_is_busy()) {
+        return 0U;
+    }
+
+    uint8_t flags = cfg[0];
+    uint8_t pin_mode = cfg[1];
+    uint8_t post_delay_ms = cfg[2];
+    uint8_t hit = 0U;
+    uint8_t hit_cmd = 0U;
+    uint8_t hit_arg = 0U;
+    uint8_t rev[3] = {0, 0, 0};
+    uint8_t flg = 0U;
+
+    if (flags & 0x01U) {
+        EPD_init_pins();
+        gpio_write(GPIO_EPD_CS, 1);
+        gpio_write(GPIO_EPD_RESET, 0);
+        epd_delay_ms(10);
+        gpio_write(GPIO_EPD_RESET, 1);
+        epd_delay_ms(10);
+        EPD_CheckStatus(500);
+    } else {
+        uc8179_dbg_init_no_reset();
+    }
+
+    if (flags & 0x04U) {
+        uint8_t cmd = (len >= 4U) ? cfg[3] : 0x07U;
+        for (uint16_t arg = 0U; arg <= 0xFFU; arg++) {
+            wd_clear();
+            EPD_WriteCmd(cmd);
+            EPD_WriteData((uint8_t)arg);
+            gpio_write(GPIO_EPD_CS, 1);
+            sleep_us(200);
+            uc8179_dbg_read_reg(0x70, rev, 3U);
+            if (rev[2] != 0x13U) {
+                hit = 1U;
+                hit_cmd = cmd;
+                hit_arg = (uint8_t)arg;
+                break;
+            }
+        }
+    } else if (flags & 0x08U) {
+        uint8_t start_op = (len >= 4U) ? cfg[3] : 0x05U;
+        uint8_t end_op = (len >= 5U) ? cfg[4] : 0x0FU;
+        bool has_arg = (len >= 6U);
+        uint8_t arg = has_arg ? cfg[5] : 0U;
+        for (uint16_t op = start_op; op <= end_op; op++) {
+            if (op == 0x04U || op == 0x10U || op == 0x12U || op == 0x13U || op == 0x17U) {
+                continue;
+            }
+            wd_clear();
+            EPD_WriteCmd((uint8_t)op);
+            if (has_arg) {
+                EPD_WriteData(arg);
+            }
+            gpio_write(GPIO_EPD_CS, 1);
+            sleep_us(200);
+            uc8179_dbg_read_reg(0x70, rev, 3U);
+            if (rev[2] != 0x13U) {
+                hit = 1U;
+                hit_cmd = (uint8_t)op;
+                hit_arg = arg;
+                break;
+            }
+        }
+    } else {
+        uint16_t pos = 3U;
+        while (pos < len) {
+            wd_clear();
+            uint8_t ins = cfg[pos];
+            if (ins == 0x01U) {
+                if (pos + 3U > len) break;
+                uint8_t cmd = cfg[pos + 1U];
+                uint8_t n = cfg[pos + 2U];
+                if (pos + 3U + n > len) break;
+                EPD_WriteCmd(cmd);
+                for (uint8_t i = 0U; i < n; i++) {
+                    EPD_WriteData(cfg[pos + 3U + i]);
+                }
+                gpio_write(GPIO_EPD_CS, 1);
+                pos = (uint16_t)(pos + 3U + n);
+            } else if (ins == 0x02U) {
+                if (pos + 2U > len) break;
+                epd_delay_ms(cfg[pos + 1U]);
+                pos = (uint16_t)(pos + 2U);
+            } else if (ins == 0x03U) {
+                if (pos + 2U > len) break;
+                EPD_CheckStatus((int)cfg[pos + 1U] * 10);
+                pos = (uint16_t)(pos + 2U);
+            } else if (ins == 0x04U) {
+                if (pos + 3U > len) break;
+                gpio_write(GPIO_EPD_CS, 1);
+                gpio_write(GPIO_EPD_RESET, 0);
+                epd_delay_ms(cfg[pos + 1U]);
+                gpio_write(GPIO_EPD_RESET, 1);
+                epd_delay_ms(cfg[pos + 2U]);
+                EPD_CheckStatus(500);
+                pos = (uint16_t)(pos + 3U);
+            } else if (ins == 0x05U) {
+                if (pos + 3U > len) break;
+                gpio_write(GPIO_EPD_CS, 0);
+                gpio_write(GPIO_EPD_CLK, 0);
+                EPD_ENABLE_WRITE_CMD();
+                EPD_SPI_Write(cfg[pos + 1U]);
+                gpio_write(GPIO_EPD_CS, 1);
+                sleep_us(10);
+                gpio_write(GPIO_EPD_CS, 0);
+                gpio_write(GPIO_EPD_CLK, 0);
+                EPD_ENABLE_WRITE_DATA();
+                EPD_SPI_Write(cfg[pos + 2U]);
+                gpio_write(GPIO_EPD_CS, 1);
+                pos = (uint16_t)(pos + 3U);
+            } else {
+                break;
+            }
+        }
+    }
+
+    if (post_delay_ms > 0U) {
+        epd_delay_ms(post_delay_ms);
+    }
+
+    if (flags & 0x02U) {
+        uc8179_dbg_read_reg(0x70, rev, 3U);
+        uc8179_dbg_read_reg(0x71, &flg, 1U);
+    }
+
+    uint8_t busy_after = EPD_IS_BUSY() ? 1U : 0U;
+
+    switch (pin_mode) {
+        case 1U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_UP_DOWN_FLOAT);
+            break;
+        case 2U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_1M);
+            break;
+        case 3U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_PULLDOWN_100K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_PULLDOWN_100K);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_PULLDOWN_100K);
+            break;
+        case 4U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 0U, PM_PIN_PULLDOWN_100K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_10K);
+            break;
+        case 5U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_UP_DOWN_FLOAT);
+            break;
+        case 6U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   1U, PM_PIN_PULLUP_10K);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  1U, PM_PIN_PULLUP_10K);
+            break;
+        case 7U:
+            uc8179_dbg_iso_pin(GPIO_EPD_BUSY,  0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_RESET, 1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_CS,    1U, PM_PIN_PULLUP_1M);
+            uc8179_dbg_iso_pin(GPIO_EPD_DC,    0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_CLK,   0U, PM_PIN_UP_DOWN_FLOAT);
+            uc8179_dbg_iso_pin(GPIO_EPD_MOSI,  0U, PM_PIN_UP_DOWN_FLOAT);
+            break;
+        case 0U:
+        default:
+            EPD_isolate_pins();
+            break;
+    }
+
+    out[0] = hit;
+    out[1] = hit_cmd;
+    out[2] = hit_arg;
+    out[3] = rev[0];
+    out[4] = rev[1];
+    out[5] = rev[2];
+    out[6] = flg;
+    out[7] = busy_after;
+    return 8U;
 }
 
 uint16_t epd_debug_uc8179_read_info(uint8_t *out, uint16_t max_len) {

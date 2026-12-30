@@ -813,15 +813,35 @@ void epd_hw_trigger_refresh(epd_refresh_mode_t mode, uint8_t *temp_out) {
 
 void epd_hw_set_sleep(void) {
 #if EPD_UC8179_LEGACY_1B_CDI
-    // Skip 0x02 POF: on this 1-byte-CDI silicon, POF (and 0x00 SHD_N=0) kicks the
-    // panel and washes out colors over ~20s. A hardware RESET pulse cleanly drops
-    // PON=0 (0x71 FLG -> 0x13) without panel kick, then 0x07 0xA5 enters ~1 uA DSLP.
+    // Skip 0x02 POF: on this 1-byte-CDI silicon (REV=FFFF13), POF (and 0x00 SHD_N=0)
+    // kicks the panel and washes out colors over ~20s. However, 0x07 0xA5 (DSLP) is
+    // silently ignored whenever PON=0 (leaving ~17.5 uA standby LDO active).
+    // PPK2-verified zero-HV sequence (~2.50 uA total @ 3.3 V, 1.82 uA @ 2.8 V):
+    //   1. Hardware RESET cleanly drops any active refresh HV without panel kick.
+    //   2. 0x01 PWR = 00 00 00 00 00 disables internal VGH/VGL/VDH/VDL/VDHR boosters
+    //      so 0x04 PON never generates HV or disturbs the displayed image.
+    //   3. 0x04 PON sets PON=1 to unlock the DSLP gate.
+    //   4. 0x07 0xA5 enters true Deep Sleep (BUSY_N=0, < 0.2 uA EPD draw).
     gpio_write(GPIO_EPD_CS, 1);
     gpio_write(GPIO_EPD_RESET, 0);
     epd_delay_ms(10);
     gpio_write(GPIO_EPD_RESET, 1);
     epd_delay_ms(10);
     EPD_CheckStatus(500);
+
+    EPD_WriteCmd(0x01);
+    EPD_WriteData(0x00);
+    EPD_WriteData(0x00);
+    EPD_WriteData(0x00);
+    EPD_WriteData(0x00);
+    EPD_WriteData(0x00);
+    gpio_write(GPIO_EPD_CS, 1);
+
+    EPD_WriteCmd(0x04);
+    gpio_write(GPIO_EPD_CS, 1);
+    epd_delay_ms(5);
+    EPD_CheckStatus(500);
+
     EPD_WriteCmd(0x07);
     EPD_WriteData(0xA5);
     gpio_write(GPIO_EPD_CS, 1);
