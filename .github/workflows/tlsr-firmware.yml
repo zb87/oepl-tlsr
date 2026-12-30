@@ -129,6 +129,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
@@ -149,7 +152,6 @@ jobs:
       - name: Publish manual v* release
         if: github.ref_type == 'tag'
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           PRERELEASE_FLAG=""
@@ -165,15 +167,15 @@ jobs:
             --release-tag "${TAG_NAME}" \
             --channel "${CHANNEL}" \
             --out dist/manifest.json
-          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release edit "${TAG_NAME}" \
+          if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" \
               --title "TLSR8258 Firmware ${TAG_NAME}" \
               --notes-file build-meta/release_notes.md \
               ${PRERELEASE_FLAG} \
               ${LATEST_FLAG}
-            gh release upload "${TAG_NAME}" dist/* --clobber
+            gh release upload "${TAG_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create "${TAG_NAME}" dist/* \
+            gh release create "${TAG_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" \
               --title "TLSR8258 Firmware ${TAG_NAME}" \
               --notes-file build-meta/release_notes.md \
               --verify-tag \
@@ -183,8 +185,6 @@ jobs:
 
       - name: Update rolling latest pre-release and auto-publish versioned release
         if: github.ref_type != 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           source build-meta/versions.env
@@ -207,15 +207,15 @@ jobs:
             --out dist/manifest.json
 
           LATEST_TITLE="TLSR8258 Firmware (Latest Main — Tag v${TAG_VERSION} / AP v${AP_VERSION})"
-          if gh release view latest >/dev/null 2>&1; then
-            gh release edit latest \
+          if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit latest --repo "${GITHUB_REPOSITORY}" \
               --title "${LATEST_TITLE}" \
               --notes-file build-meta/release_notes.md \
               --prerelease \
               --latest=false
-            gh release upload latest dist/* --clobber
+            gh release upload latest dist/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create latest dist/* \
+            gh release create latest dist/* --repo "${GITHUB_REPOSITORY}" \
               --title "${LATEST_TITLE}" \
               --notes-file build-meta/release_notes.md \
               --prerelease \
@@ -223,7 +223,7 @@ jobs:
           fi
 
           # 2. Auto-create formal bundled release when Tag or AP code version changes
-          if gh release view "${AUTO_RELEASE_TAG}" >/dev/null 2>&1 || \
+          if gh release view "${AUTO_RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
              gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${AUTO_RELEASE_TAG}" >/dev/null 2>&1; then
             echo "Release ${AUTO_RELEASE_TAG} already exists; skipping formal release creation."
           else
@@ -238,7 +238,7 @@ jobs:
               --channel stable \
               --out dist/manifest.json
 
-            gh release create "${AUTO_RELEASE_TAG}" dist/* \
+            gh release create "${AUTO_RELEASE_TAG}" dist/* --repo "${GITHUB_REPOSITORY}" \
               --title "${RELEASE_TITLE}" \
               --notes-file build-meta/release_notes.md \
               --verify-tag \
