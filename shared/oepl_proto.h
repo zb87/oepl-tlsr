@@ -238,6 +238,11 @@ struct __packed oepl_block_request_ack {
 // (OEPL_ADR_TX_SUCCESS_OFFSET + pct) for pct in [0..100]
 #define OEPL_ADR_TX_SUCCESS_OFFSET   1
 
+// Optional Telink IMAGE_TYPE (uint16_t little-endian) in oepl_avail_data_req.reserved[2..3]:
+// 0x0000 = legacy/unreported; 0x02xx (excluding 0x02F8 AP) = exact TLSR8258 board target.
+#define OEPL_ADR_IMAGE_TYPE_LO_IDX   2
+#define OEPL_ADR_IMAGE_TYPE_HI_IDX   3
+
 // Wakeup Reasons
 #define WAKEUP_REASON_TIMED          0x00
 #define WAKEUP_REASON_BOOT           0x01

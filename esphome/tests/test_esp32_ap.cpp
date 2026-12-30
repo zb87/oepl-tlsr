@@ -7,6 +7,7 @@
 
 #include <cJSON.h>
 
+#include "firmware_updater.h"
 #include "image_pipeline.h"
 #include "oepl_proto.h"
 #include "oepl_radio_v2.h"
@@ -1791,6 +1792,426 @@ static void test_selective_g5_capability_and_label() {
     printf("PASS: test_selective_g5_capability_and_label\n");
 }
 
+static std::vector<uint8_t> make_fake_telink_fw(uint16_t image_type, uint32_t file_version, size_t size = 1028) {
+    assert(size >= 64 && (size % 16) == 4);
+    std::vector<uint8_t> fw(size, 0xA5);
+    fw[0x02] = static_cast<uint8_t>(file_version & 0xFFu);
+    fw[0x03] = static_cast<uint8_t>((file_version >> 8) & 0xFFu);
+    fw[0x04] = static_cast<uint8_t>((file_version >> 16) & 0xFFu);
+    fw[0x05] = static_cast<uint8_t>((file_version >> 24) & 0xFFu);
+    fw[0x06] = TLSR_OTA_TELINK_MAGIC0;
+    fw[0x07] = TLSR_OTA_TELINK_MAGIC1;
+    fw[0x08] = TLSR_OTA_FLAG_VALID;
+    fw[0x09] = 0x4EU;
+    fw[0x0A] = 0x4CU;
+    fw[0x0B] = 0x54U;
+    fw[0x12] = static_cast<uint8_t>(TLSR_OTA_MFR_TELINK & 0xFFu);
+    fw[0x13] = static_cast<uint8_t>((TLSR_OTA_MFR_TELINK >> 8) & 0xFFu);
+    fw[0x14] = static_cast<uint8_t>(image_type & 0xFFu);
+    fw[0x15] = static_cast<uint8_t>((image_type >> 8) & 0xFFu);
+    fw[0x18] = static_cast<uint8_t>(size & 0xFFu);
+    fw[0x19] = static_cast<uint8_t>((size >> 8) & 0xFFu);
+    fw[0x1A] = static_cast<uint8_t>((size >> 16) & 0xFFu);
+    fw[0x1B] = static_cast<uint8_t>((size >> 24) & 0xFFu);
+    const uint32_t crc = tlsr_ota_crc32_update(0xFFFFFFFFUL, fw.data(), size - 4u);
+    fw[size - 4u] = static_cast<uint8_t>(crc & 0xFFu);
+    fw[size - 3u] = static_cast<uint8_t>((crc >> 8) & 0xFFu);
+    fw[size - 2u] = static_cast<uint8_t>((crc >> 16) & 0xFFu);
+    fw[size - 1u] = static_cast<uint8_t>((crc >> 24) & 0xFFu);
+    return fw;
+}
+
+static std::string sha256_hex_of(const std::vector<uint8_t> &buf) {
+    oepl_ap::Sha256Ctx ctx;
+    ctx.init();
+    ctx.update(buf.data(), buf.size());
+    return ctx.final_hex();
+}
+
+static uint32_t read_tail_crc(const std::vector<uint8_t> &buf) {
+    const size_t n = buf.size();
+    return static_cast<uint32_t>(buf[n - 4u]) |
+           (static_cast<uint32_t>(buf[n - 3u]) << 8) |
+           (static_cast<uint32_t>(buf[n - 2u]) << 16) |
+           (static_cast<uint32_t>(buf[n - 1u]) << 24);
+}
+
+static void test_fw_updater_helpers_and_security() {
+    // FIPS 180-4 SHA-256 test vector
+    {
+        oepl_ap::Sha256Ctx ctx;
+        ctx.init();
+        const char *msg = "abc";
+        ctx.update(reinterpret_cast<const uint8_t *>(msg), 3);
+        assert(ctx.final_hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    // URL allowlist & redirect resolution
+    const std::string murl = "https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json";
+    assert(oepl_ap::is_firmware_url_allowed(murl, murl));
+    assert(oepl_ap::is_firmware_url_allowed("https://objects.githubusercontent.com/abc", murl));
+    assert(oepl_ap::is_firmware_url_allowed("https://release-assets.githubusercontent.com/abc?sig=1", murl));
+    assert(oepl_ap::is_firmware_url_allowed("https://github-releases.githubusercontent.com/abc", murl));
+    assert(!oepl_ap::is_firmware_url_allowed("https://evil.example.com/fw.bin", murl));
+    assert(!oepl_ap::is_firmware_url_allowed("https://github.com@evil.example.com/fw.bin", murl));
+    assert(!oepl_ap::is_firmware_url_allowed("http://github.com/zb87/oepl-tlsr/fw.bin", murl, true, "https"));
+    assert(oepl_ap::is_firmware_url_allowed("https://my-mirror.local:8443/fw.bin",
+                                            "https://my-mirror.local:8443/manifest.json"));
+    assert(!oepl_ap::is_firmware_url_allowed("https://my-mirror.local:8444/fw.bin",
+                                             "https://my-mirror.local:8443/manifest.json"));
+
+    std::string resolved;
+    assert(oepl_ap::resolve_redirect_url("https://github.com/a/b", "/c/d?x=1", &resolved));
+    assert(resolved == "https://github.com/c/d?x=1");
+    assert(!oepl_ap::resolve_redirect_url("https://github.com/a/b", "//evil.com/x", &resolved));
+    std::string huge_loc = "https://github.com/" + std::string(2100, 'a');
+    assert(!oepl_ap::resolve_redirect_url("https://github.com/a/b", huge_loc, &resolved));
+
+    // Streaming Telink CRC-32 validator with tiny 1 B and 3 B chunks
+    const auto fw = make_fake_telink_fw(0x0243U, 0x01211001UL, 1028);
+    const uint32_t crc = read_tail_crc(fw);
+    const std::string sha = sha256_hex_of(fw);
+    for (size_t step : {size_t(1), size_t(3), size_t(7), size_t(256)}) {
+        oepl_ap::TelinkStreamValidator val;
+        val.reset(static_cast<uint32_t>(fw.size()), 0x0243U, 0x01211001UL, crc, sha);
+        for (size_t off = 0; off < fw.size(); off += step) {
+            const size_t n = std::min(step, fw.size() - off);
+            assert(val.feed(fw.data() + off, n));
+        }
+        struct tlsr_ota_image_meta meta{};
+        std::string err;
+        assert(val.finalize(&meta, &err));
+        assert(meta.image_type == 0x0243U);
+        assert(meta.crc32 == crc);
+    }
+
+    // Unsigned 32-bit CRC >= 0x80000000 must NOT be clamped by cJSON valueint
+    const std::string high_crc_json =
+        "{"
+        "\"schema_version\":1,\"repo\":\"zb87/oepl-tlsr\",\"channel\":\"stable\","
+        "\"release_tag\":\"fw-tag1.33-ap0.41.1\",\"commit\":\"abcdef0\",\"built_at\":\"2026-12-30T10:00:00Z\","
+        "\"ap_radio\":{\"target\":\"ap-radio\",\"version\":\"0.41.1\",\"fw_version\":41,\"file_version\":2686977,"
+        "\"hw_type\":248,\"image_type\":760,\"filename\":\"oepl_tlsr_ap.bin\","
+        "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.41.1/oepl_tlsr_ap.bin\","
+        "\"size\":1028,\"crc32\":3735928559,\"sha256\":\"" + sha + "\"},"
+        "\"tags\":[{\"target\":\"endor0420\",\"hardware\":\"BLOZI Endor 4.2\",\"version\":\"1.33\","
+        "\"sw_version\":289,\"file_version\":18944001,\"hw_type\":99,\"image_type\":579,"
+        "\"filename\":\"tlsr-oepl-endor0420.bin\","
+        "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.41.1/tlsr-oepl-endor0420.bin\","
+        "\"size\":1028,\"crc32\":3735928559,\"sha256\":\"" + sha + "\"}]"
+        "}";
+    oepl_ap::FirmwareManifest mf;
+    std::string perr;
+    assert(oepl_ap::parse_manifest_json(high_crc_json, murl, &mf, &perr));
+    assert(mf.ap_radio.crc32 == 0xDEADBEEFu);
+    assert(mf.tags[0].crc32 == 0xDEADBEEFu);
+    assert(oepl_ap::format_ap_file_version(0x00290001u) == "0.41.1");
+
+    printf("PASS: test_fw_updater_helpers_and_security\n");
+}
+
+static void test_tag_db_image_type_and_fw_updater() {
+    for (bool sim_psram : {false, true}) {
+        oepl_ap::set_host_psram_sim_for_test(sim_psram, 8u * 1024u * 1024u);
+        const std::string dir = sim_psram ? "/tmp/oepl_fwupd_psram" : "/tmp/oepl_fwupd_spiffs";
+        const int mk_rc = std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str());
+        assert(mk_rc == 0);
+
+        oepl_ap::TagDB db(dir);
+        oepl_ap::V2HostHal hal{};
+        hal.millis = []() -> uint32_t { return 1000; };
+        hal.epoch_sec = []() -> uint32_t { return 1767085000; };
+        oepl_ap::V2Transport transport(db, hal);
+
+        // 1. TagDB reserved[2..3] parsing + persistence + no spurious dirty flag
+        const uint8_t mac_e1[8] = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+        const uint8_t mac_e2[8] = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02};
+        const uint8_t mac_leg_uniq[8] = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03};
+        const uint8_t mac_leg_amb[8] = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04};
+        const uint8_t mac_ver0[8] = {0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05};
+
+        struct oepl_avail_data_req adr{};
+        adr.hwType = 0x63;
+        adr.tagSoftwareVersion = 0x0120; // v1.32
+        adr.reserved[2] = 0x43;
+        adr.reserved[3] = 0x02; // endor0420 = 0x0243
+        db.upsert_from_checkin(mac_e1, adr, -55, 200, 1767085000, false, nullptr);
+        db.upsert_from_checkin(mac_e2, adr, -56, 200, 1767085000, false, nullptr);
+        assert(db.save_db());
+        assert(!db.has_pending_persistence());
+        // Repeat identical check-in must NOT re-dirty db
+        db.upsert_from_checkin(mac_e1, adr, -54, 200, 1767085040, false, nullptr);
+        assert(!db.has_pending_persistence());
+
+        // Reject invalid image_type values (0x0200, 0x02F8, 0x9999)
+        oepl_ap::TagRecord rcheck;
+        adr.reserved[2] = 0xF8; adr.reserved[3] = 0x02;
+        db.upsert_from_checkin(mac_e1, adr, -54, 200, 1767085080, false, &rcheck);
+        assert(rcheck.image_type == 0x0243U);
+        adr.reserved[2] = 0x00; adr.reserved[3] = 0x02;
+        db.upsert_from_checkin(mac_e1, adr, -54, 200, 1767085090, false, &rcheck);
+        assert(rcheck.image_type == 0x0243U);
+
+        // Verify persistence round-trip
+        oepl_ap::TagDB db2(dir);
+        assert(db2.load());
+        assert(db2.get_tag(mac_e1, &rcheck));
+        assert(rcheck.image_type == 0x0243U);
+
+        // Add legacy unique (m3na, hwType=0x45), legacy ambiguous (hwType=0x63), and sw_version==0 tags
+        struct oepl_avail_data_req adr_m3{};
+        adr_m3.hwType = 0x45;
+        adr_m3.tagSoftwareVersion = 0x0120;
+        db.upsert_from_checkin(mac_leg_uniq, adr_m3, -55, 200, 1767085000, false, nullptr);
+
+        struct oepl_avail_data_req adr_amb{};
+        adr_amb.hwType = 0x63;
+        adr_amb.tagSoftwareVersion = 0x0120;
+        db.upsert_from_checkin(mac_leg_amb, adr_amb, -55, 200, 1767085000, false, nullptr);
+
+        struct oepl_avail_data_req adr_v0{};
+        adr_v0.hwType = 0x45;
+        adr_v0.tagSoftwareVersion = 0;
+        db.upsert_from_checkin(mac_ver0, adr_v0, -55, 200, 1767085000, false, nullptr);
+
+        // Build valid fake binaries for ap-radio, endor0420, xl3na, m3na
+        const auto fw_ap = make_fake_telink_fw(0x02F8U, 0x002A0000UL, 1028);
+        const auto fw_e42 = make_fake_telink_fw(0x0243U, 0x01211001UL, 1028);
+        const auto fw_xl3 = make_fake_telink_fw(0x0242U, 0x01211001UL, 1028);
+        const auto fw_m3 = make_fake_telink_fw(0x0231U, 0x01211001UL, 1028);
+
+        const std::string manifest_json =
+            "{"
+            "\"schema_version\":1,\"repo\":\"zb87/oepl-tlsr\",\"channel\":\"stable\","
+            "\"release_tag\":\"fw-tag1.33-ap0.42.0\",\"commit\":\"1234567\",\"built_at\":\"2026-12-30T10:00:00Z\","
+            "\"ap_radio\":{\"target\":\"ap-radio\",\"version\":\"0.42.0\",\"fw_version\":42,\"file_version\":2752512,"
+            "\"hw_type\":248,\"image_type\":760,\"filename\":\"oepl_tlsr_ap.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.42.0/oepl_tlsr_ap.bin\","
+            "\"size\":" + std::to_string(fw_ap.size()) + ",\"crc32\":" + std::to_string(read_tail_crc(fw_ap)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_ap) + "\"},"
+            "\"tags\":["
+            "{\"target\":\"endor0420\",\"hardware\":\"BLOZI Endor 4.2\",\"version\":\"1.33\",\"sw_version\":289,"
+            "\"file_version\":18944001,\"hw_type\":99,\"image_type\":579,\"filename\":\"tlsr-oepl-endor0420.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.42.0/tlsr-oepl-endor0420.bin\","
+            "\"size\":" + std::to_string(fw_e42.size()) + ",\"crc32\":" + std::to_string(read_tail_crc(fw_e42)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_e42) + "\"},"
+            "{\"target\":\"xl3na\",\"hardware\":\"Hanshow XL3N@\",\"version\":\"1.33\",\"sw_version\":289,"
+            "\"file_version\":18944001,\"hw_type\":99,\"image_type\":578,\"filename\":\"tlsr-oepl-xl3na.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.42.0/tlsr-oepl-xl3na.bin\","
+            "\"size\":" + std::to_string(fw_xl3.size()) + ",\"crc32\":" + std::to_string(read_tail_crc(fw_xl3)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_xl3) + "\"},"
+            "{\"target\":\"m3na\",\"hardware\":\"Hanshow M3N@\",\"version\":\"1.33\",\"sw_version\":289,"
+            "\"file_version\":18944001,\"hw_type\":69,\"image_type\":561,\"filename\":\"tlsr-oepl-m3na.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.42.0/tlsr-oepl-m3na.bin\","
+            "\"size\":" + std::to_string(fw_m3.size()) + ",\"crc32\":" + std::to_string(read_tail_crc(fw_m3)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_m3) + "\"}"
+            "]}";
+
+        int dl_e42_count = 0;
+        int dl_m3_count = 0;
+        bool tamper_next = false;
+
+        oepl_ap::FirmwareUpdater upd(db, transport);
+        upd.set_http_fetch_fn([&](const std::string &url, size_t,
+                                  const oepl_ap::HttpChunkFn &on_chunk,
+                                  const oepl_ap::HttpProgressFn &on_prog,
+                                  std::string *err_out) -> bool {
+            const std::vector<uint8_t> *src = nullptr;
+            if (url.find("manifest.json") != std::string::npos) {
+                return on_chunk(reinterpret_cast<const uint8_t *>(manifest_json.data()), manifest_json.size());
+            } else if (url.find("endor0420") != std::string::npos) {
+                dl_e42_count++;
+                src = &fw_e42;
+            } else if (url.find("m3na") != std::string::npos) {
+                dl_m3_count++;
+                src = &fw_m3;
+            } else if (url.find("xl3na") != std::string::npos) {
+                src = &fw_xl3;
+            } else if (url.find("oepl_tlsr_ap") != std::string::npos) {
+                src = &fw_ap;
+            }
+            if (!src) { *err_out = "404"; return false; }
+            std::vector<uint8_t> copy = *src;
+            if (tamper_next) {
+                tamper_next = false;
+                copy[40] ^= 0xFFu;
+            }
+            if (!on_chunk(copy.data(), copy.size())) return false;
+            if (on_prog) on_prog(copy.size(), copy.size());
+            return true;
+        });
+
+        assert(upd.start_check().ok);
+        assert(upd.status().manifest_loaded);
+
+        // Wrong IMAGE_TYPE rejected for exact tag
+        auto bad_t = upd.start_apply_tag(mac_e1, "xl3na", 15);
+        assert(!bad_t.ok && bad_t.http_status == 400);
+
+        // SHA-256 tamper rejected
+        tamper_next = true;
+        upd.start_apply_tag(mac_e1, "endor0420", 15);
+        assert(upd.status().state == oepl_ap::UpdaterState::ERROR);
+        assert(upd.status().error_msg.find("SHA-256") != std::string::npos ||
+               upd.status().error_msg.find("CRC-32") != std::string::npos);
+
+        // Batch all_outdated=1: queues mac_e1, mac_e2 (1 download shared!), mac_leg_uniq (1 download)
+        // Skips mac_leg_amb (ambiguous 0x63) and ignores mac_ver0 (sw_version==0)
+        dl_e42_count = 0;
+        dl_m3_count = 0;
+        auto batch = upd.start_apply_all_outdated(15);
+        assert(batch.ok && batch.batch_total == 3 && batch.batch_skipped == 1);
+        assert(upd.status().state == oepl_ap::UpdaterState::DONE);
+        assert(upd.status().batch_queued == 3);
+        assert(dl_e42_count == 1 && dl_m3_count == 1);
+
+        // Repeating batch skips all 3 already-queued FW tags + 1 ambiguous tag
+        auto batch2 = upd.start_apply_all_outdated(15);
+        assert(batch2.ok && batch2.batch_total == 0 && batch2.batch_skipped == 4);
+
+        // Shared SPIFFS file refcounting check
+        if (!sim_psram) {
+            oepl_ap::TagRecord r1, r2;
+            assert(db.get_tag(mac_e1, &r1) && db.get_tag(mac_e2, &r2));
+            assert(!r1.pending_file.empty() && r1.pending_file == r2.pending_file);
+            const std::string shared_path = r1.pending_file;
+            assert(db.clear_pending(mac_e1));
+            db.flush_deferred_persistence(false);
+            FILE *still_there = std::fopen(shared_path.c_str(), "rb");
+            assert(still_there != nullptr);
+            std::fclose(still_there);
+            assert(db.clear_pending(mac_e2));
+            db.flush_deferred_persistence(false);
+            FILE *gone = std::fopen(shared_path.c_str(), "rb");
+            assert(gone == nullptr);
+        }
+
+        // AP offline check
+        auto ap_off = upd.start_apply_ap(false);
+        assert(!ap_off.ok && ap_off.http_status == 503);
+
+        const int rm_rc = std::system(("rm -rf " + dir).c_str());
+        assert(rm_rc == 0);
+    }
+    // Online AP Radio tests: version gating, force=1 reinstall keeping force_type=false, and WAIT_REBOOT interlock
+    {
+        oepl_ap::set_host_psram_sim_for_test(false);
+        const std::string dir = "/tmp/oepl_fwupd_ap_online";
+        const int mk_rc = std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str());
+        assert(mk_rc == 0);
+
+        const auto fw_ap = make_fake_telink_fw(0x02F8U, FILE_VERSION, 1028);
+        const std::string mjson =
+            "{\"schema_version\":1,\"repo\":\"zb87/oepl-tlsr\",\"channel\":\"stable\","
+            "\"release_tag\":\"fw-tag1.33-ap0.41.1\",\"commit\":\"abcdef0\",\"built_at\":\"2026-12-30T10:00:00Z\","
+            "\"ap_radio\":{\"target\":\"ap-radio\",\"version\":\"0.41.1\",\"fw_version\":41,"
+            "\"file_version\":" + std::to_string(FILE_VERSION) + ","
+            "\"hw_type\":248,\"image_type\":760,\"filename\":\"oepl_tlsr_ap.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.41.1/oepl_tlsr_ap.bin\","
+            "\"size\":" + std::to_string(fw_ap.size()) + ",\"crc32\":" + std::to_string(read_tail_crc(fw_ap)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_ap) + "\"},"
+            "\"tags\":[{\"target\":\"m3na\",\"hardware\":\"Hanshow M3N@\",\"version\":\"1.33\",\"sw_version\":289,"
+            "\"file_version\":18944001,\"hw_type\":69,\"image_type\":561,\"filename\":\"tlsr-oepl-m3na.bin\","
+            "\"url\":\"https://github.com/zb87/oepl-tlsr/releases/download/fw-tag1.33-ap0.41.1/tlsr-oepl-m3na.bin\","
+            "\"size\":1028,\"crc32\":" + std::to_string(read_tail_crc(fw_ap)) +
+            ",\"sha256\":\"" + sha256_hex_of(fw_ap) + "\"}]}";
+
+        g_esp_to_tlsr.clear();
+        g_tlsr_to_esp.clear();
+        g_rf_air_tx.clear();
+        std::memset(g_tlsr_flash, 0xFF, sizeof(g_tlsr_flash));
+        g_sim_ms = 1000;
+        g_tlsr_baud = V2_HANDSHAKE_BAUD;
+        g_esp_baud = V2_HANDSHAKE_BAUD;
+        g_tlsr_reboot_requested = false;
+        std::memcpy(g_tlsr_flash + TLSR_OTA_BANK0_ADDR, fw_ap.data(), fw_ap.size());
+
+        const uint8_t self_mac[8] = {0x01, 0x02, 0x03, 0xFE, 0xFF, 0x04, 0x05, 0x07};
+        oepl_mac_init(self_mac, 27, 10);
+
+        oepl_ap::TagDB db(dir);
+        {
+            auto c = db.get_config();
+            c.channel = 27;
+            db.set_config(c);
+        }
+        oepl_ap::V2HostHal hal;
+        hal.uart_write = [](const uint8_t *d, size_t n) {
+            for (size_t i = 0; i < n; i++) g_esp_to_tlsr.push_back({d[i], g_esp_baud});
+        };
+        hal.uart_read = [](uint8_t *out, size_t max_len) -> size_t {
+            size_t n = 0;
+            while (n < max_len && !g_tlsr_to_esp.empty() && g_tlsr_to_esp.front().second == g_esp_baud) {
+                out[n++] = g_tlsr_to_esp.front().first;
+                g_tlsr_to_esp.pop_front();
+            }
+            return n;
+        };
+        hal.uart_set_baud = [](uint32_t b) { g_esp_baud = b; };
+        hal.uart_flush_rx = []() { g_tlsr_to_esp.clear(); };
+        hal.set_radio_power = [](bool) {};
+        hal.millis = []() -> uint32_t { return g_sim_ms; };
+        hal.epoch_sec = []() -> uint32_t { return 1767085000u + (g_sim_ms / 1000u); };
+
+        oepl_ap::V2Transport esp(db, hal);
+        esp.start();
+        pump_loopback(esp, 60, 2);
+        assert(esp.is_online());
+        assert(esp.info().ota_supported && esp.info().file_version == FILE_VERSION);
+
+        oepl_ap::FirmwareUpdater upd(db, esp);
+        upd.set_http_fetch_fn([&](const std::string &url, size_t,
+                                  const oepl_ap::HttpChunkFn &on_chunk,
+                                  const oepl_ap::HttpProgressFn &on_prog,
+                                  std::string *err_out) -> bool {
+            if (url.find("manifest.json") != std::string::npos) {
+                return on_chunk(reinterpret_cast<const uint8_t *>(mjson.data()), mjson.size());
+            }
+            if (url.find("oepl_tlsr_ap") != std::string::npos) {
+                if (!on_chunk(fw_ap.data(), fw_ap.size())) return false;
+                if (on_prog) on_prog(fw_ap.size(), fw_ap.size());
+                return true;
+            }
+            *err_out = "404";
+            return false;
+        });
+
+        assert(upd.start_check().ok);
+        // Up to date with allow_same_or_downgrade=false -> 400
+        auto rej = upd.start_apply_ap(false);
+        assert(!rej.ok && rej.http_status == 400);
+
+        // force=1 reinstall -> starts OTA with force_type=false and sets ap_ota_started=true
+        auto ok_re = upd.start_apply_ap(true);
+        assert(ok_re.ok && upd.status().ap_ota_started);
+        // While OTA is active (including WAIT_REBOOT), second apply_ap returns 409
+        auto busy_re = upd.start_apply_ap(true);
+        assert(!busy_re.ok && busy_re.http_status == 409);
+
+        for (int step = 0; step < 600 && !g_tlsr_reboot_requested; step++) {
+            pump_loopback(esp, 1, 2);
+        }
+        assert(g_tlsr_reboot_requested);
+        // Verify WAIT_REBOOT interlock specifically returns 409
+        assert(esp.ota_status().state == oepl_ap::TlsrOtaState::WAIT_REBOOT);
+        auto wr_re = upd.start_apply_ap(true);
+        assert(!wr_re.ok && wr_re.http_status == 409);
+
+        g_tlsr_reboot_requested = false;
+        g_tlsr_baud = V2_HANDSHAKE_BAUD;
+        oepl_mac_init(self_mac, 27, 10);
+        for (int step = 0; step < 100 && esp.ota_status().state != oepl_ap::TlsrOtaState::DONE; step++) {
+            pump_loopback(esp, 1, 2);
+        }
+        assert(esp.ota_status().state == oepl_ap::TlsrOtaState::DONE);
+
+        const int rm_rc = std::system(("rm -rf " + dir).c_str());
+        assert(rm_rc == 0);
+    }
+    oepl_ap::set_host_psram_sim_for_test(false);
+    printf("PASS: test_tag_db_image_type_and_fw_updater\n");
+}
+
 int main() {
     test_tag_db_and_json();
     test_deferred_persistence_and_orphan_cleanup();
@@ -1805,6 +2226,8 @@ int main() {
     test_auto_channel_selection();
     test_debug_protocol_and_tag_return();
     test_selective_g5_capability_and_label();
+    test_fw_updater_helpers_and_security();
+    test_tag_db_image_type_and_fw_updater();
     printf("ALL ESP32 AP COMPONENT UNIT TESTS PASSED!\n");
     return 0;
 }

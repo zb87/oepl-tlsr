@@ -115,8 +115,10 @@ Once linked, each wakeup triggers `oepl_tag_poll()`:
      - `WAKEUP_REASON_BUTTON1` (`0x04`) / `BUTTON2` (`0x05`): Physical button press.
      - `WAKEUP_REASON_FIRSTBOOT` (`0xFC`) / `NETWORK_SCAN` (`0xFD`).
    - `capabilities`: Bitmask (`CAP_HAS_NFC`, `CAP_NFC_WAKE`, `CAP_SUPPORTS_COMPRESSION`, `CAP_SUPPORTS_SELECTIVE`, etc.).
-   - `currentSoftwareVersion`: 16-bit firmware version.
-   - `tagSoftwareType`: `IMAGE_TYPE` identifier (`0x0226`..`0x0244`) for OTA matching.
+   - `currentSoftwareVersion`: 16-bit firmware version (`APP_RELEASE << 8 | APP_BUILD`).
+   - `reserved[0]`: Tag baseline TX power (`OEPL_ADR_TX_POWER_OFFSET + dbm`).
+   - `reserved[1]`: Tag sliding-window TX success rate (`OEPL_ADR_TX_SUCCESS_OFFSET + pct`, `0` = unreported).
+   - `reserved[2..3]`: Optional Telink `IMAGE_TYPE` (`uint16_t` little-endian, e.g., `0x0243` for `endor0420`; `0x0000` on legacy firmware) used by the AP to unambiguously match OTA binaries when boards share the same `hwType` (`0x63` / `0x36`).
 2. **Tag performs pre-TX CCA Mode 3 + randomized backoff** before every transmission:
    - `radio_hw_cca_clear()` checks Carrier Sense (`is_rf_receiving_pkt()` / `s_rx_irq_count`) OR Energy Detection (`rf_rssi_get_154() > -75 dBm`) across `4 × 128 µs = 512 µs` (bridging inter-frame + preamble gaps in AP `PKT_BLOCK_PART` bursts even on weak links).
    - **Async frames** (`PKT_AVAIL_DATA_REQ`, `PKT_TAG_RETURN_DATA`): up to `4` randomized backoffs in `50–150 ms` (`SUSPEND_MODE`).

@@ -274,6 +274,7 @@
     }
 
     .status-banner[data-kind="error"] { border-color: var(--accent); color: var(--accent); }
+    .status-banner[data-kind="warn"] { border-color: var(--warn); color: var(--warn); }
     .status-banner[data-kind="ok"] { color: var(--ok); }
 
     /* Responsive table pattern */
@@ -692,6 +693,221 @@
       white-space: nowrap;
     }
 
+    /* Firmware Updates tab */
+    .fw-card {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+      display: grid;
+      gap: 0.7rem;
+    }
+
+    .fw-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+    }
+
+    .fw-card-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 600;
+    }
+
+    .fw-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.45rem 0.9rem;
+      font-size: 0.88rem;
+    }
+
+    .fw-meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.1rem;
+      min-inline-size: 0;
+    }
+
+    .fw-meta-k {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .fw-meta-v {
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    .fw-table-container {
+      container-type: inline-size;
+      min-inline-size: 0;
+    }
+
+    .fw-tags-table {
+      inline-size: 100%;
+    }
+
+    .fw-tags-table tbody th {
+      white-space: nowrap;
+    }
+
+    .fw-tags-table select.fw-target-select {
+      min-block-size: 34px;
+      padding: 0.25rem 0.45rem;
+      font-size: 0.84rem;
+      max-inline-size: 270px;
+    }
+
+    .fw-board-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 0.1rem;
+      min-inline-size: 0;
+    }
+
+    .fw-tags-table .fw-ver-cell {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    @container (width < 680px) {
+      .fw-tags-table,
+      .fw-tags-table thead,
+      .fw-tags-table tbody,
+      .fw-tags-table tr,
+      .fw-tags-table th,
+      .fw-tags-table td {
+        display: block;
+      }
+
+      .fw-tags-table thead {
+        display: none;
+      }
+
+      .fw-tags-table tbody tr {
+        margin-block-end: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--surface);
+      }
+
+      .fw-tags-table tbody th {
+        position: static;
+        background: var(--surface-alt);
+        border-block-end: 1px solid var(--border);
+        white-space: normal;
+      }
+
+      .fw-tags-table td {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        border-block-end: 1px solid var(--border);
+        text-align: end;
+      }
+
+      .fw-tags-table td:last-child {
+        border-block-end: 0;
+      }
+
+      .fw-tags-table td::before {
+        content: attr(data-label);
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--muted);
+        text-align: start;
+        flex-shrink: 0;
+      }
+
+      .fw-tags-table select.fw-target-select {
+        max-inline-size: 210px;
+      }
+
+      .fw-tags-table .fw-board-wrap {
+        align-items: flex-end;
+        text-align: end;
+      }
+    }
+
+    progress.fw-prog {
+      appearance: none;
+      border: 0 solid;
+      border-radius: 1e5px;
+      overflow: clip;
+      background: var(--border);
+      container-type: inline-size;
+      --fw-indet-dur: 1.4s;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      progress.fw-prog { --fw-indet-dur: 8s; }
+    }
+
+    progress.fw-prog::-webkit-progress-bar {
+      background: transparent;
+    }
+
+    progress.fw-prog::-webkit-progress-value {
+      background: var(--accent);
+      border-radius: 1e5px;
+      transition: inline-size 0.25s;
+    }
+
+    progress.fw-prog::-moz-progress-bar {
+      background: var(--accent);
+      border-radius: 1e5px;
+      transition: inline-size 0.25s;
+    }
+
+    progress.fw-prog:indeterminate::-webkit-progress-value {
+      animation: fw-prog-indet var(--fw-indet-dur) infinite linear;
+    }
+
+    progress.fw-prog:indeterminate::-moz-progress-bar {
+      animation: fw-prog-indet var(--fw-indet-dur) infinite linear;
+    }
+
+    @keyframes fw-prog-indet {
+      from, to {
+        inline-size: 28%;
+        margin-right: auto;
+      }
+      from { translate: -100%; }
+      to { translate: 100cqi; }
+    }
+
+    .fw-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.55rem 0.75rem;
+    }
+
+    .fw-ttl-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .fw-ttl-inline input {
+      inline-size: 4.5rem;
+      min-block-size: 34px;
+      padding: 0.2rem 0.45rem;
+      font-variant-numeric: tabular-nums;
+    }
+
     .permit-btn,
     .refresh-btn {
       display: inline-flex;
@@ -965,6 +1181,7 @@
       <button type="button" role="tab" id="tabImageBtn" aria-selected="false" aria-controls="panelImage" tabindex="-1">Image</button>
       <button type="button" role="tab" id="tabTagCfgBtn" aria-selected="false" aria-controls="panelTagCfg" tabindex="-1">Tag Settings</button>
       <button type="button" role="tab" id="tabApCfgBtn" aria-selected="false" aria-controls="panelApCfg" tabindex="-1">AP Settings</button>
+      <button type="button" role="tab" id="tabUpdatesBtn" aria-selected="false" aria-controls="panelUpdates" tabindex="-1">Updates</button>
       <button type="button" role="tab" id="tabEventsBtn" aria-selected="false" aria-controls="panelEvents" tabindex="-1">Events (<span id="evtCountBadge">0</span>)</button>
       <button type="button" role="tab" id="tabDebugBtn" aria-selected="false" aria-controls="panelDebug" tabindex="-1">Debug (<span id="dbgCountBadge">0</span>)</button>
     </div>
@@ -1380,6 +1597,92 @@
       </div>
     </div>
 
+    <div id="panelUpdates" role="tabpanel" aria-labelledby="tabUpdatesBtn" hidden>
+      <div class="panel-stack">
+        <section class="tab-section" aria-labelledby="fw-upd-heading">
+          <div class="section-head">
+            <h2 id="fw-upd-heading">Online Firmware Updates (Stable)</h2>
+            <div class="btn-row">
+              <button type="button" class="primary" id="fwCheckBtn">Check for Updates</button>
+            </div>
+          </div>
+
+          <div id="fwStatusMsg" class="status-banner" role="status" aria-live="polite">
+            Click &ldquo;Check for Updates&rdquo; to query the latest stable GitHub Release manifest.
+          </div>
+          <div id="fwReleaseMeta" class="muted mono" hidden></div>
+          <progress id="fwUpdProg" class="fw-prog" aria-label="Firmware update progress" value="0" max="1" hidden></progress>
+
+          <div class="fw-card" aria-labelledby="fw-ap-heading">
+            <div class="fw-card-head">
+              <div class="fw-card-title">
+                <span id="fw-ap-heading">AP Radio Coprocessor (TLSR8258)</span>
+                <span id="fwApBadge" class="badge">Not checked</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="fwApUpdateBtn" disabled>Download &amp; Flash AP Radio</button>
+              </div>
+            </div>
+            <div class="fw-meta-grid">
+              <div class="fw-meta-item">
+                <span class="fw-meta-k">Current Version</span>
+                <span class="fw-meta-v mono" id="fwApCur">-</span>
+              </div>
+              <div class="fw-meta-item">
+                <span class="fw-meta-k">Latest Stable</span>
+                <span class="fw-meta-v mono" id="fwApLatest">-</span>
+              </div>
+              <div class="fw-meta-item">
+                <span class="fw-meta-k">Binary Size</span>
+                <span class="fw-meta-v mono" id="fwApSize">-</span>
+              </div>
+              <div class="fw-meta-item">
+                <span class="fw-meta-k">Active Bank</span>
+                <span class="fw-meta-v mono" id="fwApBank">-</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="fw-card" aria-labelledby="fw-tags-heading">
+            <div class="fw-card-head">
+              <div class="fw-card-title">
+                <span id="fw-tags-heading">Connected Tags</span>
+                <span id="fwTagsSummary" class="muted" style="font-weight:400;font-size:0.84rem"></span>
+              </div>
+              <div class="fw-controls">
+                <label class="fw-ttl-inline" for="fwTagTtl">
+                  <span>TTL (min)</span>
+                  <input type="number" id="fwTagTtl" min="1" max="1440" value="15">
+                </label>
+                <button type="button" class="primary sm" id="fwUpdateAllBtn" disabled>Update All Outdated (0)</button>
+              </div>
+            </div>
+
+            <div class="fw-table-container">
+              <div tabindex="0" role="region" aria-labelledby="fw-tags-heading" class="table-wrapper">
+                <table class="fw-tags-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Tag</th>
+                      <th scope="col">Board / Target</th>
+                      <th scope="col">Current</th>
+                      <th scope="col">Latest</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fwTagsBody">
+                    <tr><td colspan="6" class="muted">No tags loaded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div class="muted">Manual local <code>.bin</code> uploads remain available under <strong>AP Settings</strong> and <strong>Tag Settings</strong>. ESP32 host firmware is managed separately via ESPHome.</div>
+        </section>
+      </div>
+    </div>
+
     <div id="panelEvents" role="tabpanel" aria-labelledby="tabEventsBtn" hidden>
       <div class="panel-stack">
         <section class="tab-section" aria-labelledby="events-heading">
@@ -1529,6 +1832,11 @@
         loadedImage: null,
         pendingConfirm: null,
         otaTimer: null,
+        fwPollTimer: null,
+        fwData: null,
+        fwTargetChoices: {},
+        fwTagsDirty: false,
+        fwTlsrFlashPolling: false,
         clockOffsetSec: 0,
         serverClockSynced: false,
         permitJoinActive: false,
@@ -2036,6 +2344,7 @@
             loadTagsQueued = false;
             state.tags = await fetchAllTagPages();
             renderTags();
+            renderFwUpdatesTags();
           } while (loadTagsQueued);
         })();
         try {
@@ -3396,6 +3705,7 @@
           else state.tags.push(ut);
         }
         renderTags();
+        renderFwUpdatesTags();
       }
 
       function applySysFromWs(sys) {
@@ -3467,12 +3777,642 @@
         });
       }
 
+      // Online Firmware Updates (Stable GitHub Releases)
+      function fmtBytesCompact(n) {
+        const v = Number(n || 0);
+        if (!Number.isFinite(v) || v <= 0) return '-';
+        if (v >= 1024) return `${(v / 1024).toFixed(1)} KiB`;
+        return `${v} B`;
+      }
+
+      function fmtEpochShort(ep) {
+        const v = Number(ep || 0);
+        if (!Number.isFinite(v) || v <= 1600000000) return '';
+        return new Date(v * 1000).toLocaleString();
+      }
+
+      function resolveTagFirmwareMatch(tag, manifestTags) {
+        if (!Array.isArray(manifestTags) || !manifestTags.length) {
+          return { mode: 'unchecked', entry: null, candidates: [] };
+        }
+        const imgType = Number(tag?.imageType || 0);
+        if (imgType !== 0) {
+          const exact = manifestTags.find((e) => Number(e.image_type) === imgType);
+          return exact
+            ? { mode: 'exact', entry: exact, candidates: [exact] }
+            : { mode: 'unsupported', entry: null, candidates: [] };
+        }
+        const hwType = Number(tag?.hwType || 0);
+        if (hwType === 0) {
+          return { mode: 'unsupported', entry: null, candidates: [] };
+        }
+        const cands = manifestTags.filter((e) => Number(e.hw_type) === hwType);
+        if (cands.length === 1) {
+          return { mode: 'legacy_unique', entry: cands[0], candidates: cands };
+        }
+        if (cands.length > 1) {
+          const chosenTarget = state.fwTargetChoices[tag.mac] || '';
+          const chosen = cands.find((e) => e.target === chosenTarget) || null;
+          return { mode: 'legacy_ambiguous', entry: chosen, candidates: cands };
+        }
+        return { mode: 'unsupported', entry: null, candidates: [] };
+      }
+
+      function setFwProgress(mode, value = 0, max = 1) {
+        const prog = $('fwUpdProg');
+        if (!prog) return;
+        if (mode === 'hidden') {
+          prog.hidden = true;
+          prog.value = 0;
+          prog.max = 1;
+        } else if (mode === 'indeterminate') {
+          prog.hidden = false;
+          prog.removeAttribute('value');
+        } else {
+          prog.hidden = false;
+          prog.max = Math.max(1, Number(max || 1));
+          prog.value = Math.max(0, Math.min(Number(value || 0), prog.max));
+        }
+      }
+
+      function setFwStatus(text, tone = '') {
+        const el = $('fwStatusMsg');
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'status-banner';
+        if (tone) el.dataset.kind = tone;
+        else delete el.dataset.kind;
+      }
+
+      function renderFwUpdatesAp(data) {
+        const ap = data?.ap_radio || {};
+        const busy = Boolean(data?.busy) || state.fwTlsrFlashPolling;
+        const badge = $('fwApBadge');
+        const btn = $('fwApUpdateBtn');
+        const curTxt = ap.current_version
+          ? `v${ap.current_version} (${ap.current_file_version_hex || '-'})`
+          : (ap.online ? 'Unknown' : 'Offline');
+        $('fwApCur').textContent = curTxt;
+        $('fwApLatest').textContent = ap.latest_version ? `v${ap.latest_version}` : '-';
+        $('fwApSize').textContent = ap.size ? fmtBytesCompact(ap.size) : '-';
+        $('fwApBank').textContent = (ap.online && ap.ota_supported) ? `Bank ${ap.active_bank ?? 0}` : '-';
+
+        const status = ap.status || 'unchecked';
+        if (status === 'update_available') {
+          badge.className = 'badge warn';
+          badge.textContent = 'Update Available';
+          btn.textContent = `Download & Flash v${ap.latest_version}`;
+          btn.className = 'primary';
+          btn.disabled = busy;
+        } else if (status === 'up_to_date') {
+          badge.className = 'badge ok';
+          badge.textContent = 'Up to date';
+          btn.textContent = `Reinstall v${ap.latest_version}`;
+          btn.className = '';
+          btn.disabled = busy;
+        } else if (status === 'ahead') {
+          badge.className = 'badge ok';
+          badge.textContent = 'Ahead of stable';
+          btn.textContent = `Install v${ap.latest_version}`;
+          btn.className = '';
+          btn.disabled = busy;
+        } else if (status === 'offline') {
+          badge.className = 'badge err';
+          badge.textContent = 'Radio Offline';
+          btn.textContent = 'Download & Flash AP Radio';
+          btn.className = '';
+          btn.disabled = true;
+        } else if (status === 'unsupported') {
+          badge.className = 'badge';
+          badge.textContent = 'OTA Unsupported';
+          btn.textContent = 'Download & Flash AP Radio';
+          btn.className = '';
+          btn.disabled = true;
+        } else if (status === 'unknown') {
+          badge.className = 'badge warn';
+          badge.textContent = 'Version Unknown';
+          btn.textContent = ap.latest_version ? `Install v${ap.latest_version}` : 'Download & Flash AP Radio';
+          btn.className = '';
+          btn.disabled = busy || !data?.manifest_loaded;
+        } else {
+          badge.className = 'badge';
+          badge.textContent = 'Not checked';
+          btn.textContent = 'Download & Flash AP Radio';
+          btn.className = '';
+          btn.disabled = true;
+        }
+      }
+
+      function renderFwUpdatesTags(forceRebuild = false) {
+        const tbody = $('fwTagsBody');
+        if (!tbody) return;
+        const data = state.fwData;
+        const manifestLoaded = Boolean(data?.manifest_loaded);
+        const manifestTags = manifestLoaded ? (data.manifest_tags || []) : [];
+        const busy = Boolean(data?.busy) || state.fwTlsrFlashPolling;
+
+        // Avoid closing an open inline <select> while user is interacting with it
+        if (!forceRebuild && tbody.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
+          state.fwTagsDirty = true;
+          return;
+        }
+        state.fwTagsDirty = false;
+
+        let autoOutdated = 0;
+        let ambiguousCount = 0;
+
+        for (const tag of state.tags) {
+          const m = resolveTagFirmwareMatch(tag, manifestTags);
+          const swCur = Number(tag.ver || 0);
+          const queuedFw = tag.pending > 0 && Number(tag.pendingType) === 0x03;
+          if ((m.mode === 'exact' || m.mode === 'legacy_unique') && m.entry) {
+            if (!queuedFw && swCur > 0 && Number(m.entry.sw_version) > swCur) {
+              autoOutdated++;
+            }
+          } else if (m.mode === 'legacy_ambiguous' && !queuedFw) {
+            ambiguousCount++;
+          }
+        }
+
+        const allBtn = $('fwUpdateAllBtn');
+        if (allBtn) {
+          allBtn.textContent = `Update All Outdated (${autoOutdated})`;
+          allBtn.disabled = busy || !manifestLoaded || autoOutdated === 0;
+        }
+        const sumEl = $('fwTagsSummary');
+        if (sumEl) {
+          if (!state.tags.length) sumEl.textContent = '0 tags';
+          else if (!manifestLoaded) sumEl.textContent = `${state.tags.length} tags`;
+          else {
+            const parts = [`${state.tags.length} tags`];
+            if (autoOutdated > 0) parts.push(`${autoOutdated} ready`);
+            if (ambiguousCount > 0) parts.push(`${ambiguousCount} need board selection`);
+            sumEl.textContent = parts.join(' · ');
+          }
+        }
+
+        tbody.textContent = '';
+        if (!state.tags.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No connected tags recorded yet.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        for (const tag of state.tags) {
+          const tr = document.createElement('tr');
+          const m = resolveTagFirmwareMatch(tag, manifestTags);
+          const swCur = Number(tag.ver || 0);
+          const queuedFw = tag.pending > 0 && Number(tag.pendingType) === 0x03;
+
+          // Tag column (row header)
+          const th = document.createElement('th');
+          th.scope = 'row';
+          const nameDiv = document.createElement('div');
+          nameDiv.textContent = tag.alias || 'Unnamed Tag';
+          const macDiv = document.createElement('div');
+          macDiv.className = 'mono muted';
+          macDiv.style.fontSize = '0.78em';
+          macDiv.style.fontWeight = '400';
+          macDiv.textContent = tag.mac;
+          th.append(nameDiv, macDiv);
+          tr.appendChild(th);
+
+          // Board / Target column
+          const tdBoard = document.createElement('td');
+          tdBoard.dataset.label = 'Board / Target';
+          if (m.mode === 'exact') {
+            const wrap = document.createElement('div');
+            wrap.className = 'fw-board-wrap';
+            const b = document.createElement('div');
+            b.textContent = m.entry.hardware;
+            const sub = document.createElement('div');
+            sub.className = 'mono muted';
+            sub.style.fontSize = '0.78em';
+            sub.textContent = `${m.entry.target} (${m.entry.image_type_hex})`;
+            wrap.append(b, sub);
+            tdBoard.appendChild(wrap);
+          } else if (m.mode === 'legacy_unique') {
+            const wrap = document.createElement('div');
+            wrap.className = 'fw-board-wrap';
+            const b = document.createElement('div');
+            b.textContent = m.entry.hardware;
+            const sub = document.createElement('div');
+            sub.className = 'mono muted';
+            sub.style.fontSize = '0.78em';
+            sub.textContent = `${m.entry.target} (via hwType)`;
+            wrap.append(b, sub);
+            tdBoard.appendChild(wrap);
+          } else if (m.mode === 'legacy_ambiguous') {
+            const sel = document.createElement('select');
+            sel.className = 'fw-target-select';
+            sel.setAttribute('aria-label', `Select hardware target for ${tag.alias || tag.mac}`);
+            const opt0 = document.createElement('option');
+            opt0.value = '';
+            opt0.textContent = 'Select board...';
+            sel.appendChild(opt0);
+            for (const c of m.candidates) {
+              const opt = document.createElement('option');
+              opt.value = c.target;
+              opt.textContent = `${c.target} — ${c.hardware}`;
+              sel.appendChild(opt);
+            }
+            sel.value = state.fwTargetChoices[tag.mac] || '';
+            sel.addEventListener('change', () => {
+              state.fwTargetChoices[tag.mac] = sel.value;
+              renderFwUpdatesTags(true);
+            });
+            sel.addEventListener('blur', () => {
+              if (state.fwTagsDirty) setTimeout(() => renderFwUpdatesTags(true), 0);
+            });
+            tdBoard.appendChild(sel);
+          } else if (m.mode === 'unsupported') {
+            const span = document.createElement('span');
+            span.className = 'muted';
+            span.textContent = `Unsupported (hwType 0x${Number(tag.hwType || 0).toString(16).toUpperCase().padStart(2, '0')})`;
+            tdBoard.appendChild(span);
+          } else {
+            const ti = typeInfo(tag.hwType);
+            tdBoard.textContent = ti.name || '-';
+          }
+          tr.appendChild(tdBoard);
+
+          // Current column
+          const tdCur = document.createElement('td');
+          tdCur.dataset.label = 'Current';
+          tdCur.className = 'mono fw-ver-cell';
+          tdCur.textContent = swCur > 0 ? `v${fmtFwVer(swCur)}` : 'Unknown';
+          tr.appendChild(tdCur);
+
+          // Latest column
+          const tdLat = document.createElement('td');
+          tdLat.dataset.label = 'Latest';
+          tdLat.className = 'mono fw-ver-cell';
+          tdLat.textContent = m.entry ? `v${m.entry.version}` : '-';
+          tr.appendChild(tdLat);
+
+          // Status column
+          const tdSt = document.createElement('td');
+          tdSt.dataset.label = 'Status';
+          const badge = document.createElement('span');
+          let canUpdate = false;
+          let isUpgrade = false;
+          if (!manifestLoaded) {
+            badge.className = 'badge';
+            badge.textContent = 'Not checked';
+          } else if (queuedFw) {
+            badge.className = 'badge warn';
+            badge.textContent = 'OTA Queued';
+          } else if (m.mode === 'unsupported') {
+            badge.className = 'badge';
+            badge.textContent = 'Unsupported';
+          } else if (m.mode === 'legacy_ambiguous' && !m.entry) {
+            badge.className = 'badge warn';
+            badge.textContent = 'Select board';
+          } else if (m.entry) {
+            canUpdate = true;
+            if (swCur === 0 || Number(m.entry.sw_version) > swCur) {
+              badge.className = 'badge warn';
+              badge.textContent = 'Update Available';
+              isUpgrade = true;
+            } else if (Number(m.entry.sw_version) === swCur) {
+              badge.className = 'badge ok';
+              badge.textContent = 'Up to date';
+            } else {
+              badge.className = 'badge ok';
+              badge.textContent = 'Ahead';
+            }
+          }
+          tdSt.appendChild(badge);
+          tr.appendChild(tdSt);
+
+          // Action column
+          const tdAct = document.createElement('td');
+          tdAct.dataset.label = 'Action';
+          const actBtn = document.createElement('button');
+          actBtn.type = 'button';
+          actBtn.className = isUpgrade ? 'primary sm' : 'sm';
+          actBtn.textContent = isUpgrade ? 'Update' : (queuedFw ? 'Queued' : 'Reinstall');
+          actBtn.disabled = busy || !canUpdate;
+          if (canUpdate && m.entry) {
+            const chosenEntry = m.entry;
+            actBtn.addEventListener('click', () => {
+              const ttl = Math.min(1440, Math.max(1, Number($('fwTagTtl').value || 15)));
+              const label = tag.alias || tag.mac;
+              const isLegacy = Number(tag.imageType || 0) === 0;
+              const extra = isLegacy ? ` (legacy hwType match — verify board is ${chosenEntry.hardware})` : '';
+              openConfirm(
+                `${isUpgrade ? 'Update' : 'Reinstall'} Tag Firmware`,
+                `Download ${chosenEntry.filename} (v${chosenEntry.version}) and queue 802.15.4 OTA for ${label} (${tag.mac})?${extra}`,
+                isUpgrade ? 'Download & Queue' : 'Reinstall',
+                () => triggerApplyTag(tag.mac, chosenEntry.target, ttl)
+              );
+            });
+          }
+          tdAct.appendChild(actBtn);
+          tr.appendChild(tdAct);
+
+          tbody.appendChild(tr);
+        }
+      }
+
+      function renderFwUpdates(data) {
+        state.fwData = data;
+        const busy = Boolean(data?.busy) || state.fwTlsrFlashPolling;
+        $('fwCheckBtn').disabled = busy;
+
+        const metaEl = $('fwReleaseMeta');
+        if (data?.manifest_loaded && data.release) {
+          const shortSha = (data.release.commit || '').slice(0, 7);
+          const chkAt = fmtEpochShort(data.checked_at_epoch);
+          metaEl.hidden = false;
+          metaEl.textContent = `Release: ${data.release.release_tag || '-'}${shortSha ? ` · ${shortSha}` : ''}${chkAt ? ` · Checked ${chkAt}` : ''}`;
+        } else {
+          metaEl.hidden = true;
+          metaEl.textContent = '';
+        }
+
+        if (data?.busy) {
+          if (data.operation === 'check') {
+            setFwStatus('Checking GitHub Releases for latest stable firmware manifest...', '');
+            setFwProgress('indeterminate');
+          } else if (data.operation === 'apply_ap') {
+            const pct = data.download_total > 0 ? Math.round((data.download_bytes * 100) / data.download_total) : 0;
+            setFwStatus(`Downloading AP Radio firmware (${data.active_target || 'oepl_tlsr_ap.bin'}) ${pct}%...`, '');
+            setFwProgress('determinate', data.download_bytes, data.download_total || 1);
+          } else if (data.operation === 'apply_all') {
+            setFwStatus(`Downloading & queuing tags (${data.batch_done || 0}/${data.batch_total || 0}) — ${data.active_target || ''}...`, '');
+            setFwProgress('determinate', data.batch_done || 0, Math.max(1, data.batch_total || 1));
+          } else {
+            const pct = data.download_total > 0 ? Math.round((data.download_bytes * 100) / data.download_total) : 0;
+            setFwStatus(`Downloading ${data.active_target || 'tag firmware'} ${pct}%...`, '');
+            setFwProgress('determinate', data.download_bytes, data.download_total || 1);
+          }
+        } else if (!state.fwTlsrFlashPolling) {
+          if (data?.state === 'error') {
+            setFwStatus(`Update error: ${data.error || 'Unknown error'}`, 'error');
+            setFwProgress('hidden');
+          } else if (data?.state === 'done') {
+            if (data.operation === 'check' && data.release) {
+              setFwStatus(`Manifest loaded (${data.release.release_tag}). Review available updates below.`, 'ok');
+            } else if (data.operation === 'apply_all') {
+              const skippedTxt = data.batch_skipped > 0 ? `, skipped ${data.batch_skipped}` : '';
+              const failTxt = data.batch_failed > 0 ? `, failed ${data.batch_failed}` : '';
+              setFwStatus(
+                `Queued ${data.batch_queued || 0} tag update(s)${skippedTxt}${failTxt}.${data.error ? ' ' + data.error : ''}`,
+                data.batch_failed > 0 ? 'warn' : 'ok'
+              );
+            } else if (data.operation === 'apply_tag') {
+              setFwStatus(`Queued ${data.active_target || 'firmware'} OTA for ${data.active_mac || 'tag'}. It will install on next check-in.`, 'ok');
+            } else if (data.operation === 'apply_ap' && data.ap_ota_started) {
+              setFwStatus('AP Radio firmware verified. Starting UART OTA flash...', '');
+            } else {
+              setFwStatus('Ready.', 'ok');
+            }
+            setFwProgress('hidden');
+          } else if (!data?.manifest_loaded) {
+            setFwStatus('Click "Check for Updates" to query the latest stable GitHub Release manifest.', '');
+            setFwProgress('hidden');
+          }
+        }
+
+        renderFwUpdatesAp(data);
+        renderFwUpdatesTags();
+      }
+
+      function stopFwPoll() {
+        if (state.fwPollTimer) {
+          clearInterval(state.fwPollTimer);
+          state.fwPollTimer = null;
+        }
+      }
+
+      function startTlsrFlashMonitor() {
+        stopFwPoll();
+        state.fwTlsrFlashPolling = true;
+        if (state.fwData) renderFwUpdates(state.fwData);
+        setFwStatus('Flashing TLSR8258 AP Radio over UART...', '');
+        setFwProgress('indeterminate');
+        const pollFlash = async () => {
+          try {
+            const r = await fetch('/tlsr_ota', { cache: 'no-store' });
+            const j = await r.json();
+            if (j.total_bytes > 0) {
+              setFwProgress('determinate', j.bytes_sent || 0, j.total_bytes);
+            }
+            if (j.state === 'done') {
+              stopFwPoll();
+              state.fwTlsrFlashPolling = false;
+              setFwStatus(`AP Radio updated successfully (${j.new_file_version || ''}).`, 'ok');
+              setFwProgress('hidden');
+              await loadStats();
+              loadFwUpdates();
+            } else if (j.state === 'error') {
+              stopFwPoll();
+              state.fwTlsrFlashPolling = false;
+              setFwStatus(`AP Radio UART OTA failed: ${j.error || 'Unknown error'}`, 'error');
+              setFwProgress('hidden');
+              loadFwUpdates();
+            } else if (j.state === 'idle') {
+              stopFwPoll();
+              state.fwTlsrFlashPolling = false;
+              setFwProgress('hidden');
+              loadFwUpdates();
+            } else {
+              const pct = j.total_bytes > 0 ? Math.round(((j.bytes_sent || 0) * 100) / j.total_bytes) : 0;
+              setFwStatus(`Flashing TLSR8258 AP Radio (${j.state}) ${pct}%...`, '');
+            }
+          } catch (e) {
+            setFwStatus(`Polling AP Radio flash status failed: ${e}`, 'warn');
+          }
+        };
+        pollFlash();
+        state.fwPollTimer = setInterval(pollFlash, 400);
+      }
+
+      function startFwPoll() {
+        stopFwPoll();
+        state.fwPollTimer = setInterval(async () => {
+          try {
+            const r = await fetch('/fw_updates', { cache: 'no-store' });
+            const j = await r.json();
+            renderFwUpdates(j);
+            if (!j.busy) {
+              stopFwPoll();
+              if (j.operation === 'apply_ap' && j.state === 'done' && j.ap_ota_started === true) {
+                startTlsrFlashMonitor();
+              } else if (j.operation === 'apply_tag' || j.operation === 'apply_all') {
+                loadTags();
+              }
+            }
+          } catch (e) {
+            stopFwPoll();
+            setFwStatus(`Failed polling update status: ${e}`, 'error');
+            setFwProgress('hidden');
+            $('fwCheckBtn').disabled = false;
+          }
+        }, 400);
+      }
+
+      async function loadFwUpdates() {
+        try {
+          const r = await fetch('/fw_updates', { cache: 'no-store' });
+          const j = await r.json();
+          renderFwUpdates(j);
+          if (j.busy) {
+            startFwPoll();
+            return;
+          }
+          // Check if an AP UART OTA flash is currently active
+          try {
+            const tr = await fetch('/tlsr_ota', { cache: 'no-store' });
+            const tj = await tr.json();
+            if (['staged', 'begin', 'streaming', 'commit', 'wait_reboot'].includes(tj.state)) {
+              startTlsrFlashMonitor();
+            }
+          } catch (_) {}
+        } catch (e) {
+          setFwStatus(`Failed loading update status: ${e}`, 'error');
+        }
+      }
+
+      $('fwCheckBtn').addEventListener('click', async () => {
+        stopFwPoll();
+        $('fwCheckBtn').disabled = true;
+        setFwStatus('Starting update check...', '');
+        setFwProgress('indeterminate');
+        try {
+          const r = await fetch('/fw_updates/check', { method: 'POST' });
+          const j = await r.json();
+          if (!r.ok) {
+            setFwStatus(`Check failed: ${j.error || r.status}`, 'error');
+            setFwProgress('hidden');
+            $('fwCheckBtn').disabled = false;
+            return;
+          }
+          renderFwUpdates(j);
+          if (j.busy) startFwPoll();
+        } catch (e) {
+          setFwStatus(`Check error: ${e}`, 'error');
+          setFwProgress('hidden');
+          $('fwCheckBtn').disabled = false;
+        }
+      });
+
+      async function triggerApplyAp(allowReinstall) {
+        stopFwPoll();
+        try {
+          const body = new URLSearchParams(allowReinstall ? { force: '1' } : {});
+          const r = await fetch('/fw_updates/apply_ap', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+          });
+          const j = await r.json();
+          if (!r.ok) {
+            setFwStatus(`AP update failed: ${j.error || r.status}`, 'error');
+            return;
+          }
+          renderFwUpdates(j);
+          if (j.busy) startFwPoll();
+          else if (j.operation === 'apply_ap' && j.state === 'done' && j.ap_ota_started === true) startTlsrFlashMonitor();
+        } catch (e) {
+          setFwStatus(`AP update error: ${e}`, 'error');
+        }
+      }
+
+      $('fwApUpdateBtn').addEventListener('click', () => {
+        const ap = state.fwData?.ap_radio;
+        if (!ap || !ap.latest_version) return;
+        const allowReinstall = ap.status !== 'update_available';
+        openConfirm(
+          allowReinstall ? 'Reinstall AP Radio Firmware' : 'Update AP Radio Firmware',
+          `Download ${ap.filename || 'oepl_tlsr_ap.bin'} (v${ap.latest_version}) from GitHub Releases and flash the TLSR8258 coprocessor over UART?`,
+          allowReinstall ? 'Reinstall' : 'Download & Flash',
+          () => triggerApplyAp(allowReinstall)
+        );
+      });
+
+      async function triggerApplyTag(mac, target, ttl) {
+        stopFwPoll();
+        try {
+          const body = new URLSearchParams({ mac, target, ttl: String(ttl) });
+          const r = await fetch('/fw_updates/apply_tag', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+          });
+          const j = await r.json();
+          if (!r.ok) {
+            setFwStatus(`Tag update failed: ${j.error || r.status}`, 'error');
+            return;
+          }
+          renderFwUpdates(j);
+          if (j.busy) startFwPoll();
+          else loadTags();
+        } catch (e) {
+          setFwStatus(`Tag update error: ${e}`, 'error');
+        }
+      }
+
+      $('fwUpdateAllBtn').addEventListener('click', () => {
+        const ttl = Math.min(1440, Math.max(1, Number($('fwTagTtl').value || 15)));
+        const manifestTags = state.fwData?.manifest_tags || [];
+        let readyCount = 0;
+        let skipAmbiguous = 0;
+        for (const t of state.tags) {
+          const m = resolveTagFirmwareMatch(t, manifestTags);
+          const swCur = Number(t.ver || 0);
+          const queuedFw = t.pending > 0 && Number(t.pendingType) === 0x03;
+          if ((m.mode === 'exact' || m.mode === 'legacy_unique') && m.entry) {
+            if (!queuedFw && swCur > 0 && Number(m.entry.sw_version) > swCur) readyCount++;
+          } else if (m.mode === 'legacy_ambiguous' && !queuedFw) {
+            skipAmbiguous++;
+          }
+        }
+        if (readyCount === 0) return;
+        const skipNote = skipAmbiguous > 0
+          ? ` ${skipAmbiguous} legacy tag(s) with shared hwType will be skipped — select their board manually.`
+          : '';
+        openConfirm(
+          'Update All Outdated Tags',
+          `Download latest stable firmware and queue 802.15.4 OTA (TTL ${ttl} min) for ${readyCount} outdated tag(s)?${skipNote}`,
+          `Update ${readyCount} Tag(s)`,
+          async () => {
+            stopFwPoll();
+            try {
+              const body = new URLSearchParams({ all_outdated: '1', ttl: String(ttl) });
+              const r = await fetch('/fw_updates/apply_tag', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString(),
+              });
+              const j = await r.json();
+              if (!r.ok) {
+                setFwStatus(`Batch update failed: ${j.error || r.status}`, 'error');
+                return;
+              }
+              renderFwUpdates(j);
+              if (j.busy) startFwPoll();
+              else loadTags();
+            } catch (e) {
+              setFwStatus(`Batch update error: ${e}`, 'error');
+            }
+          }
+        );
+      });
+
       // Tab navigation (ARIA tablist with roving tabindex)
       const tabPairs = [
         { tab: $('tabTagsBtn'), panel: $('panelTags') },
         { tab: $('tabImageBtn'), panel: $('panelImage') },
         { tab: $('tabTagCfgBtn'), panel: $('panelTagCfg') },
         { tab: $('tabApCfgBtn'), panel: $('panelApCfg') },
+        { tab: $('tabUpdatesBtn'), panel: $('panelUpdates') },
         { tab: $('tabEventsBtn'), panel: $('panelEvents') },
         { tab: $('tabDebugBtn'), panel: $('panelDebug') },
       ];
@@ -3485,6 +4425,8 @@
         }
         if (targetTab === $('tabApCfgBtn')) {
           loadApOtaStatus();
+        } else if (targetTab === $('tabUpdatesBtn')) {
+          loadFwUpdates();
         } else if (targetTab === $('tabDebugBtn')) {
           loadDebugLogs();
         }
@@ -3772,6 +4714,7 @@
         loadApOtaStatus();
         loadEvents();
         loadDebugLogs();
+        if (!$('panelUpdates').hidden) loadFwUpdates();
       });
       $('refreshEventsBtn').addEventListener('click', loadEvents);
 

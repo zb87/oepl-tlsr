@@ -152,7 +152,18 @@ void OEPLAccessPointComponent::setup() {
     };
 
     transport_.reset(new V2Transport(*db_, std::move(hal)));
+    fw_updater_.reset(new FirmwareUpdater(*db_, *transport_, manifest_url_));
+    fw_updater_->set_epoch_fn(epoch_fn);
+    fw_updater_->set_on_tag_queued([this](const uint8_t mac[8]) {
+        if (web_ && web_->is_running()) {
+            web_->ws_send_tag(mac);
+        }
+    });
     web_.reset(new WebServer(*db_, *transport_));
+    web_->set_firmware_updater(fw_updater_.get());
+    fw_updater_->set_is_ap_ota_active_fn([this]() {
+        return web_ && web_->is_ap_ota_active();
+    });
     web_->set_spiffs_stats_fn([this](uint32_t *free_kb, uint32_t *total_kb) {
         if (free_kb) *free_kb = cached_spiffs_free_kb_.load();
         if (total_kb) *total_kb = cached_spiffs_total_kb_.load();
@@ -251,6 +262,7 @@ void OEPLAccessPointComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  HTTP/WS Port: %u", port_);
     ESP_LOGCONFIG(TAG, "  Default Channel: %u", default_channel_);
     ESP_LOGCONFIG(TAG, "  Default TX Power: %d dBm", default_tx_power_);
+    ESP_LOGCONFIG(TAG, "  Manifest URL: %s", manifest_url_.c_str());
     ESP_LOGCONFIG(TAG, "  AP MAC: %s", ap_mac_str_.c_str());
     ESP_LOGCONFIG(TAG, "  Temp Storage: %s (PSRAM %u KB)",
                   psram_is_available() ? "PSRAM" : "Flash fallback",

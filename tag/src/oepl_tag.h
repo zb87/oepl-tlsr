@@ -100,6 +100,7 @@ typedef struct {
     uint64_t current_ver;
     uint64_t tx_ok_mask;     // Sliding bitmask of last <=64 ACK-required TX attempts (bit 0 = newest)
     uint16_t sw_version;
+    uint16_t image_type;     // Optional Telink IMAGE_TYPE reported in adr.reserved[2..3] (0 = unreported)
     uint16_t cca_forced_tx;  // Cumulative TX attempts forced after exhausting CCA max_backoffs
     uint8_t  tx_sample_cnt;  // Number of valid samples in tx_ok_mask (0..64)
     uint8_t  channel;
@@ -127,6 +128,7 @@ void oepl_tag_init(oepl_tag_ctx_t *ctx, const uint8_t self_mac[8], uint8_t hw_ty
                    uint8_t saved_channel, const uint8_t saved_ap_mac[8], uint64_t current_ver);
 
 void oepl_tag_set_tx_power(oepl_tag_ctx_t *ctx, int8_t dbm);
+void oepl_tag_set_image_type(oepl_tag_ctx_t *ctx, uint16_t image_type);
 
 // Compute current sliding-window TX success rate (0..100%), or -1 if no samples recorded yet
 int oepl_tag_tx_success_pct(const oepl_tag_ctx_t *ctx);

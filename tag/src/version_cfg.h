@@ -14,7 +14,7 @@
  * Bumping APP_RELEASE or APP_BUILD on main automatically triggers a GitHub Release.
  */
 #define APP_RELEASE                1
-#define APP_BUILD                  32
+#define APP_BUILD                  33
 #define STACK_RELEASE              16
 #define STACK_BUILD                1
 #define HW_VERSION                 1

@@ -126,6 +126,11 @@ void oepl_tag_set_tx_power(oepl_tag_ctx_t *ctx, int8_t dbm) {
     }
 }
 
+void oepl_tag_set_image_type(oepl_tag_ctx_t *ctx, uint16_t image_type) {
+    if (!ctx) return;
+    ctx->image_type = image_type;
+}
+
 static uint32_t resolve_next_checkin_sec(oepl_tag_ctx_t *ctx, uint16_t next_checkin) {
     uint32_t sec = oepl_decode_next_checkin_sec(next_checkin);
     ctx->last_checkin_sec = sec;
@@ -358,6 +363,8 @@ static bool send_avail_data_req(oepl_tag_ctx_t *ctx, const oepl_tag_hal_t *hal,
         adr->currentChannel = ctx->channel;
         adr->reserved[0] = (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + base_dbm);
         adr->reserved[1] = tx_stats_encode_adr(ctx);
+        adr->reserved[OEPL_ADR_IMAGE_TYPE_LO_IDX] = (uint8_t)(ctx->image_type & 0xFFU);
+        adr->reserved[OEPL_ADR_IMAGE_TYPE_HI_IDX] = (uint8_t)((ctx->image_type >> 8) & 0xFFU);
         oepl_add_crc(adr, sizeof(*adr));
 
         send_and_wait_tx(hal, mpdu, (uint8_t)sizeof(mpdu));

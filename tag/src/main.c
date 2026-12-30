@@ -334,6 +334,7 @@ int main(void) {
                                 CAP_SUPPORTS_COMPRESSION |
                                 (EPD_SUPPORTS_SELECTIVE_G5 ? CAP_SUPPORTS_SELECTIVE : 0U)),
                       g_settings.ap_channel, g_settings.ap_mac, g_settings.current_ver);
+        oepl_tag_set_image_type(&s_tag_ctx, IMAGE_TYPE);
         if (g_settings.tx_power_enc >= (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + OEPL_TX_POWER_MIN_DBM) &&
             g_settings.tx_power_enc <= (uint8_t)(OEPL_ADR_TX_POWER_OFFSET + OEPL_TX_POWER_MAX_DBM)) {
             oepl_tag_set_tx_power(&s_tag_ctx, (int8_t)((int)g_settings.tx_power_enc - OEPL_ADR_TX_POWER_OFFSET));

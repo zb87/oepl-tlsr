@@ -70,6 +70,7 @@ struct TagRecord {
     uint32_t update_last{0};
     uint8_t current_channel{0};
     uint16_t tag_sw_version{0};
+    uint16_t image_type{0};             // Optional Telink IMAGE_TYPE reported in adr.reserved[2..3] (0 = unreported)
     uint8_t image_datatype{0};
     std::string mode_config_json{"{}"};
 

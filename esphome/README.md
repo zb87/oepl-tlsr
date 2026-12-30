@@ -56,7 +56,7 @@ esphome/
 - `/rawupload` also accepts **`DATATYPE_IMG_SELECTIVE_G5` (`0x32`)** multi-region masked delta payloads, checking that the target tag advertises **`CAP_SUPPORTS_SELECTIVE` (`0x20`)** and rejecting unsupported tags with HTTP `400`. `TagDB` records these transfers in the event log with the **`"Selective G5"`** label.
 
 ### 5. HTTP & WebSocket Server (`web_server.*`, `web_ui.html`)
-- [`WebServer`](components/oepl_ap/web_server.h) serves [`web_ui.html`](components/oepl_ap/web_ui.html) at `GET /` and exposes REST endpoints (`/ap_stats`, `/get_db`, `/get_ap_config`, `/tag_types`, `/events`, `/sysinfo`, `/permit_join`, `/save_apcfg`, `/save_cfg`, `/imgupload`, `/rawupload`, `/tag_cmd`, `/led_flash`, `/reboot`, `/tlsr_ota`, `/tag_ota`) plus `/ws` for live tag, event, AP-config, log, and `sys` broadcasts.
+- [`WebServer`](components/oepl_ap/web_server.h) serves [`web_ui.html`](components/oepl_ap/web_ui.html) at `GET /` and exposes REST endpoints (`/ap_stats`, `/get_db`, `/get_ap_config`, `/tag_types`, `/events`, `/sysinfo`, `/permit_join`, `/save_apcfg`, `/save_cfg`, `/imgupload`, `/rawupload`, `/tag_cmd`, `/led_flash`, `/reboot`, `/tlsr_ota`, `/tag_ota`, `/fw_updates`, `/fw_updates/check`, `/fw_updates/apply_ap`, `/fw_updates/apply_tag`) plus `/ws` for live tag, event, AP-config, log, and `sys` broadcasts.
 
 ---
 
@@ -203,7 +203,8 @@ By default, the sub-device name follows `${ap_alias}`. Set the `oepl_device_name
   make ota AP_HOST=oepl-ap.local
   ```
   (Or upload via the AP Web UI / `POST http://<ap-ip>/tlsr_ota`.)
-- **Tag Wireless OTA:** Upload a matching `tag/bin/tlsr-oepl-<target>.bin` in the AP Web UI or via `POST http://<ap-ip>/tag_ota`. Dual-bank validation and `IMAGE_TYPE` checks prevent bricking or flashing the wrong display driver.
+- **Online Stable Firmware Updates (`Updates` tab):** Click **Check for Updates** in the AP Web UI to fetch the latest stable `manifest.json` from GitHub Releases (`https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json`, overridable via `manifest_url` in `oepl_ap:`). Supports one-click download, SHA-256 + Telink CRC-32 verification, and OTA updates for the TLSR8258 AP radio and connected tags (including exact `IMAGE_TYPE` matching via `adr.reserved[2..3]`, legacy `hwType` fallback, and batch updates for outdated tags).
+- **Manual Tag Wireless OTA:** Upload a matching `tag/bin/tlsr-oepl-<target>.bin` in the AP Web UI or via `POST http://<ap-ip>/tag_ota`. Dual-bank validation and `IMAGE_TYPE` checks prevent bricking or flashing the wrong display driver.
 
 ---
 

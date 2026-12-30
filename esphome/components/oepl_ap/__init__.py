@@ -12,6 +12,11 @@ CONF_RESET_PIN = "reset_pin"
 CONF_CHANNEL = "channel"
 CONF_TX_POWER = "tx_power"
 CONF_ALIAS = "alias"
+CONF_MANIFEST_URL = "manifest_url"
+
+DEFAULT_MANIFEST_URL = (
+    "https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json"
+)
 
 oepl_ap_ns = cg.esphome_ns.namespace("oepl_ap")
 OEPLAccessPointComponent = oepl_ap_ns.class_("OEPLAccessPointComponent", cg.Component)
@@ -37,6 +42,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_CHANNEL, default=0): _validate_channel,
         cv.Optional(CONF_TX_POWER, default=10): cv.int_range(min=-8, max=10),
         cv.Optional(CONF_ALIAS, default="OEPL-AP"): cv.string_strict,
+        cv.Optional(CONF_MANIFEST_URL, default=DEFAULT_MANIFEST_URL): cv.url,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -56,6 +62,7 @@ async def to_code(config):
     cg.add(var.set_default_channel(config[CONF_CHANNEL]))
     cg.add(var.set_default_tx_power(config[CONF_TX_POWER]))
     cg.add(var.set_alias(config[CONF_ALIAS]))
+    cg.add(var.set_manifest_url(config[CONF_MANIFEST_URL]))
 
     # Enable ESP-IDF built-in SPIFFS, cJSON, HTTP server, app_update, WebSocket support, and 832 KB data partition
     esp32.include_builtin_idf_component("spiffs")
@@ -65,6 +72,17 @@ async def to_code(config):
         esp32.include_builtin_idf_component("json")
     esp32.include_builtin_idf_component("esp_http_server")
     esp32.include_builtin_idf_component("app_update")
+    if hasattr(esp32, "request_http_client"):
+        esp32.request_http_client()
+    else:
+        esp32.include_builtin_idf_component("esp_http_client")
+    if hasattr(esp32, "require_certificate_bundle"):
+        esp32.require_certificate_bundle()
+    else:
+        esp32.include_builtin_idf_component("esp-tls")
+        esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN", True)
+    esp32.add_idf_sdkconfig_option("CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS", True)
     esp32.add_idf_sdkconfig_option("CONFIG_HTTPD_WS_SUPPORT", True)
     esp32.add_idf_sdkconfig_option("CONFIG_VFS_SUPPORT_DIR", True)
     esp32.add_partition("oepl_fs", "data", "spiffs", 0xD0000)

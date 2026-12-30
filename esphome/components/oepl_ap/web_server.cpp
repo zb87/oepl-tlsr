@@ -387,7 +387,7 @@ bool WebServer::start(uint16_t port, const std::string &ap_mac_str) {
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = port;
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 40;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
@@ -424,6 +424,10 @@ bool WebServer::start(uint16_t port, const std::string &ap_mac_str) {
     REG_URI(server_, "/tlsr_ota", HTTP_GET, handle_tlsr_ota_status);
     REG_URI(server_, "/tlsr_ota", HTTP_POST, handle_tlsr_ota_upload);
     REG_URI(server_, "/tag_ota", HTTP_POST, handle_tag_ota_upload);
+    REG_URI(server_, "/fw_updates", HTTP_GET, handle_fw_updates_status);
+    REG_URI(server_, "/fw_updates/check", HTTP_POST, handle_fw_updates_check);
+    REG_URI(server_, "/fw_updates/apply_ap", HTTP_POST, handle_fw_updates_apply_ap);
+    REG_URI(server_, "/fw_updates/apply_tag", HTTP_POST, handle_fw_updates_apply_tag);
 
     {
         httpd_uri_t ws_uri{};
@@ -1426,6 +1430,9 @@ esp_err_t WebServer::handle_reboot(httpd_req_t *req) {
 }
 
 esp_err_t WebServer::handle_reboot_radio(httpd_req_t *req) {
+    if (fw_updater_ && fw_updater_->is_busy()) {
+        return send_json_err(req, "409 Conflict", "Online firmware update in progress");
+    }
     if (transport_.is_ota_transfer_active() || ap_ota_active_.load()) {
         return send_json_err(req, "409 Conflict", "OTA transfer in progress");
     }
@@ -1437,6 +1444,9 @@ esp_err_t WebServer::handle_reboot_radio(httpd_req_t *req) {
 esp_err_t WebServer::handle_rescan_channel(httpd_req_t *req) {
     if (db_.get_config().channel != V2_CHANNEL_AUTO) {
         return send_json_err(req, "400 Bad Request", "Rescan is only available when channel is set to Auto");
+    }
+    if (fw_updater_ && fw_updater_->is_busy()) {
+        return send_json_err(req, "409 Conflict", "Online firmware update in progress");
     }
     if (transport_.is_ota_transfer_active() || ap_ota_active_.load()) {
         return send_json_err(req, "409 Conflict", "OTA transfer in progress");
@@ -1482,6 +1492,9 @@ esp_err_t WebServer::handle_ap_ota_upload(httpd_req_t *req) {
 #ifndef ESP_PLATFORM
     return send_json_err(req, "501 Not Implemented", "AP OTA only supported on ESP32");
 #else
+    if (fw_updater_ && fw_updater_->is_busy()) {
+        return send_json_err(req, "409 Conflict", "Online firmware update in progress");
+    }
     if (transport_.is_ota_transfer_active()) {
         return send_json_err(req, "409 Conflict", "TLSR8258 OTA transfer in progress");
     }
@@ -1845,6 +1858,9 @@ esp_err_t WebServer::handle_tlsr_ota_status(httpd_req_t *req) {
 }
 
 esp_err_t WebServer::handle_tlsr_ota_upload(httpd_req_t *req) {
+    if (fw_updater_ && fw_updater_->is_busy()) {
+        return send_json_err(req, "409 Conflict", "Online firmware update in progress");
+    }
     auto qs = parse_kv_pairs(read_query_string(req));
     bool force = qs.count("force") && (std::atoi(qs["force"].c_str()) != 0);
     const bool wait = qs.count("wait") && (std::atoi(qs["wait"].c_str()) != 0);
@@ -2076,6 +2092,86 @@ esp_err_t WebServer::handle_tag_ota_upload(httpd_req_t *req) {
     std::string out = s ? std::string(s) : "{\"ok\":true}";
     if (s) cJSON_free(s);
     return send_json_status(req, "200 OK", out);
+}
+
+esp_err_t WebServer::handle_fw_updates_status(httpd_req_t *req) {
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (!fw_updater_) {
+        return send_json_err(req, "503 Service Unavailable", "Firmware updater unavailable");
+    }
+    return send_json_status(req, "200 OK", fw_updater_->build_status_json());
+}
+
+esp_err_t WebServer::handle_fw_updates_check(httpd_req_t *req) {
+    if (!fw_updater_) {
+        return send_json_err(req, "503 Service Unavailable", "Firmware updater unavailable");
+    }
+    const StartResult res = fw_updater_->start_check();
+    if (!res.ok) {
+        const char *code = (res.http_status == 409) ? "409 Conflict" : "503 Service Unavailable";
+        return send_json_err(req, code, res.error);
+    }
+    return send_json_status(req, "202 Accepted", fw_updater_->build_status_json());
+}
+
+esp_err_t WebServer::handle_fw_updates_apply_ap(httpd_req_t *req) {
+    if (!fw_updater_) {
+        return send_json_err(req, "503 Service Unavailable", "Firmware updater unavailable");
+    }
+    auto params = parse_kv_pairs(read_query_string(req));
+    if (req->content_len > 0 && req->content_len <= 1024) {
+        auto body_kv = parse_kv_pairs(read_body_small(req, 1024));
+        for (const auto &kv : body_kv) params[kv.first] = kv.second;
+    }
+    const bool allow_reinstall = params.count("force") && (std::atoi(params["force"].c_str()) != 0);
+    const StartResult res = fw_updater_->start_apply_ap(allow_reinstall);
+    if (!res.ok) {
+        const char *code = "400 Bad Request";
+        if (res.http_status == 409) code = "409 Conflict";
+        else if (res.http_status == 503) code = "503 Service Unavailable";
+        return send_json_err(req, code, res.error);
+    }
+    return send_json_status(req, "202 Accepted", fw_updater_->build_status_json());
+}
+
+esp_err_t WebServer::handle_fw_updates_apply_tag(httpd_req_t *req) {
+    if (!fw_updater_) {
+        return send_json_err(req, "503 Service Unavailable", "Firmware updater unavailable");
+    }
+    auto params = parse_kv_pairs(read_query_string(req));
+    if (req->content_len > 0 && req->content_len <= 2048) {
+        auto body_kv = parse_kv_pairs(read_body_small(req, 2048));
+        for (const auto &kv : body_kv) params[kv.first] = kv.second;
+    }
+    int ttl_raw = params.count("ttl") ? std::atoi(params["ttl"].c_str()) : 15;
+    if (ttl_raw < 1) ttl_raw = 15;
+    if (ttl_raw > 1440) ttl_raw = 1440;
+    const uint16_t ttl = static_cast<uint16_t>(ttl_raw);
+    const bool all_outdated = params.count("all_outdated") && (std::atoi(params["all_outdated"].c_str()) != 0);
+
+    StartResult res;
+    if (all_outdated) {
+        res = fw_updater_->start_apply_all_outdated(ttl);
+    } else {
+        if (!params.count("mac") || !params.count("target")) {
+            return send_json_err(req, "400 Bad Request", "Missing mac or target parameter");
+        }
+        uint8_t mac[8];
+        if (!hex_to_mac(params["mac"], mac)) {
+            return send_json_err(req, "400 Bad Request", "Invalid MAC");
+        }
+        res = fw_updater_->start_apply_tag(mac, params["target"], ttl);
+    }
+
+    if (!res.ok) {
+        const char *code = "400 Bad Request";
+        if (res.http_status == 404) code = "404 Not Found";
+        else if (res.http_status == 409) code = "409 Conflict";
+        else if (res.http_status == 503) code = "503 Service Unavailable";
+        return send_json_err(req, code, res.error);
+    }
+    const char *ok_code = (res.http_status == 200) ? "200 OK" : "202 Accepted";
+    return send_json_status(req, ok_code, fw_updater_->build_status_json());
 }
 
 esp_err_t WebServer::handle_ws(httpd_req_t *req) {

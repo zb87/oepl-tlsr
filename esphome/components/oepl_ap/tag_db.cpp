@@ -67,10 +67,16 @@ void TagDB::remove_file_quiet(const std::string &path) {
 }
 
 void TagDB::schedule_delete_locked(std::string &path) {
-    if (!path.empty()) {
-        pending_deletes_.push_back(std::move(path));
-        path.clear();
+    if (path.empty()) return;
+    std::string candidate = std::move(path);
+    path.clear();
+    // Keep shared SPIFFS payloads alive while any other tag still references the file
+    for (const auto &t : tags_) {
+        if (t.pending_file == candidate) {
+            return;
+        }
     }
+    pending_deletes_.push_back(std::move(candidate));
 }
 
 TagRecord *TagDB::find_mut(const uint8_t mac[8]) {
@@ -207,6 +213,7 @@ bool TagDB::load() {
                     tr.update_last = static_cast<uint32_t>(get_num("updatelast", 0));
                     tr.current_channel = static_cast<uint8_t>(get_num("ch", 0));
                     tr.tag_sw_version = static_cast<uint16_t>(get_num("ver", 0));
+                    tr.image_type = static_cast<uint16_t>(get_num("imageType", 0));
                     tr.image_datatype = static_cast<uint8_t>(get_num("imgtype", 0));
                     const cJSON *al = cJSON_GetObjectItemCaseSensitive(item, "alias");
                     if (cJSON_IsString(al) && al->valuestring) tr.alias = al->valuestring;
@@ -380,6 +387,7 @@ static cJSON *tag_to_cjson(const TagRecord &t, uint32_t eff_pull_sec, int8_t eff
     cJSON_AddNumberToObject(obj, "updatelast", t.update_last);
     cJSON_AddNumberToObject(obj, "ch", t.current_channel);
     cJSON_AddNumberToObject(obj, "ver", t.tag_sw_version);
+    cJSON_AddNumberToObject(obj, "imageType", t.image_type);
     cJSON_AddNumberToObject(obj, "imgtype", t.image_datatype);
     return obj;
 }
@@ -642,6 +650,15 @@ bool TagDB::upsert_from_checkin(const uint8_t mac[8], const struct oepl_avail_da
             t->tag_tx_success_pct = static_cast<int8_t>(adr.reserved[1] - OEPL_ADR_TX_SUCCESS_OFFSET);
         } else {
             t->tag_tx_success_pct = -1;
+        }
+        const uint16_t rep_img =
+            static_cast<uint16_t>(adr.reserved[OEPL_ADR_IMAGE_TYPE_LO_IDX]) |
+            (static_cast<uint16_t>(adr.reserved[OEPL_ADR_IMAGE_TYPE_HI_IDX]) << 8);
+        if ((rep_img >> 8) == 0x02U && (rep_img & 0xFFU) != 0x00U && rep_img != 0x02F8U) {
+            if (t->image_type != rep_img) {
+                t->image_type = rep_img;
+                persistent_changed = true;
+            }
         }
     }
     t->next_checkin = now_epoch + compute_effective_pull_sec(*t, config_);

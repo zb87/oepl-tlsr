@@ -18,6 +18,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
 
+#include "firmware_updater.h"
 #include "tag_db.h"
 #include "v2_transport.h"
 #include "web_server.h"
@@ -32,6 +33,7 @@ class OEPLAccessPointComponent : public esphome::Component {
     void set_default_channel(uint8_t ch) { default_channel_ = ch; }
     void set_default_tx_power(int8_t dbm) { default_tx_power_ = dbm; }
     void set_alias(const std::string &alias) { default_alias_ = alias; }
+    void set_manifest_url(const std::string &url) { manifest_url_ = url; }
 
     void setup() override;
     void loop() override;
@@ -65,9 +67,11 @@ class OEPLAccessPointComponent : public esphome::Component {
     uint8_t default_channel_{27};
     int8_t default_tx_power_{10};
     std::string default_alias_{"OEPL-AP"};
+    std::string manifest_url_{kDefaultManifestUrl};
 
     std::unique_ptr<TagDB> db_;
     std::unique_ptr<V2Transport> transport_;
+    std::unique_ptr<FirmwareUpdater> fw_updater_;
     std::unique_ptr<WebServer> web_;
 
     std::string ap_mac_str_;

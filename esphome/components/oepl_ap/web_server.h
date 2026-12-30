@@ -12,6 +12,7 @@
 
 #include <esp_http_server.h>
 
+#include "firmware_updater.h"
 #include "tag_db.h"
 #include "v2_transport.h"
 
@@ -37,6 +38,8 @@ class WebServer {
     void set_spiffs_stats_fn(std::function<void(uint32_t *free_kb, uint32_t *total_kb)> fn) {
         spiffs_stats_fn_ = std::move(fn);
     }
+    void set_firmware_updater(FirmwareUpdater *updater) { fw_updater_ = updater; }
+    bool is_ap_ota_active() const { return ap_ota_active_.load(); }
 
     // Internal request dispatchers (called from static C URI handlers)
     esp_err_t handle_root(httpd_req_t *req);
@@ -64,11 +67,16 @@ class WebServer {
     esp_err_t handle_tlsr_ota_status(httpd_req_t *req);
     esp_err_t handle_tlsr_ota_upload(httpd_req_t *req);
     esp_err_t handle_tag_ota_upload(httpd_req_t *req);
+    esp_err_t handle_fw_updates_status(httpd_req_t *req);
+    esp_err_t handle_fw_updates_check(httpd_req_t *req);
+    esp_err_t handle_fw_updates_apply_ap(httpd_req_t *req);
+    esp_err_t handle_fw_updates_apply_tag(httpd_req_t *req);
     esp_err_t handle_ws(httpd_req_t *req);
 
   private:
     TagDB &db_;
     V2Transport &transport_;
+    FirmwareUpdater *fw_updater_{nullptr};
     httpd_handle_t server_{nullptr};
     std::string ap_mac_str_;
     std::function<void(const ApConfig &)> on_config_changed_;

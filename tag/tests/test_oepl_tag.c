@@ -66,6 +66,8 @@ static uint8_t  s_ap_last_hw_type = 0;
 static uint16_t s_ap_last_vbat = 0;
 static uint8_t  s_ap_last_tx_pwr_enc = 0;
 static uint8_t  s_ap_last_tx_ok_enc = 0;
+static uint8_t  s_ap_last_img_type_lo = 0;
+static uint8_t  s_ap_last_img_type_hi = 0;
 static int8_t   s_tag_tx_power_history[8];
 static int      s_tag_tx_power_hist_len = 0;
 
@@ -191,6 +193,8 @@ static void handle_ap_v2_tx(const uint8_t *raw, size_t raw_len) {
         s_ap_last_vbat = adr.batteryMv;
         s_ap_last_tx_pwr_enc = adr.reserved[0];
         s_ap_last_tx_ok_enc = adr.reserved[1];
+        s_ap_last_img_type_lo = adr.reserved[OEPL_ADR_IMAGE_TYPE_LO_IDX];
+        s_ap_last_img_type_hi = adr.reserved[OEPL_ADR_IMAGE_TYPE_HI_IDX];
     } else if (h->type == V2_DATA_NEEDED) {
         const struct v2DataNeeded *dn = (const struct v2DataNeeded *)pld;
         feed_ap_block(dn->dataVer, dn->blockId);
@@ -496,6 +500,8 @@ static void reset_sim(uint8_t ap_ch) {
     s_drop_next_t2a_pkts = 0;
     s_drop_avail_data_req = false;
     s_ap_last_tx_ok_enc = 0;
+    s_ap_last_img_type_lo = 0;
+    s_ap_last_img_type_hi = 0;
     s_ap_checkins = 0;
     s_ap_xfer_completes = 0;
     s_ap_last_xfer_ver = 0;
@@ -2812,6 +2818,33 @@ static void test_cca_null_callback_compat(void) {
     printf("PASS: test_cca_null_callback_compat\n");
 }
 
+static void test_image_type_adr_reporting(void) {
+    reset_sim(27);
+    const uint8_t tag_mac[8] = {0x64, 0xEE, 0x53, 0xFE, 0xFF, 0x38, 0xD1, 0x01};
+    const uint8_t ap_mac[8]  = {0x11, 0x22, 0x33, 0xFE, 0xFF, 0x44, 0x55, 0x66};
+    static uint8_t block_buf[OEPL_BLOCK_MAX_PARTS * OEPL_BLOCK_PART_DATA_SIZE];
+
+    oepl_tag_ctx_t ctx;
+    oepl_tag_init(&ctx, tag_mac, 0x63, 0x0121, CAP_SUPPORTS_COMPRESSION, 27, ap_mac, 0ULL);
+    oepl_tag_hal_t hal = make_hal();
+
+    // Default unset image_type must encode as 0x0000
+    s_ap_last_img_type_lo = 0xAA;
+    s_ap_last_img_type_hi = 0xBB;
+    oepl_cycle_result_t res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_ap_last_img_type_lo == 0x00U && s_ap_last_img_type_hi == 0x00U);
+
+    // Explicit IMAGE_TYPE (e.g. endor0420 = 0x0243) must encode little-endian in reserved[2..3]
+    oepl_tag_set_image_type(&ctx, 0x0243U);
+    res = oepl_tag_run_cycle(&ctx, &hal, WAKEUP_REASON_TIMED, block_buf);
+    flush_ap_v2_events();
+    assert(res.checked_in);
+    assert(s_ap_last_img_type_lo == 0x43U && s_ap_last_img_type_hi == 0x02U);
+    printf("PASS: test_image_type_adr_reporting\n");
+}
+
 int main(void) {
     test_pixel_mapping();
     test_sleep_and_backoff();
@@ -2836,6 +2869,7 @@ int main(void) {
     test_cca_prng_mac_divergence_and_zero_guard();
     test_cca_profiles_scan_sync_return_and_fail_flush();
     test_cca_null_callback_compat();
+    test_image_type_adr_reporting();
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }
