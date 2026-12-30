@@ -7,11 +7,17 @@
 #define RESV_FOR_APP_RAM_CODE_SIZE 0
 #define IMAGE_OFFSET               APP_IMAGE_ADDR
 
-#define APP_RELEASE                0x01
-#define APP_BUILD                  0x20
-#define STACK_RELEASE              0x10
-#define STACK_BUILD                0x01
-#define HW_VERSION                 0x01
+/*
+ * Decimal firmware version: v<APP_RELEASE>.<APP_BUILD:02d> (e.g. 1.32).
+ * Encoded identically as OEPL_TAG_SW_VERSION (0x0120) and FILE_VERSION (0x01201001).
+ * Keep plain integer literals (no casts/suffixes) for assembly compatibility.
+ * Bumping APP_RELEASE or APP_BUILD on main automatically triggers a GitHub Release.
+ */
+#define APP_RELEASE                1
+#define APP_BUILD                  32
+#define STACK_RELEASE              16
+#define STACK_BUILD                1
+#define HW_VERSION                 1
 
 #define OEPL_TAG_SW_VERSION        ((APP_RELEASE << 8) | APP_BUILD)
 

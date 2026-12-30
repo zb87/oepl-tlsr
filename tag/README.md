@@ -44,6 +44,8 @@ Ultra-low-power, bare-metal native IEEE 802.15.4 **OpenEPaperLink (OEPL)** firmw
 
 ## Compiling
 
+> Pre-built `.bin` binaries for all 6 standard tag targets (plus `manifest.json` at `https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json`) are published automatically on [GitHub Releases](https://github.com/zb87/oepl-tlsr/releases) whenever `APP_RELEASE`/`APP_BUILD` in [`src/version_cfg.h`](src/version_cfg.h) is bumped on `main` (alongside the rolling `latest` pre-release).
+
 Requires `tc32-elf-gcc` (default `/opt/tc32/bin/tc32-elf-gcc`; override with `TC32PATH=/path/to/tc32/bin`) and Python 3. See [`sdk/README.md`](../sdk/README.md) for toolchain details.
 
 ```bash

@@ -1,0 +1,246 @@
+name: Build TLSR8258 Firmware
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths:
+      - 'tag/**'
+      - 'ap-radio/**'
+      - 'shared/**'
+      - 'sdk/**'
+      - 'Makefile'
+      - '.github/workflows/tlsr-firmware.yml'
+      - '.github/scripts/**'
+      - '!tag/docs/**'
+      - '!tag/reference/**'
+      - '!**/*.md'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'tag/**'
+      - 'ap-radio/**'
+      - 'shared/**'
+      - 'sdk/**'
+      - 'Makefile'
+      - '.github/workflows/tlsr-firmware.yml'
+      - '.github/scripts/**'
+      - '!tag/docs/**'
+      - '!tag/reference/**'
+      - '!**/*.md'
+  workflow_dispatch:
+    inputs:
+      publish_latest:
+        description: 'Update the rolling "latest" and versioned GitHub Releases (only applies on main)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: tlsr-firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  TC32_IMAGE: ghcr.io/telink-semi/telink-dev-tc32:latest
+  TC32_DIR: /opt/tc32
+
+jobs:
+  build:
+    name: Build 7 TLSR8258 targets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare TC32 toolchain directory
+        run: |
+          sudo mkdir -p "${TC32_DIR}"
+          sudo chown -R "$(id -u):$(id -g)" "${TC32_DIR}"
+
+      - name: Cache TC32 toolchain
+        id: cache-tc32
+        uses: actions/cache@v4
+        with:
+          path: /opt/tc32
+          key: ${{ runner.os }}-telink-dev-tc32-2.0-v1
+
+      - name: Extract TC32 toolchain from official Telink GHCR image
+        if: steps.cache-tc32.outputs.cache-hit != 'true'
+        run: |
+          docker pull "${TC32_IMAGE}"
+          docker rm -f tc32-extract >/dev/null 2>&1 || true
+          docker create --name tc32-extract "${TC32_IMAGE}" >/dev/null
+          docker cp tc32-extract:/opt/toolchain/tc32/. "${TC32_DIR}/"
+          docker rm tc32-extract >/dev/null
+          docker image rm "${TC32_IMAGE}" >/dev/null 2>&1 || true
+
+      - name: Verify TC32 toolchain
+        run: |
+          "${TC32_DIR}/bin/tc32-elf-gcc" --version
+          python3 --version
+
+      - name: Build all 6 tag firmwares (standard)
+        run: |
+          make -C tag clean
+          make -C tag all TC32PATH="${TC32_DIR}/bin" DEBUG=0 DEBUG_PROTO=0
+
+      - name: Build AP radio coprocessor firmware (1 Mbaud)
+        run: |
+          make -C ap-radio clean
+          make -C ap-radio all COMPILE_PREFIX="${TC32_DIR}/bin/tc32" BAUD=1000000
+
+      - name: Collect, verify binaries, and generate release metadata
+        run: |
+          python3 .github/scripts/collect_firmware.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dist-dir dist \
+            --notes-out build-meta/release_notes.md \
+            --manifest-base-out build-meta/manifest_base.json \
+            --versions-out build-meta/versions.env \
+            --summary-out "${GITHUB_STEP_SUMMARY}" \
+            --commit "${GITHUB_SHA}" \
+            --ref-name "${GITHUB_REF_NAME}"
+          cp .github/scripts/collect_firmware.py build-meta/collect_firmware.py
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlsr8258-firmware
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload release metadata artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata
+          path: build-meta/*
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_latest == true && github.ref == 'refs/heads/main')
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tlsr8258-firmware
+          path: dist
+
+      - name: Download release metadata artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-metadata
+          path: build-meta
+
+      - name: Publish manual v* release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          PRERELEASE_FLAG=""
+          LATEST_FLAG="--latest"
+          CHANNEL="stable"
+          if [[ "${TAG_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+            LATEST_FLAG="--latest=false"
+            CHANNEL="prerelease"
+          fi
+          python3 build-meta/collect_firmware.py \
+            --finalize-manifest build-meta/manifest_base.json \
+            --release-tag "${TAG_NAME}" \
+            --channel "${CHANNEL}" \
+            --out dist/manifest.json
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release edit "${TAG_NAME}" \
+              --title "TLSR8258 Firmware ${TAG_NAME}" \
+              --notes-file build-meta/release_notes.md \
+              ${PRERELEASE_FLAG} \
+              ${LATEST_FLAG}
+            gh release upload "${TAG_NAME}" dist/* --clobber
+          else
+            gh release create "${TAG_NAME}" dist/* \
+              --title "TLSR8258 Firmware ${TAG_NAME}" \
+              --notes-file build-meta/release_notes.md \
+              --verify-tag \
+              ${PRERELEASE_FLAG} \
+              ${LATEST_FLAG}
+          fi
+
+      - name: Update rolling latest pre-release and auto-publish versioned release
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source build-meta/versions.env
+
+          # 1. Always update rolling "latest" pre-release from main
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/latest" \
+              -f sha="${GITHUB_SHA}" >/dev/null
+          fi
+
+          python3 build-meta/collect_firmware.py \
+            --finalize-manifest build-meta/manifest_base.json \
+            --release-tag latest \
+            --channel prerelease \
+            --out dist/manifest.json
+
+          LATEST_TITLE="TLSR8258 Firmware (Latest Main — Tag v${TAG_VERSION} / AP v${AP_VERSION})"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest \
+              --title "${LATEST_TITLE}" \
+              --notes-file build-meta/release_notes.md \
+              --prerelease \
+              --latest=false
+            gh release upload latest dist/* --clobber
+          else
+            gh release create latest dist/* \
+              --title "${LATEST_TITLE}" \
+              --notes-file build-meta/release_notes.md \
+              --prerelease \
+              --latest=false
+          fi
+
+          # 2. Auto-create formal bundled release when Tag or AP code version changes
+          if gh release view "${AUTO_RELEASE_TAG}" >/dev/null 2>&1 || \
+             gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${AUTO_RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release ${AUTO_RELEASE_TAG} already exists; skipping formal release creation."
+          else
+            echo "Creating new versioned release ${AUTO_RELEASE_TAG} at ${GITHUB_SHA}..."
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/${AUTO_RELEASE_TAG}" \
+              -f sha="${GITHUB_SHA}" >/dev/null
+
+            python3 build-meta/collect_firmware.py \
+              --finalize-manifest build-meta/manifest_base.json \
+              --release-tag "${AUTO_RELEASE_TAG}" \
+              --channel stable \
+              --out dist/manifest.json
+
+            gh release create "${AUTO_RELEASE_TAG}" dist/* \
+              --title "${RELEASE_TITLE}" \
+              --notes-file build-meta/release_notes.md \
+              --verify-tag \
+              --latest
+          fi

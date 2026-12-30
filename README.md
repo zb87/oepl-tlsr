@@ -1,5 +1,7 @@
 # OpenEPaperLink TLSR8258 Stack (`oepl-tlsr`)
 
+[![Build TLSR8258 Firmware](https://github.com/zb87/oepl-tlsr/actions/workflows/tlsr-firmware.yml/badge.svg)](https://github.com/zb87/oepl-tlsr/actions/workflows/tlsr-firmware.yml)
+
 ## Overview
 
 `oepl-tlsr` is a complete, end-to-end **native IEEE 802.15.4 OpenEPaperLink (OEPL)** stack built around **Telink TLSR8258 / TLSR8359** electronic shelf label (ESL) tags, an **ESP32 / ESPHome** Access Point with a TLSR8258 radio coprocessor, a plugin-driven **Node.js e-paper hub (`epaper-hub`)**, and companion **3D-printable enclosures** and **PCBs**.
@@ -95,6 +97,16 @@ Detailed guide:
 ---
 
 ## Build, Test & Flash
+
+### Pre-built Firmware
+
+Pre-compiled TLSR8258 `.bin` binaries (all 6 tag targets + `oepl_tlsr_ap.bin`), `manifest.json`, and `SHA256SUMS.txt` are built automatically by GitHub Actions and published to [GitHub Releases](https://github.com/zb87/oepl-tlsr/releases):
+
+- **Automatic versioned releases (`fw-tag<X.YY>-ap<A.B.C>`):** Whenever the decimal version in [`tag/src/version_cfg.h`](tag/src/version_cfg.h) or [`ap-radio/src/version_cfg.h`](ap-radio/src/version_cfg.h) is bumped on `main`, a formal bundled release containing all 7 binaries is created automatically (marked `Latest`).
+- **Rolling pre-release (`latest`):** Updated on every firmware change pushed to `main`.
+- **OTA manifest CDN URL (for future ESP32 auto-update checks):** `https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json` (stable) or `https://github.com/zb87/oepl-tlsr/releases/download/latest/manifest.json` (rolling `main`).
+
+ESP32 host firmware is not pre-built because it depends on your specific ESP32 board configuration under [`esphome/`](esphome/README.md).
 
 ### Prerequisites
 

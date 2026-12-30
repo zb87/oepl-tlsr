@@ -138,6 +138,8 @@ Because config and pending metadata live in SRAM:
 
 ## Prerequisites & Compiling
 
+> A pre-built `oepl_tlsr_ap.bin` (1 Mbaud, plus `manifest.json` at `https://github.com/zb87/oepl-tlsr/releases/latest/download/manifest.json`) is published automatically on [GitHub Releases](https://github.com/zb87/oepl-tlsr/releases) whenever `AP_VER_MAJOR`/`AP_VER_MINOR`/`AP_VER_PATCH` in [`src/version_cfg.h`](src/version_cfg.h) is bumped on `main` (alongside the rolling `latest` pre-release).
+
 Install the **Telink TC32 cross-compiler** (`tc32-elf-gcc`) and Python 3 (for [`sdk/tools/tl_check_fw.py`](../sdk/tools/tl_check_fw.py)). By default the Makefile looks for `/opt/tc32/bin/tc32-elf-gcc`; override with `COMPILE_PREFIX` if installed elsewhere. See [`sdk/README.md`](../sdk/README.md) for toolchain notes.
 
 ```bash

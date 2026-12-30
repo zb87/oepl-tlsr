@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+#include "version_cfg.h"
+
 #define CLOCK_SYS_CLOCK_HZ          48000000UL
 #define CLOCK_SYS_CLOCK_1US         48UL
 
@@ -17,7 +19,7 @@
 #define BOARD_UART_RX_PIN           UART_RX_PB7
 
 // OEPL Radio identity & defaults (Ch 27 = 2485 MHz, +10 dBm)
-#define OEPL_AP_FW_VERSION          0x0029
+// OEPL_AP_FW_VERSION is derived from AP_VER_MAJOR/AP_VER_MINOR in version_cfg.h
 #define OEPL_AP_HW_TYPE             0xF8    // TLSR_ZIGBEE_AP
 #define OEPL_DEFAULT_CHANNEL        27
 #define OEPL_DEFAULT_TX_POWER_DBM   10
