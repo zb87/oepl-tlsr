@@ -102,7 +102,7 @@ function ImageFieldInput({
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
           {imageId && (
             <img
-              src={`/api/uploads/${encodeURIComponent(imageId)}`}
+              src={`./api/uploads/${encodeURIComponent(imageId)}`}
               alt={fileName || 'Uploaded'}
               style={{ width: 38, height: 38, objectFit: 'contain', borderRadius: 4, border: '1px solid var(--border)', background: '#fff' }}
             />

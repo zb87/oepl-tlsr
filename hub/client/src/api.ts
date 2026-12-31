@@ -38,8 +38,13 @@ import type {
   UploadedImageDto,
 } from '../../shared/types';
 
+export function withApiBase(url: string): string {
+  if (url.startsWith('/api/')) return `.${url}`;
+  return url;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(withApiBase(url), {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -437,7 +442,7 @@ export const api = {
       }
     }
 
-    const res = await fetch('/api/uploads/image', {
+    const res = await fetch(withApiBase('/api/uploads/image'), {
       method: 'POST',
       headers: {
         'Content-Type': contentType,

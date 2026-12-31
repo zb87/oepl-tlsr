@@ -15,6 +15,7 @@ import type {
   TextHitBox,
   TileRenderStatusDto,
 } from '../../../shared/types';
+import { withApiBase } from '../api';
 
 interface LayoutTreeCanvasProps {
   tree: LayoutNode;
@@ -216,7 +217,7 @@ export function LayoutTreeCanvas({
       >
         {previewPngUrl ? (
           <img
-            src={previewPngUrl}
+            src={withApiBase(previewPngUrl)}
             alt={`Layout preview ${width}×${height}`}
             className="layout-stage-img"
             draggable={false}

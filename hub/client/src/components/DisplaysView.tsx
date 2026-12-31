@@ -16,7 +16,7 @@ import type {
   TriggerDto,
   TriggerScheduleMode,
 } from '../../../shared/types';
-import { api } from '../api';
+import { api, withApiBase } from '../api';
 import { formatLabelBadgeClass, formatPayloadSize } from '../utils/pushFormat';
 import { CAP_SUPPORTS_SELECTIVE, PushSplitButton } from './PushSplitButton';
 import { ScheduleEditor } from './ScheduleEditor';
@@ -554,7 +554,7 @@ export function DisplaysView({
                 <div className="epd-frame">
                   {t.currentPreviewUrl ? (
                     <img
-                      src={t.currentPreviewUrl}
+                      src={withApiBase(t.currentPreviewUrl)}
                       alt={`E-paper screen preview for ${t.alias || t.mac}`}
                       loading="lazy"
                     />
@@ -738,7 +738,7 @@ export function DisplaysView({
             <div className="epd-frame">
               {t.currentPreviewUrl ? (
                 <img
-                  src={t.currentPreviewUrl}
+                  src={withApiBase(t.currentPreviewUrl)}
                   alt={`Preview for ${t.alias || t.mac}`}
                   loading="lazy"
                 />
@@ -1292,7 +1292,7 @@ export function DisplaysView({
               {historyItems.map((item) => (
                 <div className="card" key={item.id} style={{ padding: '0.75rem' }}>
                   <div className="epd-frame" style={{ minHeight: 110, padding: 6 }}>
-                    <img src={item.blob.pngUrl} alt={`Historical push ${item.payloadHash}`} loading="lazy" />
+                    <img src={withApiBase(item.blob.pngUrl)} alt={`Historical push ${item.payloadHash}`} loading="lazy" />
                   </div>
                   <div className="mono">{new Date(item.pushedAt).toLocaleString()}</div>
                   <div className="meta-row">
@@ -1314,10 +1314,10 @@ export function DisplaysView({
                         onPush={(mode) => handlePushHistoryItem(historyTag, item.payloadHash, mode)}
                       />
                     )}
-                    <a className="btn btn-sm" href={item.blob.pngUrl} download={`${item.payloadHash}.png`}>
+                    <a className="btn btn-sm" href={withApiBase(item.blob.pngUrl)} download={`${item.payloadHash}.png`}>
                       PNG
                     </a>
-                    <a className="btn btn-sm" href={item.blob.binUrl} download={`${item.payloadHash}.bin`}>
+                    <a className="btn btn-sm" href={withApiBase(item.blob.binUrl)} download={`${item.payloadHash}.bin`}>
                       Wire Bytes (.bin)
                     </a>
                   </div>

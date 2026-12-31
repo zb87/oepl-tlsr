@@ -8,7 +8,7 @@ import type {
   PluginRecentPlaceDto,
   TagWithBindingDto,
 } from '../../../shared/types';
-import { api } from '../api';
+import { api, withApiBase } from '../api';
 import { formatLabelBadgeClass, formatPayloadSize } from '../utils/pushFormat';
 import { LayoutEditor } from './LayoutEditor';
 import { PushSplitButton } from './PushSplitButton';
@@ -369,7 +369,7 @@ export function LayoutsView({
                 <div className="epd-frame">
                   {latest ? (
                     <img
-                      src={latest.pngUrl}
+                      src={withApiBase(latest.pngUrl)}
                       alt={`Preview for ${l.name} (v${l.version})`}
                       loading="lazy"
                     />
@@ -578,7 +578,7 @@ export function LayoutsView({
                 <div className="card" key={item.id} style={{ padding: '0.75rem' }}>
                   <div className="epd-frame" style={{ minHeight: 110, padding: 6 }}>
                     <img
-                      src={item.blob.pngUrl}
+                      src={withApiBase(item.blob.pngUrl)}
                       alt={`Layout v${item.layoutVersion} content ${item.payloadHash}`}
                       loading="lazy"
                     />
@@ -622,10 +622,10 @@ export function LayoutsView({
                         />
                       );
                     })()}
-                    <a className="btn btn-sm" href={item.blob.pngUrl} download={`${item.payloadHash}.png`}>
+                    <a className="btn btn-sm" href={withApiBase(item.blob.pngUrl)} download={`${item.payloadHash}.png`}>
                       PNG
                     </a>
-                    <a className="btn btn-sm" href={item.blob.binUrl} download={`${item.payloadHash}.bin`}>
+                    <a className="btn btn-sm" href={withApiBase(item.blob.binUrl)} download={`${item.payloadHash}.bin`}>
                       Wire Bytes (.bin)
                     </a>
                   </div>

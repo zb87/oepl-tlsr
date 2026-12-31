@@ -73,7 +73,10 @@ export function TriggersView({
   const [maxActiveSec, setMaxActiveSec] = useState<number>(900);
   const [haRule, setHaRule] = useState<TriggerHaRule>({ ...DEFAULT_HA_RULE });
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:18640';
+  const origin =
+    typeof window !== 'undefined'
+      ? window.location.origin + window.location.pathname.replace(/\/+$/, '')
+      : 'http://localhost:18640';
 
   const openCreate = () => {
     setEditing(null);
